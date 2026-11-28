@@ -125,8 +125,13 @@ def reaction_opt_in_context() -> dict:
     under the field that matches the sign it is stored with: the house's
     Residential Load per phase (consumption positive) under
     ``inflexible-consumption``, each solar panel's power (production
-    positive) under ``inflexible-production``. A field without sensors is
-    left out. Empty without the file.
+    positive) under ``inflexible-production``. Empty without the file.
+
+    Only with the house: until the grid connection is provisioned, which
+    after a start completes just after the first schedule request, the
+    Residential Load sensors are unknown, and the panels alone would make a
+    reference of the sun without the house. Then nothing is sent, and the
+    reference stays 0 until the next request.
 
     The plan may change with them: the scheduler then plans the site as a
     whole, house and solar included, so with unequal consumption and
@@ -147,9 +152,9 @@ def reaction_opt_in_context() -> dict:
         for panel in c.SOLAR_PANELS
         if panel.get("fm_sensor_id")
     ]
-    context = {}
-    if consumption:
-        context["inflexible-consumption"] = consumption
+    if not consumption:
+        return {}
+    context = {"inflexible-consumption": consumption}
     if production:
         context["inflexible-production"] = production
     return context
