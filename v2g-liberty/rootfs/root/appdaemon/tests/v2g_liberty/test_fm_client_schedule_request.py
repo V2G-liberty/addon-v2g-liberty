@@ -388,6 +388,28 @@ async def test_the_opt_in_file_names_the_inflexible_sensors_in_the_context(
 
 
 @pytest.mark.asyncio
+async def test_the_inflexible_sensors_are_logged_once_not_per_request(
+    fm, monkeypatch, tmp_path, caplog
+):
+    """The set is the same for every request, so it is logged when it
+    changes; without the opt-in file there is nothing to log."""
+    monkeypatch.setattr(
+        fm_module, "TEST_REACTION_OPT_IN_FILES", (str(tmp_path / "absent"),)
+    )
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
+    with caplog.at_level(logging.INFO):
+        await _get(fm)
+        assert "inflexible sensors" not in caplog.text
+        flag = tmp_path / "fm_reaction_optin"
+        flag.touch()
+        monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+        await _get(fm)
+        await _get(fm)
+    assert caplog.text.count("flex_context inflexible sensors") == 1
+
+
+@pytest.mark.asyncio
 async def test_without_solar_panels_there_is_no_inflexible_production(
     fm, monkeypatch, tmp_path
 ):

@@ -126,7 +126,15 @@ def reaction_opt_in_context() -> dict:
     Residential Load per phase (consumption positive) under
     ``inflexible-consumption``, each solar panel's power (production
     positive) under ``inflexible-production``. A field without sensors is
-    left out. Empty without the file."""
+    left out. Empty without the file.
+
+    The plan may change with them: the scheduler then plans the site as a
+    whole, house and solar included, so with unequal consumption and
+    production prices it plans the car around the forecast surplus, and the
+    aggregate it writes covers the whole site, not only the car. That is
+    what the design asks (the reference is the uncontrolled power the plan
+    is balanced against), but it means the opt-in changes the plan as well
+    as the reference."""
     if _test_file(TEST_REACTION_OPT_IN_FILES) is None:
         return {}
     consumption = [
@@ -214,6 +222,9 @@ class FMClient(AsyncIOEventEmitter):
     def __init__(self, hass: Hass, event_bus: EventBus):
         super().__init__()
         self.hass = hass
+        # The inflexible sensors last logged: a request logs them when they
+        # differ, so without the opt-in nothing is logged at all.
+        self._logged_opt_in_context: dict = {}
         self.__log = get_class_method_logger(module_name="fm_client")
 
         self.event_bus = event_bus
@@ -1397,14 +1408,16 @@ class FMClient(AsyncIOEventEmitter):
             flex_model_str = flex_model_str[:1500] + "..."
         self.__log(f"flex_model: {flex_model_str}.")
         # A new dict, so the opt-in never ends up in the shared context.
-        flex_context = {**c.FM_OPTIMISATION_CONTEXT, **reaction_opt_in_context()}
-        if "inflexible-consumption" in flex_context or (
-            "inflexible-production" in flex_context
-        ):
+        opt_in_context = reaction_opt_in_context()
+        flex_context = {**c.FM_OPTIMISATION_CONTEXT, **opt_in_context}
+        # Logged when the set changes, not on every request: it is known only
+        # once the grid connection is provisioned, and then stays the same.
+        if opt_in_context != self._logged_opt_in_context:
+            self._logged_opt_in_context = opt_in_context
             self.__log(
                 "flex_context inflexible sensors: consumption "
-                f"{flex_context.get('inflexible-consumption', [])}, production "
-                f"{flex_context.get('inflexible-production', [])}."
+                f"{opt_in_context.get('inflexible-consumption', [])}, production "
+                f"{opt_in_context.get('inflexible-production', [])}."
             )
         schedule = {}
         max_retries = self.SCHEDULE_MAX_RETRIES
