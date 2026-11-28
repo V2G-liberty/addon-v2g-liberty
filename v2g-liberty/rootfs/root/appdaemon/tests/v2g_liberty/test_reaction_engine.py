@@ -696,6 +696,7 @@ class TestSampleEvent:
             reference_w=-4400,
             band_lo_w=1400,
             band_hi_w=7400,
+            band_w=((1400, 7400),),
         )
 
     @pytest.mark.asyncio
@@ -707,6 +708,7 @@ class TestSampleEvent:
         await sample(engine, 3000)
         kwargs = engine.event_bus.emit_event.call_args.kwargs
         assert (kwargs["band_lo_w"], kwargs["band_hi_w"]) == (-7400, 7400)
+        assert kwargs["band_w"] == ((-7400, -1400), (0, 0), (1400, 7400))
 
     @pytest.mark.asyncio
     async def test_only_a_fresh_sample_with_rules_emits(self, engine, clock):

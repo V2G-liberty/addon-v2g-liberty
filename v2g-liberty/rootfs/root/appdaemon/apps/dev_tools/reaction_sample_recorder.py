@@ -5,18 +5,23 @@ Dev-only: stripped from the add-on image with the rest of dev_tools. The
 recorder listens to ``reaction_sample`` on V2G Liberty's event bus, reached
 through the app object, and appends one row per sample::
 
-    time,surprise,raw_setpoint,clipped_setpoint,phase,plan,react,reference,band_lo,band_hi
+    time,surprise,raw_setpoint,clipped_setpoint,phase,plan,react,reference,band_lo,band_hi,band
 
 ``time`` is ISO 8601 with offset and milliseconds (when the engine evaluated
 the sample), the powers are W, ``phase`` is the phase whose sample it was.
-``plan``, ``react``, ``reference`` and the band's outer ends ``band_lo`` and
-``band_hi`` are the rule in force for that sample, so every row can be read
-on its own, whichever schedule was in force then. The first four column
+``plan``, ``react``, ``reference``, the band's outer ends ``band_lo`` and
+``band_hi`` and the whole ``band`` are the rule in force for that sample, so
+every row can be read on its own, whichever schedule was in force then, and
+the rounding into the band can be checked from it: ``band`` lists the ranges
+without commas, ``lo:hi`` joined by ``|``, for example
+``-11000:-1400|0:0|1400:11000``, the gaps between them the dead zone. The
+first four column
 names are those of Seita's probe, which follows the file with
 ``--deviation-csv FILE --surprise-unit W --follow`` and ignores the rest;
 the engine's own name for the second column is deviation. A file still
 headed by an older set of columns is rotated aside at start, so one file
-never mixes two layouts. Each
+never mixes two layouts; the numbered files of a run may therefore differ in
+their columns, and a reader joining them reads each file's own header. Each
 row is flushed, and the file is opened per row, so a file removed to start
 afresh comes back with its header at the next sample. A path that cannot be
 written gives one warning and no further attempts.
@@ -45,7 +50,7 @@ import appdaemon.plugins.hass.hassapi as hass
 EVENT = "reaction_sample"
 HEADER = (
     "time,surprise,raw_setpoint,clipped_setpoint,phase,"
-    "plan,react,reference,band_lo,band_hi"
+    "plan,react,reference,band_lo,band_hi,band"
 )
 DEFAULT_PATH = "/config/logs/reaction_samples.csv"
 DEFAULT_MAX_BYTES = 1_000_000
@@ -77,7 +82,16 @@ class ReactionSampleRecorder(hass.Hass):
             return  # no file yet, or unreadable: the next write tells
         if header and header != HEADER:
             self.log(f"{self._path} has other columns ({header}); rotating it aside.")
-            self._rotate()
+            try:
+                self._rotate()
+            except OSError as e:
+                # The promise of an unwritable path: one warning, no recording.
+                self._failed = True
+                self.log(
+                    f"Could not rotate {self._path} aside: {e}; not recording "
+                    "this run.",
+                    level="WARNING",
+                )
 
     def terminate(self):
         """AppDaemon restarts this app on its own when its config or module
@@ -99,6 +113,7 @@ class ReactionSampleRecorder(hass.Hass):
         reference_w="",
         band_lo_w="",
         band_hi_w="",
+        band_w=(),
         **_,
     ):
         """One row, flushed. The event's meter and charger powers are not
@@ -110,7 +125,8 @@ class ReactionSampleRecorder(hass.Hass):
         row = (
             f"{time.isoformat(timespec='milliseconds')},"
             f"{deviation_w},{raw_w},{setpoint_w},{phase},"
-            f"{plan_w},{react},{reference_w},{band_lo_w},{band_hi_w}\n"
+            f"{plan_w},{react},{reference_w},{band_lo_w},{band_hi_w},"
+            f"{'|'.join(f'{lo}:{hi}' for lo, hi in band_w)}\n"
         )
         try:
             self._rotate_if_full()

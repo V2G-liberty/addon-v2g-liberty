@@ -77,6 +77,7 @@ def test_each_sample_is_a_row_under_one_header(tmp_path):
         reference_w=-4400,
         band_lo_w=1400,
         band_hi_w=7400,
+        band_w=((-7400, -1400), (0, 0), (1400, 7400)),
     )
     recorder.on_sample(
         time=T0 + timedelta(seconds=1),
@@ -87,10 +88,18 @@ def test_each_sample_is_a_row_under_one_header(tmp_path):
     )
     assert path.read_text().splitlines() == [
         HEADER,
-        "2026-12-10T12:00:00.000+01:00,3000,1400,1400,1,4400,1,-4400,1400,7400",
-        "2026-12-10T12:00:01.000+01:00,5000,-600,1400,3,,,,,",
+        "2026-12-10T12:00:00.000+01:00,3000,1400,1400,1,4400,1,-4400,1400,7400,"
+        "-7400:-1400|0:0|1400:7400",
+        "2026-12-10T12:00:01.000+01:00,5000,-600,1400,3,,,,,,",
     ]
-    assert HEADER.split(",")[5:] == ["plan", "react", "reference", "band_lo", "band_hi"]
+    assert HEADER.split(",")[5:] == [
+        "plan",
+        "react",
+        "reference",
+        "band_lo",
+        "band_hi",
+        "band",
+    ]
 
 
 def test_a_file_with_the_old_columns_is_rotated_aside_at_start(tmp_path):
@@ -111,7 +120,7 @@ def test_a_file_with_the_old_columns_is_rotated_aside_at_start(tmp_path):
 
 def test_a_file_with_the_current_columns_is_kept_at_start(tmp_path):
     path = tmp_path / "s.csv"
-    path.write_text(HEADER + "\n2026-12-10T11:59:59.000+01:00,0,4400,4400,1,,,,,\n")
+    path.write_text(HEADER + "\n2026-12-10T11:59:59.000+01:00,0,4400,4400,1,,,,,,\n")
     make_recorder(path).on_sample(time=T0, deviation_w=0, raw_w=4400, setpoint_w=4400)
     assert not (tmp_path / "s.csv.1").exists()
     assert len(path.read_text().splitlines()) == 3
@@ -194,5 +203,25 @@ def test_the_file_is_rotated_at_max_bytes_and_the_oldest_dropped(tmp_path):
     # The newest rows are in the live file, the oldest kept are in .2, and
     # the very oldest were dropped with the rotation beyond max_files.
     newest = path.read_text().splitlines()[-1]
-    assert newest.endswith(",-5011,5000,5000,1,,,,,")
+    assert newest.endswith(",-5011,5000,5000,1,,,,,,")
     assert any("Rotated" in call.args[0] for call in recorder.log.call_args_list)
+
+
+def test_a_failed_rotation_at_start_warns_once_and_records_nothing(
+    tmp_path, monkeypatch
+):
+    """An old file that cannot be rotated aside (a folder that cannot be
+    written) must not break the app's start: one warning, no recording."""
+    path = tmp_path / "s.csv"
+    path.write_text("time,surprise,raw_setpoint,clipped_setpoint,phase\n")
+
+    def refuse(src, dst):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("dev_tools.reaction_sample_recorder.os.replace", refuse)
+    recorder = make_recorder(path)  # does not raise
+    recorder.on_sample(time=T0, deviation_w=0, raw_w=4400, setpoint_w=4400)
+    recorder.on_sample(time=T0, deviation_w=0, raw_w=4400, setpoint_w=4400)
+    assert len(warnings_of(recorder)) == 1
+    assert "not recording" in warnings_of(recorder)[0]
+    assert path.read_text() == "time,surprise,raw_setpoint,clipped_setpoint,phase\n"

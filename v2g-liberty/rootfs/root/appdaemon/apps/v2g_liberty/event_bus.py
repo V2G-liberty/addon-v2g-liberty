@@ -205,6 +205,9 @@ class EventBus(AsyncIOEventEmitter):
               balanced against, as served for the slot.
             - `band_lo_w`, `band_hi_w` (int): the band's outer ends: the
               lowest and highest power the slot allows.
+            - `band_w` (tuple of (int, int)): the whole band, its ranges in
+              ascending order, so the holes between them (the dead zone)
+              are known too.
 
     #### Settings related
 

@@ -464,8 +464,9 @@ class ReactionEngine:
         phase whose sample this was: the other phases still hold the previous
         second's values, so a reader wanting one row per second keeps the
         last phase. The rule in force travels with every sample (plan, react,
-        reference and the band's outer ends), so a row can be read on its own,
-        whichever schedule was in force then."""
+        reference, the band's outer ends and the whole band with its holes),
+        so a row can be read on its own, its rounding included, whichever
+        schedule was in force then."""
         if not self.event_bus.listeners(REACTION_SAMPLE_EVENT):
             return
         rule = verdict.rule
@@ -483,6 +484,7 @@ class ReactionEngine:
             reference_w=round(rule.reference_w),
             band_lo_w=round(rule.band.ranges[0][0]),
             band_hi_w=round(rule.band.ranges[-1][1]),
+            band_w=tuple((round(lo), round(hi)) for lo, hi in rule.band.ranges),
         )
 
     async def _publish(self, force: bool = False, sample_phase: int | None = None):
