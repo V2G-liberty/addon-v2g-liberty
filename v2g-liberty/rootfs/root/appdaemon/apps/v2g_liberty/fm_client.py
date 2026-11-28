@@ -71,7 +71,8 @@ def _is_connection_error(exception: Exception) -> bool:
 TEST_ACCESS_TOKEN_FILES = ("/config/fm_access_token", "/data/fm_access_token")
 # Present: the trigger carries ``react: true`` and the charger's operation
 # modes, the opt-in of the reaction rules, which a server without the
-# feature refuses as an unknown field. Absent: today's request.
+# feature refuses as an unknown field, and the inflexible sensors whose
+# forecasts make each slot's reference. Absent: today's request.
 TEST_REACTION_OPT_IN_FILES = ("/config/fm_reaction_optin", "/data/fm_reaction_optin")
 # The charger's minimum power in its operation modes: the contract's value;
 # the Quasar's floor is 6 A, about 1380 W.
@@ -114,6 +115,44 @@ def reaction_opt_in_fields() -> dict:
             {"consumption-range": [f"{lo} W", f"{c.CHARGER_MAX_CHARGE_POWER} W"]},
         ],
     }
+
+
+def reaction_opt_in_context() -> dict:
+    """The flex-context fields of the reaction opt-in while the opt-in file
+    is present: the inflexible sensors. FlexMeasures sums their forecasts
+    into each slot's ``reference``, the uncontrolled power the plan is
+    balanced against; without them the reference is 0. Each sensor goes
+    under the field that matches the sign it is stored with: the house's
+    Residential Load per phase (consumption positive) under
+    ``inflexible-consumption``, each solar panel's power (production
+    positive) under ``inflexible-production``. A field without sensors is
+    left out. Empty without the file.
+
+    The plan may change with them: the scheduler then plans the site as a
+    whole, house and solar included, so with unequal consumption and
+    production prices it plans the car around the forecast surplus, and the
+    aggregate it writes covers the whole site, not only the car. That is
+    what the design asks (the reference is the uncontrolled power the plan
+    is balanced against), but it means the opt-in changes the plan as well
+    as the reference."""
+    if _test_file(TEST_REACTION_OPT_IN_FILES) is None:
+        return {}
+    consumption = [
+        {"sensor": sensor_id}
+        for _, sensor_id in sorted(c.FM_RESIDENTIAL_LOAD_SENSOR_IDS.items())
+        if sensor_id
+    ]
+    production = [
+        {"sensor": panel["fm_sensor_id"]}
+        for panel in c.SOLAR_PANELS
+        if panel.get("fm_sensor_id")
+    ]
+    context = {}
+    if consumption:
+        context["inflexible-consumption"] = consumption
+    if production:
+        context["inflexible-production"] = production
+    return context
 
 
 class FMClient(AsyncIOEventEmitter):
@@ -183,6 +222,9 @@ class FMClient(AsyncIOEventEmitter):
     def __init__(self, hass: Hass, event_bus: EventBus):
         super().__init__()
         self.hass = hass
+        # The inflexible sensors last logged: a request logs them when they
+        # differ, so without the opt-in nothing is logged at all.
+        self._logged_opt_in_context: dict = {}
         self.__log = get_class_method_logger(module_name="fm_client")
 
         self.event_bus = event_bus
@@ -338,7 +380,8 @@ class FMClient(AsyncIOEventEmitter):
         if reaction_opt_in_fields():
             self.__log(
                 f"{_test_file(TEST_REACTION_OPT_IN_FILES)} present: the schedule "
-                "trigger carries react and the charger's operation modes."
+                "trigger carries react, the charger's operation modes and the "
+                "inflexible sensors."
             )
 
         # TODO: Anti-pattern — connection status is set here on success but callers are
@@ -1364,6 +1407,18 @@ class FMClient(AsyncIOEventEmitter):
         if len(flex_model_str) > 1500:
             flex_model_str = flex_model_str[:1500] + "..."
         self.__log(f"flex_model: {flex_model_str}.")
+        # A new dict, so the opt-in never ends up in the shared context.
+        opt_in_context = reaction_opt_in_context()
+        flex_context = {**c.FM_OPTIMISATION_CONTEXT, **opt_in_context}
+        # Logged when the set changes, not on every request: it is known only
+        # once the grid connection is provisioned, and then stays the same.
+        if opt_in_context != self._logged_opt_in_context:
+            self._logged_opt_in_context = opt_in_context
+            self.__log(
+                "flex_context inflexible sensors: consumption "
+                f"{opt_in_context.get('inflexible-consumption', [])}, production "
+                f"{opt_in_context.get('inflexible-production', [])}."
+            )
         schedule = {}
         max_retries = self.SCHEDULE_MAX_RETRIES
         for attempt in range(max_retries + 1):
@@ -1376,7 +1431,7 @@ class FMClient(AsyncIOEventEmitter):
                     duration=self.FM_SCHEDULE_DURATION_STR,
                     start=rounded_now.isoformat(),
                     flex_model=flex_model,
-                    flex_context=c.FM_OPTIMISATION_CONTEXT,
+                    flex_context=flex_context,
                 )
                 break
             except Exception as e:

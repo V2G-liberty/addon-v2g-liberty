@@ -310,6 +310,10 @@ async def test_the_trigger_sends_none_of_the_opt_in_fields(fm, monkeypatch, tmp_
     monkeypatch.setattr(
         fm_module, "TEST_REACTION_OPT_IN_FILES", (str(tmp_path / "absent"),)
     )
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(
+        c, "SOLAR_PANELS", [{"id": "a", "fm_sensor_id": 1213}], raising=False
+    )
     opted_in = _fixture("trigger_request_opt_in")
     (device,) = opted_in["flex-model"]
     await _get(fm)
@@ -317,6 +321,8 @@ async def test_the_trigger_sends_none_of_the_opt_in_fields(fm, monkeypatch, tmp_
     for key in ("react", "operation-modes"):
         assert key in device
         assert key not in sent["flex_model"]
+    for key in ("inflexible-consumption", "inflexible-production"):
+        assert key not in sent["flex_context"]
 
 
 @pytest.mark.asyncio
@@ -341,6 +347,81 @@ async def test_the_opt_in_file_puts_react_and_the_modes_in_the_trigger(
     assert sent["react"] is True
     assert sent["operation-modes"] == device["operation-modes"]
     assert sent["power-capacity"] == "7400 W"
+
+
+@pytest.mark.asyncio
+async def test_the_opt_in_file_names_the_inflexible_sensors_in_the_context(
+    fm, monkeypatch, tmp_path
+):
+    """FlexMeasures sums the forecasts of the inflexible sensors into the
+    reference: the Residential Load per phase as consumption, each panel's
+    power as production. A panel without an FM sensor is left out, and the
+    shared context itself is not changed."""
+    flag = tmp_path / "fm_reaction_optin"
+    flag.touch()
+    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    shared = {"consumption-price": {"sensor": 58}}
+    monkeypatch.setattr(c, "FM_OPTIMISATION_CONTEXT", shared, raising=False)
+    monkeypatch.setattr(
+        c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {3: 588, 1: 586, 2: 587}, raising=False
+    )
+    monkeypatch.setattr(
+        c,
+        "SOLAR_PANELS",
+        [
+            {"id": "a", "fm_sensor_id": 1213},
+            {"id": "b", "fm_sensor_id": None},  # not provisioned yet
+            {"id": "c", "fm_sensor_id": 1214},
+        ],
+        raising=False,
+    )
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert sent["consumption-price"] == {"sensor": 58}
+    assert sent["inflexible-consumption"] == [
+        {"sensor": 586},
+        {"sensor": 587},
+        {"sensor": 588},
+    ]
+    assert sent["inflexible-production"] == [{"sensor": 1213}, {"sensor": 1214}]
+    assert shared == {"consumption-price": {"sensor": 58}}
+
+
+@pytest.mark.asyncio
+async def test_the_inflexible_sensors_are_logged_once_not_per_request(
+    fm, monkeypatch, tmp_path, caplog
+):
+    """The set is the same for every request, so it is logged when it
+    changes; without the opt-in file there is nothing to log."""
+    monkeypatch.setattr(
+        fm_module, "TEST_REACTION_OPT_IN_FILES", (str(tmp_path / "absent"),)
+    )
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
+    with caplog.at_level(logging.INFO):
+        await _get(fm)
+        assert "inflexible sensors" not in caplog.text
+        flag = tmp_path / "fm_reaction_optin"
+        flag.touch()
+        monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+        await _get(fm)
+        await _get(fm)
+    assert caplog.text.count("flex_context inflexible sensors") == 1
+
+
+@pytest.mark.asyncio
+async def test_without_solar_panels_there_is_no_inflexible_production(
+    fm, monkeypatch, tmp_path
+):
+    flag = tmp_path / "fm_reaction_optin"
+    flag.touch()
+    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert sent["inflexible-consumption"] == [{"sensor": 586}]
+    assert "inflexible-production" not in sent
 
 
 def test_the_access_token_file_is_read_stripped_or_not_at_all(monkeypatch, tmp_path):
