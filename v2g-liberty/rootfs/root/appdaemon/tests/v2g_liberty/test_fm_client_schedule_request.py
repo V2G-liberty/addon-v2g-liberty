@@ -410,6 +410,28 @@ async def test_the_inflexible_sensors_are_logged_once_not_per_request(
 
 
 @pytest.mark.asyncio
+async def test_without_the_house_the_panels_are_not_sent_either(
+    fm, monkeypatch, tmp_path
+):
+    """After a start the first schedule request comes before the grid
+    connection is provisioned, so the Residential Load sensors are not known
+    yet while the panels are. The panels alone would make a reference of the
+    sun without the house: nothing is sent, and the reference stays 0."""
+    flag = tmp_path / "fm_reaction_optin"
+    flag.touch()
+    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {}, raising=False)
+    monkeypatch.setattr(
+        c, "SOLAR_PANELS", [{"id": "a", "fm_sensor_id": 1213}], raising=False
+    )
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs
+    for key in ("inflexible-consumption", "inflexible-production"):
+        assert key not in sent["flex_context"]
+    assert sent["flex_model"]["react"] is True  # the rest of the opt-in goes
+
+
+@pytest.mark.asyncio
 async def test_without_solar_panels_there_is_no_inflexible_production(
     fm, monkeypatch, tmp_path
 ):
