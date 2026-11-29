@@ -12,7 +12,7 @@ Updates sensor entities every ~10 seconds with realistic values:
 
 - **Household load** per phase, with a day profile (peak morning and evening, low at night) and the errors of the world below
 - **Charger impact** — reads `sensor.charger_real_charging_power` and adds it to the correct phase based on `CHARGER_CONNECTED_TO_PHASE`
-- **PV production** — follows the sun at the world's location: nothing between sunset and sunrise, and a low sun in winter gives little. Per panel, as the solar panel settings describe it (see [Panels](#panels))
+- **PV production** — per panel, as the solar panel settings describe it (see [Panels](#panels)): the latest FlexMeasures forecast for the panel's sensor (see [Following the PV forecast](#following-the-pv-forecast)), or without one a clear sky at the world's location. Nothing between sunset and sunrise either way
 - **Grid feed-in** — when PV surplus exceeds consumption on a phase, production entity increases
 
 All values are in whole watts, matching real smart meter (P1/DSMR) behaviour.
@@ -59,14 +59,22 @@ grid_pv_emulator:
 
 The meter measures a world (`emulator_world.py`) built so that a forecaster trained on it learns something real, and the reaction engine then sees a forecast error with the structure of a real one rather than white noise:
 
-- **The sun** of Utrecht by default (`latitude`, `longitude`; the weather station whose irradiance FlexMeasures uses for its PV forecasts): PV = peak power × 0.85 × sin(solar elevation), never more than peak power × sin(elevation) × 1.05.
-- **A slow drift**: a process with a correlation time of 20 minutes (`drift_tau_s`), with a spread of 20 % of the PV (`pv_drift`, one sky for all panels) and 400 W on the house (`house_drift_w`, the three phases together). It moves about 50 W per tick and 120 W per minute.
-- **Clouds** that take 20–80 % of the PV for 1–10 minutes, about 4 an hour (`clouds_per_hour`), only with the sun above 5°.
+- **The PV forecast**, for a panel that has one (see [Following the PV forecast](#following-the-pv-forecast)), or else **a clear sky** over Utrecht by default (`latitude`, `longitude`; the weather station whose irradiance FlexMeasures uses for its PV forecasts), on panels tilted 21° to the south-west (`panel_tilt_deg`, `panel_azimuth_deg`; the orientation of the PV history FlexMeasures trained on): the direct sun, weakened by the air it passes, on the panels' plane, plus a tenth of it as light from the sky. Under the clear sky PV = peak power × 0.85 × that irradiance in kW/m². Either way never more than 1.05 × peak power × the clear-sky irradiance.
+- **A slow drift**: a process with a correlation time of 20 minutes (`drift_tau_s`), with a spread of 20 % of the PV (`pv_drift`, one sky for all panels) and 400 W on the house (`house_drift_w`, the three phases together). It moves about 50 W per tick and 120 W per minute, by the time since the previous tick, so after a pause it has had the time to forget.
+- **Clouds** that take 20–80 % of the PV for 1–10 minutes, about 2 an hour (`clouds_per_hour`), only with the sun above 5°.
 - **A kettle** (about 2 kW for 2–3 minutes, `kettles_per_day: 4`) and **an oven** (2–3 kW for 10–30 minutes, `ovens_per_day: 1.5`) between 7:00 and 23:00, each on one phase.
 - **Meter noise** of ±50 W per phase per tick (`meter_noise_w`).
 - The house never drops below 50 W per phase.
 
-Times are Home Assistant's local time (the dev container itself runs on UTC). Each event is logged once when it starts (`World: oven 2600 W on L2 for 22.0 min.`), and the status line shows the sun, the PV and the events in progress. Everything random comes from one seed, logged at the start (`Grid & PV emulator started: seed 47, …`): the same seed, start time and tick give the same world, so a run can be replayed with `emulator_world.World` outside Home Assistant. A late-November day gives about 1 kWh of PV per kWp, about 28 clouds and a few kettles and ovens.
+Times are Home Assistant's local time (the dev container itself runs on UTC). Each event is logged once when it starts (`World: oven 2600 W on L2 for 22.0 min.`), and the status line shows the sun, the PV and the events in progress. Everything random comes from one seed, logged at the start (`Grid & PV emulator started: seed 47, …`): the same seed and tick times give the same world, so a run can be replayed with `emulator_world.World` outside Home Assistant. Under the clear sky a late-November day gives about 1.25 kWh of PV per kWp (a clear day with passing clouds), about 15 clouds and a few kettles and ovens.
+
+### Following the PV forecast
+
+A panel whose solar panel setting has a FlexMeasures sensor (`fm_sensor_id`, set when the panel is provisioned) follows the latest forecast for that sensor, so the PV carries the real weather and the PV part of the deviation is a forecast error, as for the house. Every 15 minutes the emulator fetches the next 3 hours at 5 minutes through V2G Liberty's own FlexMeasures client (`get_app("v2g-app").fm_client`, so no login of its own) without a source filter: FlexMeasures then gives the forecast for every slot from now on. Between the middles of the slots the forecast is interpolated, so it has no steps.
+
+On top come the drift and the clouds, the clouds centred so the PV averages out at the forecast: a forecast holds its clouds on average already, so between clouds the PV lies about 10 % above it. The clear-sky limit still holds: a forecast that still carries PV after sunset, as one trained on the old emulator does, gives nothing.
+
+A panel without a forecast for now (no sensor, a gap in the forecast, or fetches failing for longer than the 3 hours fetched) falls back to the clear sky, and then the weather is the world's own: on a grey day FlexMeasures expects little PV while the clear sky gives a clear day's worth, a weather mismatch rather than a forecast error. A switch between the two is logged once (`PV follows the FlexMeasures forecast for panel(s) [1, 2], a clear sky for none.`), a failed fetch once until one succeeds again, and the status line shows the forecast next to the PV.
 
 ### Panels
 

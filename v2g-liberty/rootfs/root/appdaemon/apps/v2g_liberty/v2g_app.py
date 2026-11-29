@@ -64,6 +64,9 @@ class V2GLibertyApp(Hass):
 
         start_module = datetime.now()
         fm_client = FMClient(self, event_bus=event_bus)
+        # Reachable through get_app("v2g-app") for the dev tools' grid/PV
+        # emulator, which follows the PV forecast.
+        self.fm_client = fm_client
         self._log_init_time("FMClient", start_module)
 
         start_module = datetime.now()
