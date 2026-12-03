@@ -1706,14 +1706,16 @@ class V2Gliberty:
         async with self.scheduling_timers_lock:
             await self.__cancel_charging_timers_unlocked()
 
-    async def __cancel_charging_timers_unlocked(self):
-        """The cancel itself; the caller holds scheduling_timers_lock."""
+    async def __cancel_charging_timers_unlocked(self, clear_rules: bool = True):
+        """The cancel itself; the caller holds scheduling_timers_lock. A new
+        schedule passes ``clear_rules=False``: it hands the engine its own
+        rules, and the engine keeps the old ones until the new ones start."""
         count = len(self.scheduling_timer_handles)
         for h in self.scheduling_timer_handles:
             await cancel_timer_silent(self.hass, h)
         self.scheduling_timer_handles = []
         self.__log(f"Canceled all {count} charging timers.")
-        if self.reaction_engine is not None:
+        if clear_rules and self.reaction_engine is not None:
             # The rules belong to the schedule whose timers just went.
             await self.reaction_engine.clear()
 
@@ -1824,7 +1826,7 @@ class V2Gliberty:
                 return
 
             # Cancel previous timers before creating new ones to prevent orphaned timers
-            await self.__cancel_charging_timers_unlocked()
+            await self.__cancel_charging_timers_unlocked(clear_rules=False)
 
             # Create new scheduling timers, to send a control signal for each value
             handles = []
@@ -1871,11 +1873,16 @@ class V2Gliberty:
                 await self.__set_charge_power(closing)
             self.scheduling_timer_handles = handles
 
-            # The reaction rules that came with this schedule, if any; the
-            # cancel above cleared the previous schedule's.
+            # The reaction rules that came with this schedule. The charger
+            # holds the previous schedule's power until this one's first
+            # slot, so the engine keeps the previous rules until then; a
+            # schedule without rules takes them away at once.
             rules = schedule.get("reaction_rules")
-            if self.reaction_engine is not None and rules is not None:
-                await self.reaction_engine.install(rules)
+            if self.reaction_engine is not None:
+                if rules is not None:
+                    await self.reaction_engine.install(rules)
+                else:
+                    await self.reaction_engine.clear()
 
         exp_soc_values = list(
             accumulate(

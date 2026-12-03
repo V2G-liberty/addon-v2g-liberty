@@ -187,6 +187,10 @@ class ReactionEngine:
         self._log = get_class_method_logger(module_name="reaction_engine")
 
         self._rules: ReactionSchedule | None = None
+        # The previous schedule's rules, until the current one starts: a
+        # schedule requested late in a slot starts at the next one, and
+        # until then the charger holds the previous schedule's power.
+        self._bridge: ReactionSchedule | None = None
         # Last signed net power per phase in W, import positive.
         self._net_w: dict[int, int] = {}
         self._last_sample_at: datetime | None = None
@@ -241,8 +245,11 @@ class ReactionEngine:
         return self._rules
 
     async def install(self, rules: ReactionSchedule):
-        """Take the rules of a new schedule; the previous ones go."""
+        """Take the rules of a new schedule. The previous ones stay for the
+        stretch before it starts, as the charger holds that schedule's power
+        until the new one's first slot."""
         self._abandon_excursion()  # closed, with its energy, not dropped
+        self._bridge = self._rules
         self._rules = rules
         self._reset_excursion()
         self._reset_drift()
@@ -256,6 +263,7 @@ class ReactionEngine:
             return
         self._abandon_excursion()
         self._rules = None
+        self._bridge = None
         self._reset_excursion()
         self._reset_drift()
         self._log("Reaction rules cleared.")
@@ -314,6 +322,8 @@ class ReactionEngine:
         if self._rules is None:
             return "no rules installed"
         rule = self._rules.rule_at(now)
+        if rule is None and self._bridge is not None and now < self._rules.start:
+            rule = self._bridge.rule_at(now)
         if rule is None:
             return "outside the schedule"
         if len(self._net_w) < c.GRID_PHASES:
