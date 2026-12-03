@@ -275,7 +275,8 @@ class V2Gliberty:
             state=get_local_now().strftime(c.DATE_TIME_FORMAT),
         )
 
-        await self.set_next_action(v2g_args=v2g_args)  # on initializing the app
+        # The settings savers in v2g_globals kick off without naming a source.
+        await self.set_next_action(v2g_args=v2g_args or "settings_change")
 
     async def set_next_action(self, v2g_args=None):
         """The function determines what action should be taken next based on
@@ -447,6 +448,12 @@ class V2Gliberty:
                 # Not checking > max charge (97%), we could also want to discharge based on schedule
                 soc_kwh = self.electric_vehicle.soc_kwh
                 schedule = None
+                sent_at = get_local_now()
+                # Read before the call, which changes them: without a client
+                # nothing goes out, and a request in flight makes fm_client
+                # refuse this one and remember it.
+                no_client = self.fm_client_app.client is None
+                in_flight = self.fm_client_app.fm_busy_getting_schedule is True
                 try:
                     schedule = await self.fm_client_app.get_new_schedule(
                         targets=self.calendar_targets,
@@ -457,9 +464,28 @@ class V2Gliberty:
                     self.__log(f"Exception getting schedule: {e}.")
                 if schedule is None:
                     self.__log("Schedule is None, not processing.")
+                    if no_client:
+                        outcome = "not_sent"
+                    elif (
+                        in_flight
+                        and self.fm_client_app.schedule_request_deferred is True
+                    ):
+                        # fm_client asks again once the one in flight is in.
+                        outcome = "waiting"
+                    else:
+                        outcome = "none"
+                    self.__report_schedule_request(v2g_args, sent_at, outcome)
                 else:
                     self.__log(f"New schedule: {schedule}")
-                    await self.__process_schedule(schedule=schedule)
+                    arrived_at = get_local_now()
+                    outcome = "error"  # unless the processing gets to its end
+                    try:
+                        in_force = await self.__process_schedule(schedule=schedule)
+                        outcome = "schedule" if in_force else "rejected"
+                    finally:
+                        self.__report_schedule_request(
+                            v2g_args, sent_at, outcome, arrived_at, schedule
+                        )
                     # A trigger that landed while this schedule was being
                     # fetched was refused, and this schedule does not know
                     # what it brought. Ask again, with the current data — also
@@ -1723,12 +1749,43 @@ class V2Gliberty:
     # PRIVATE FUNCTIONS FOR COMPOSING, GETTING AND PROCESSING SCHEDULES  #
     ######################################################################
 
-    async def __process_schedule(self, schedule: dict):
+    def __report_schedule_request(
+        self, v2g_args, sent_at, outcome, arrived_at=None, schedule=None
+    ):
+        """One ``schedule_request`` event per request for a schedule, for a
+        recorder (dev tools): when it went out, what asked for it and what
+        came of it. Only when something listens: the bus warns about an event
+        nobody hears, and a normal installation has no recorder."""
+        if not self.event_bus.listeners("schedule_request"):
+            return
+        if isinstance(v2g_args, str) and v2g_args:
+            reason = v2g_args
+        elif isinstance(v2g_args, dict):
+            # The 15-minute refresh: AppDaemon hands a timer its kwargs.
+            reason = "timer"
+        else:
+            reason = "unknown"
+        self.event_bus.emit_event(
+            "schedule_request",
+            sent_at=sent_at,
+            reason=reason,
+            outcome=outcome,
+            arrived_at=arrived_at,
+            schedule_start=schedule.get("start") if schedule is not None else None,
+            has_rules=schedule is not None
+            and schedule.get("reaction_rules") is not None,
+        )
+
+    async def __process_schedule(self, schedule: dict) -> bool:
         """Process a schedule by setting timers to start charging the car.
 
         If appropriate, also starts a charge directly.
         Finally, the expected SoC (given the schedule) is calculated and saved to
         sensor.soc_prognosis.
+
+        Returns whether the schedule was put in force: its timers set and its
+        reaction rules handed to the engine. False when it was turned away
+        before that, which leaves the timers and the rules as they were.
         """
 
         if await self.hass.get_state("input_select.charge_mode", None) != "Automatic":
@@ -1736,34 +1793,34 @@ class V2Gliberty:
             # (seconds) from Automatic (triggering a schedule to be fetched and this process is not
             # stopped by switching to an other charge_mode) to any other charge mode.
             self.__log("aborted: charge_mode is not automatic (any more).")
-            return
+            return False
 
         if not await self.evse_client_app.is_car_connected():
             self.__log("aborted: car is not connected")
-            return
+            return False
 
         if self.electric_vehicle.soc in self.EMPTY_STATES:
             self.__log("aborted: soc is 'unknown'")
-            return
+            return False
 
         if schedule is None:
             self.__log("aborted: no schedule found.")
-            return
+            return False
 
         values = schedule.get("values", None)
         if values is None:
             self.__log("aborted: no values found.")
-            return
+            return False
 
         duration = schedule.get("duration", None)
         if duration is None:
             self.__log("aborted: no duration found.")
-            return
+            return False
 
         start = schedule.get("start", None)
         if start is None:
             self.__log("aborted: no start datetime found.")
-            return
+            return False
 
         duration = isodate.parse_duration(duration)
         resolution = duration / len(values)
@@ -1776,7 +1833,7 @@ class V2Gliberty:
                 f"the set minimum ({c.EVENT_RESOLUTION})."
             )
             await self.handle_no_new_schedule("invalid_schedule", True)
-            return
+            return False
 
         # Detect invalid schedules
         # If a fallback schedule is sent assume that the schedule is invalid if all values
@@ -1790,7 +1847,7 @@ class V2Gliberty:
             )
             await self.handle_no_new_schedule("invalid_schedule", True)
             # Skip processing this schedule to keep the previous
-            return
+            return False
         else:
             await self.handle_no_new_schedule("invalid_schedule", False)
 
@@ -1813,17 +1870,17 @@ class V2Gliberty:
                 self.__log(
                     "aborted at the timer-lock re-check: charge_mode is not automatic (any more)."
                 )
-                return
+                return False
             if not await self.evse_client_app.is_car_connected():
                 self.__log(
                     "aborted at the timer-lock re-check: car is not connected (any more)."
                 )
-                return
+                return False
             if self.in_boost_to_reach_min_soc:
                 self.__log(
                     "aborted at the timer-lock re-check: in boost to reach min SoC."
                 )
-                return
+                return False
 
             # Cancel previous timers before creating new ones to prevent orphaned timers
             await self.__cancel_charging_timers_unlocked(clear_rules=False)
@@ -1905,7 +1962,7 @@ class V2Gliberty:
             await self.set_records_in_chart(
                 chart_line_name=ChartLine.SCHEDULE, records=None
             )
-            return
+            return True
 
         exp_soc_datetimes = [start + i * resolution for i in range(len(exp_soc_values))]
         expected_soc_based_on_scheduled_charges = [
@@ -1916,6 +1973,7 @@ class V2Gliberty:
             chart_line_name=ChartLine.SCHEDULE,
             records=expected_soc_based_on_scheduled_charges,
         )
+        return True
 
     async def __set_charge_power(self, kwargs: dict):
         """Wrapper function for start_charge_with_power on the modbus_evse module.

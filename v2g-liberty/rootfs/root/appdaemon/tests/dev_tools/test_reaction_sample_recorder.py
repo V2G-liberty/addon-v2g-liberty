@@ -1,11 +1,15 @@
-"""The reaction sample recorder: one CSV row per ``reaction_sample`` event.
-Built with ``object.__new__`` to skip ``hass.Hass.__init__``, like the
-emulator tests."""
+"""The reaction sample recorder: one CSV row per ``reaction_sample`` event,
+and next to it one per ``schedule_request`` event. Built with
+``object.__new__`` to skip ``hass.Hass.__init__``, like the emulator tests."""
 
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
-from dev_tools.reaction_sample_recorder import HEADER, ReactionSampleRecorder
+from dev_tools.reaction_sample_recorder import (
+    HEADER,
+    REQUEST_HEADER,
+    ReactionSampleRecorder,
+)
 
 CET = timezone(timedelta(hours=1))
 T0 = datetime(2026, 12, 10, 12, 0, tzinfo=CET)
@@ -15,18 +19,24 @@ class FakeBus:
     """Enough of the EventBus to count listeners and deliver an event."""
 
     def __init__(self):
-        self.listeners = []
+        self.by_event = {"reaction_sample": [], "schedule_request": []}
+
+    @property
+    def listeners(self):
+        return self.by_event["reaction_sample"]
 
     def add_event_listener(self, event, f):
-        assert event == "reaction_sample"
-        self.listeners.append(f)
+        self.by_event[event].append(f)
 
     def remove_event_listener(self, event, f):
-        assert event == "reaction_sample"
-        self.listeners.remove(f)
+        self.by_event[event].remove(f)
 
     def emit(self, **kwargs):
         for f in list(self.listeners):
+            f(**kwargs)
+
+    def emit_request(self, **kwargs):
+        for f in list(self.by_event["schedule_request"]):
             f(**kwargs)
 
 
@@ -53,9 +63,11 @@ def test_it_listens_on_the_apps_event_bus(tmp_path):
     bus = MagicMock()
     recorder = make_recorder(tmp_path / "s.csv", bus)
     recorder.get_app.assert_called_once_with("v2g-app")
-    bus.add_event_listener.assert_called_once_with(
-        "reaction_sample", recorder.on_sample
+    bus.add_event_listener.assert_any_call("reaction_sample", recorder.on_sample)
+    bus.add_event_listener.assert_any_call(
+        "schedule_request", recorder.on_schedule_request
     )
+    assert bus.add_event_listener.call_count == 2
     assert warnings_of(recorder) == []
 
 
@@ -166,6 +178,7 @@ def test_a_restart_of_the_recorder_leaves_one_listener(tmp_path):
     first.terminate()
     second = make_recorder(path, bus)
     assert bus.listeners == [second.on_sample]
+    assert bus.by_event["schedule_request"] == [second.on_schedule_request]
     bus.emit(time=T0, phase=1, deviation_w=0, raw_w=4400, setpoint_w=4400)
     assert len(path.read_text().splitlines()) == 2  # header and one row
 
@@ -225,3 +238,70 @@ def test_a_failed_rotation_at_start_warns_once_and_records_nothing(
     assert len(warnings_of(recorder)) == 1
     assert "not recording" in warnings_of(recorder)[0]
     assert path.read_text() == "time,surprise,raw_setpoint,clipped_setpoint,phase\n"
+
+
+def requests_of(tmp_path):
+    return (tmp_path / "schedule_requests.csv").read_text().splitlines()
+
+
+def test_each_schedule_request_is_a_row_next_to_the_samples(tmp_path):
+    """When it was sent, what asked for it, what came of it, when the
+    schedule arrived and when it starts; a request that brought nothing or
+    was not sent keeps its row."""
+    bus = FakeBus()
+    make_recorder(tmp_path / "s.csv", bus)
+    bus.emit_request(
+        sent_at=T0,
+        reason="timer",
+        outcome="schedule",
+        arrived_at=T0 + timedelta(seconds=4, milliseconds=250),
+        schedule_start="2026-12-10T12:00:00+01:00",
+        has_rules=True,
+    )
+    bus.emit_request(
+        sent_at=T0 + timedelta(minutes=1),
+        reason="significant_soc_change",
+        outcome="waiting",
+        arrived_at=None,
+        schedule_start=None,
+        has_rules=False,
+    )
+    bus.emit_request(
+        sent_at=T0 + timedelta(minutes=2),
+        reason="changed Amber price, emission\ns",
+        outcome="none",
+    )
+    assert requests_of(tmp_path) == [
+        REQUEST_HEADER,
+        (
+            "2026-12-10T12:00:00.000+01:00,timer,schedule,"
+            "2026-12-10T12:00:04.250+01:00,2026-12-10T12:00:00+01:00,1"
+        ),
+        "2026-12-10T12:01:00.000+01:00,significant_soc_change,waiting,,,0",
+        "2026-12-10T12:02:00.000+01:00,changed Amber price; emission s,none,,,0",
+    ]
+    assert REQUEST_HEADER == "sent,reason,outcome,arrived,schedule_start,rules"
+    assert not (tmp_path / "s.csv").exists()  # no sample, no samples file
+
+
+def test_the_requests_file_can_be_put_elsewhere(tmp_path):
+    bus = FakeBus()
+    make_recorder(tmp_path / "s.csv", bus, requests_path=str(tmp_path / "r.csv"))
+    bus.emit_request(sent_at=T0, reason="timer", outcome="none")
+    assert (tmp_path / "r.csv").read_text().splitlines()[0] == REQUEST_HEADER
+    assert not (tmp_path / "schedule_requests.csv").exists()
+
+
+def test_an_unwritable_requests_file_does_not_stop_the_samples(tmp_path):
+    """Each file keeps its own promise: one warning for the path that
+    cannot be written, and the other file carries on."""
+    bus = FakeBus()
+    recorder = make_recorder(
+        tmp_path / "s.csv", bus, requests_path=str(tmp_path / "missing" / "r.csv")
+    )
+    bus.emit_request(sent_at=T0, reason="timer", outcome="none")
+    bus.emit_request(sent_at=T0, reason="timer", outcome="none")
+    bus.emit(time=T0, phase=1, deviation_w=0, raw_w=4400, setpoint_w=4400)
+    assert len(warnings_of(recorder)) == 1
+    assert "r.csv" in warnings_of(recorder)[0]
+    assert len((tmp_path / "s.csv").read_text().splitlines()) == 2

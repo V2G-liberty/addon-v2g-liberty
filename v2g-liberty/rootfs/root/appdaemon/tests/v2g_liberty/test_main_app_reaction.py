@@ -95,6 +95,61 @@ async def test_a_rejected_schedule_installs_nothing(v2g):
 
 
 @pytest.mark.asyncio
+async def test_processing_says_the_schedule_was_put_in_force(v2g):
+    assert await v2g._V2Gliberty__process_schedule(_schedule(MagicMock())) is True
+
+
+@pytest.mark.asyncio
+async def test_a_refused_discharge_still_puts_the_schedule_in_force(v2g):
+    """Only the prognosis is left undrawn: the timers and the rules are in."""
+    v2g.discharge_refused_reason = "the charger refuses to discharge"
+    rules = MagicMock(name="ReactionSchedule")
+    assert await v2g._V2Gliberty__process_schedule(_schedule(rules)) is True
+    v2g.reaction_engine.install.assert_awaited_once_with(rules)
+    assert len(v2g.scheduling_timer_handles) == 13
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "why",
+    [
+        "the charge mode changed",
+        "the charge mode changed while waiting for the timer lock",
+        "the car is gone",
+        "the soc is unknown",
+        "no values",
+        "an invalid fallback schedule",
+        "a boost to the minimum soc runs",
+    ],
+)
+async def test_a_schedule_turned_away_says_so_and_changes_nothing(v2g, why):
+    """What the schedule request record calls rejected: the schedule came
+    in, and the timers and the rules stay as they were."""
+    schedule = _schedule(MagicMock())
+    if why == "the charge mode changed":
+        v2g.hass.get_state = AsyncMock(return_value="Max boost now")
+    elif why == "the charge mode changed while waiting for the timer lock":
+        v2g.hass.get_state = AsyncMock(side_effect=["Automatic", "Stop"])
+    elif why == "the car is gone":
+        v2g.evse_client_app.is_car_connected = AsyncMock(return_value=False)
+    elif why == "the soc is unknown":
+        v2g.electric_vehicle.soc = "unknown"
+    elif why == "no values":
+        del schedule["values"]
+    elif why == "an invalid fallback schedule":
+        schedule["scheduler_info"] = {"scheduler": "StorageFallbackScheduler"}
+    elif why == "a boost to the minimum soc runs":
+        v2g.in_boost_to_reach_min_soc = True
+    v2g.scheduling_timer_handles = ["the previous schedule's timer"]
+
+    assert await v2g._V2Gliberty__process_schedule(schedule) is False
+
+    v2g.reaction_engine.install.assert_not_awaited()
+    v2g.reaction_engine.clear.assert_not_awaited()
+    assert v2g.scheduling_timer_handles == ["the previous schedule's timer"]
+
+
+@pytest.mark.asyncio
 async def test_without_an_engine_a_schedule_still_goes_through(v2g):
     v2g.reaction_engine = None
     await v2g._V2Gliberty__process_schedule(_schedule(MagicMock()))
