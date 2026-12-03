@@ -42,7 +42,9 @@ in 0.9.2 together with the request side and a mode setting.
   minus plan) since the schedule arrived, in kWh, positive when the car
   would have taken more than planned; in shadow it is what the car would
   have built up. It is published as ``drift_kwh``, reset by every new
-  schedule, and logged once it passes DRIFT_LOG_KWH, the client's default
+  schedule (until that schedule starts it counts against the previous
+  rule, as the car's state of charge does move away from what the new plan
+  assumed), and logged once it passes DRIFT_LOG_KWH, the client's default
   threshold. A spell without a verdict, a stale meter, a lost charger or a
   schedule that ran out, counts for nothing: the clock restarts at the next
   verdict. The integration runs on every phase sample; the half-updated
@@ -247,9 +249,12 @@ class ReactionEngine:
     async def install(self, rules: ReactionSchedule):
         """Take the rules of a new schedule. The previous ones stay for the
         stretch before it starts, as the charger holds that schedule's power
-        until the new one's first slot."""
+        until the new one's first slot. The bridge is the schedule with a
+        rule for now: after a second schedule in the same slot it stays the
+        one before, as the first of the two never started."""
         self._abandon_excursion()  # closed, with its energy, not dropped
-        self._bridge = self._rules
+        if self._rules is not None and self._rules.rule_at(self._now()) is not None:
+            self._bridge = self._rules
         self._rules = rules
         self._reset_excursion()
         self._reset_drift()

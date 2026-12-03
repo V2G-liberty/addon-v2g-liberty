@@ -860,6 +860,23 @@ class TestANewScheduleThatStartsLater:
         assert sensor(engine)[1]["slot_start"] == self.NEXT_SLOT.isoformat()
 
     @pytest.mark.asyncio
+    async def test_a_second_schedule_in_the_same_slot_keeps_the_bridge(
+        self, engine, clock
+    ):
+        """A retry, a settings change or a SoC step just after the quarter
+        request: the first new schedule never started, so it is no bridge;
+        the charger still holds the power of the one before."""
+        await start(engine)
+        clock.now = self.LATE
+        await engine.install(rules(start=self.NEXT_SLOT))
+        clock.tick(30)
+        await engine.install(rules(start=self.NEXT_SLOT))
+        await sample(engine, 0)
+        state, attributes = sensor(engine)
+        assert state != "unavailable"
+        assert attributes["slot_start"] == NOON.isoformat()
+
+    @pytest.mark.asyncio
     async def test_after_a_clear_nothing_bridges(self, engine, clock):
         """Leaving Automatic, a disconnect or a boost took the plan away;
         a later schedule has nothing to bridge from."""
