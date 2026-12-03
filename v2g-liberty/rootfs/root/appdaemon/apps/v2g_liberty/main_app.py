@@ -275,7 +275,8 @@ class V2Gliberty:
             state=get_local_now().strftime(c.DATE_TIME_FORMAT),
         )
 
-        await self.set_next_action(v2g_args=v2g_args)  # on initializing the app
+        # The settings savers in v2g_globals kick off without naming a source.
+        await self.set_next_action(v2g_args=v2g_args or "settings_change")
 
     async def set_next_action(self, v2g_args=None):
         """The function determines what action should be taken next based on
@@ -447,6 +448,10 @@ class V2Gliberty:
                 # Not checking > max charge (97%), we could also want to discharge based on schedule
                 soc_kwh = self.electric_vehicle.soc_kwh
                 schedule = None
+                sent_at = get_local_now()
+                # Read before the call: a request in flight makes fm_client
+                # refuse this one and remember it.
+                in_flight = self.fm_client_app.fm_busy_getting_schedule is True
                 try:
                     schedule = await self.fm_client_app.get_new_schedule(
                         targets=self.calendar_targets,
@@ -455,6 +460,7 @@ class V2Gliberty:
                     )
                 except Exception as e:
                     self.__log(f"Exception getting schedule: {e}.")
+                self.__report_schedule_request(v2g_args, sent_at, in_flight, schedule)
                 if schedule is None:
                     self.__log("Schedule is None, not processing.")
                 else:
@@ -1722,6 +1728,38 @@ class V2Gliberty:
     ######################################################################
     # PRIVATE FUNCTIONS FOR COMPOSING, GETTING AND PROCESSING SCHEDULES  #
     ######################################################################
+
+    def __report_schedule_request(self, v2g_args, sent_at, in_flight, schedule):
+        """One ``schedule_request`` event per request for a schedule, for a
+        recorder (dev tools): when it went out, what asked for it and what
+        came of it. Only when something listens: the bus warns about an event
+        nobody hears, and a normal installation has no recorder."""
+        if not self.event_bus.listeners("schedule_request"):
+            return
+        if isinstance(v2g_args, str) and v2g_args:
+            reason = v2g_args
+        elif isinstance(v2g_args, dict):
+            # The 15-minute refresh: AppDaemon hands a timer its kwargs.
+            reason = "timer"
+        else:
+            reason = "unknown"
+        if schedule is not None:
+            outcome = "schedule"
+        elif in_flight and self.fm_client_app.schedule_request_deferred is True:
+            # Not sent: fm_client asks again once the one in flight is in.
+            outcome = "waiting"
+        else:
+            outcome = "none"
+        self.event_bus.emit_event(
+            "schedule_request",
+            sent_at=sent_at,
+            reason=reason,
+            outcome=outcome,
+            arrived_at=get_local_now() if schedule is not None else None,
+            schedule_start=schedule.get("start") if schedule is not None else None,
+            has_rules=schedule is not None
+            and schedule.get("reaction_rules") is not None,
+        )
 
     async def __process_schedule(self, schedule: dict):
         """Process a schedule by setting timers to start charging the car.

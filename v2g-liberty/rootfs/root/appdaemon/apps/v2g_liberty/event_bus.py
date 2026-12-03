@@ -130,6 +130,26 @@ class EventBus(AsyncIOEventEmitter):
         - **Arguments**:
             - `state` (str): connected state.
 
+    - `schedule_request`:
+        - **Description**: One request for a schedule and what came of it, for
+          a recorder (dev tools). Emitted when the request is over, and only
+          when something listens: a normal installation has no recorder.
+        - **Emitted by** main_app
+        - **Arguments**:
+            - `sent_at` (datetime): when the request went out, local time.
+            - `reason` (str): what asked for it, the source named to
+              `set_next_action`: `timer` for the 15-minute refresh,
+              `significant_soc_change`, `settings_change`, `initialise`,
+              `handle_car_connect`, `deferred_schedule_request` (the request
+              that follows one refused while another was in flight) and so
+              on; `unknown` when no source was named.
+            - `outcome` (str): `schedule` when FlexMeasures gave one, `none`
+              when it did not, `waiting` when the request was not sent
+              because another was still in flight.
+            - `arrived_at` (datetime | None): when the schedule came in.
+            - `schedule_start` (str | None): the schedule's start, as served.
+            - `has_rules` (bool): whether it carries reaction rules.
+
     #### Data / stats related
 
     - `today_energy_update`:
