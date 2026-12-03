@@ -37,8 +37,10 @@ class Clock:
         self.now += timedelta(seconds=seconds)
 
 
-def rules(name="schedule_with_reaction"):
+def rules(name="schedule_with_reaction", start=None):
     schedule = json.loads((FIXTURES / f"{name}.json").read_text())
+    if start is not None:
+        schedule["start"] = start.isoformat()
     return parse_reaction(schedule, sensor_id=65)
 
 
@@ -831,3 +833,58 @@ class TestDrift:
         assert attributes["drift_kwh"] == -0.5
         await engine.clear()
         assert sensor(engine)[1]["drift_kwh"] == 0.0
+
+
+class TestANewScheduleThatStartsLater:
+    """A schedule requested late in a slot starts at the next one (the
+    request rounds to the nearest slot). Until then the charger holds the
+    previous schedule's power, so the previous rules stay in force; the
+    engine must not fall silent for that stretch."""
+
+    LATE = NOON + timedelta(minutes=3, seconds=41)
+    NEXT_SLOT = NOON + timedelta(minutes=5)
+
+    @pytest.mark.asyncio
+    async def test_the_previous_rule_holds_until_the_new_schedule_starts(
+        self, engine, clock
+    ):
+        await start(engine)
+        clock.now = self.LATE
+        await engine.install(rules(start=self.NEXT_SLOT))
+        await sample(engine, 0)
+        state, attributes = sensor(engine)
+        assert state != "unavailable"
+        assert attributes["slot_start"] == NOON.isoformat()
+        clock.now = self.NEXT_SLOT
+        await sample(engine, 0)
+        assert sensor(engine)[1]["slot_start"] == self.NEXT_SLOT.isoformat()
+
+    @pytest.mark.asyncio
+    async def test_a_second_schedule_in_the_same_slot_keeps_the_bridge(
+        self, engine, clock
+    ):
+        """A retry, a settings change or a SoC step just after the quarter
+        request: the first new schedule never started, so it is no bridge;
+        the charger still holds the power of the one before."""
+        await start(engine)
+        clock.now = self.LATE
+        await engine.install(rules(start=self.NEXT_SLOT))
+        clock.tick(30)
+        await engine.install(rules(start=self.NEXT_SLOT))
+        await sample(engine, 0)
+        state, attributes = sensor(engine)
+        assert state != "unavailable"
+        assert attributes["slot_start"] == NOON.isoformat()
+
+    @pytest.mark.asyncio
+    async def test_after_a_clear_nothing_bridges(self, engine, clock):
+        """Leaving Automatic, a disconnect or a boost took the plan away;
+        a later schedule has nothing to bridge from."""
+        await start(engine)
+        await engine.clear()
+        clock.now = self.LATE
+        await engine.install(rules(start=self.NEXT_SLOT))
+        await sample(engine, 0)
+        state, attributes = sensor(engine)
+        assert state == "unavailable"
+        assert attributes["reason"] == "outside the schedule"

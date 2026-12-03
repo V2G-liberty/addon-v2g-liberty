@@ -42,7 +42,9 @@ in 0.9.2 together with the request side and a mode setting.
   minus plan) since the schedule arrived, in kWh, positive when the car
   would have taken more than planned; in shadow it is what the car would
   have built up. It is published as ``drift_kwh``, reset by every new
-  schedule, and logged once it passes DRIFT_LOG_KWH, the client's default
+  schedule (until that schedule starts it counts against the previous
+  rule, as the car's state of charge does move away from what the new plan
+  assumed), and logged once it passes DRIFT_LOG_KWH, the client's default
   threshold. A spell without a verdict, a stale meter, a lost charger or a
   schedule that ran out, counts for nothing: the clock restarts at the next
   verdict. The integration runs on every phase sample; the half-updated
@@ -187,6 +189,10 @@ class ReactionEngine:
         self._log = get_class_method_logger(module_name="reaction_engine")
 
         self._rules: ReactionSchedule | None = None
+        # The previous schedule's rules, until the current one starts: a
+        # schedule requested late in a slot starts at the next one, and
+        # until then the charger holds the previous schedule's power.
+        self._bridge: ReactionSchedule | None = None
         # Last signed net power per phase in W, import positive.
         self._net_w: dict[int, int] = {}
         self._last_sample_at: datetime | None = None
@@ -241,8 +247,14 @@ class ReactionEngine:
         return self._rules
 
     async def install(self, rules: ReactionSchedule):
-        """Take the rules of a new schedule; the previous ones go."""
+        """Take the rules of a new schedule. The previous ones stay for the
+        stretch before it starts, as the charger holds that schedule's power
+        until the new one's first slot. The bridge is the schedule with a
+        rule for now: after a second schedule in the same slot it stays the
+        one before, as the first of the two never started."""
         self._abandon_excursion()  # closed, with its energy, not dropped
+        if self._rules is not None and self._rules.rule_at(self._now()) is not None:
+            self._bridge = self._rules
         self._rules = rules
         self._reset_excursion()
         self._reset_drift()
@@ -256,6 +268,7 @@ class ReactionEngine:
             return
         self._abandon_excursion()
         self._rules = None
+        self._bridge = None
         self._reset_excursion()
         self._reset_drift()
         self._log("Reaction rules cleared.")
@@ -314,6 +327,8 @@ class ReactionEngine:
         if self._rules is None:
             return "no rules installed"
         rule = self._rules.rule_at(now)
+        if rule is None and self._bridge is not None and now < self._rules.start:
+            rule = self._bridge.rule_at(now)
         if rule is None:
             return "outside the schedule"
         if len(self._net_w) < c.GRID_PHASES:

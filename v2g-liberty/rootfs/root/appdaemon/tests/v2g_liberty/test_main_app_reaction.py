@@ -2,8 +2,9 @@
 them away when the schedule's timers go.
 
 The engine runs in shadow, so these tests only pin the hand-over: install
-on a schedule that carries rules, clear on one that does not and on every
-cancel of the charging timers. Without an engine (older tests, no wiring)
+on a schedule that carries rules (the engine bridges to it from the old
+ones), clear on one that does not and on every cancel of the charging
+timers. Without an engine (older tests, no wiring)
 nothing changes.
 """
 
@@ -63,9 +64,12 @@ def v2g(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_schedule_with_rules_installs_them(v2g):
+    """Without clearing first: the engine keeps the previous rules until the
+    new schedule starts, as the charger keeps the previous power."""
     rules = MagicMock(name="ReactionSchedule")
     await v2g._V2Gliberty__process_schedule(_schedule(rules))
     v2g.reaction_engine.install.assert_awaited_once_with(rules)
+    v2g.reaction_engine.clear.assert_not_awaited()
 
 
 @pytest.mark.asyncio
