@@ -2,9 +2,13 @@
 
 Creates emulated smart meter and PV inverter sensor entities in Home Assistant.
 Updates them every ~10 seconds with realistic values, including:
-- Household base load per phase (with time-of-day variation)
+- Household load per phase: a day profile with a slow drift, kettles and
+  ovens on one phase, and meter noise (the world, see emulator_world.py)
 - Charger power on the correct phase(s) (read from actual charger state)
-- PV production as a sine curve over the day
+- PV production per panel as the solar panel settings describe it (apps.yaml
+  fills in the rest): the latest FlexMeasures forecast for the panel's
+  sensor, fetched every 15 minutes through the app's FM client, or a clear
+  sky without one; a slow drift and clouds on top
 - Grid production (feed-in) when PV surplus exceeds consumption
 - A signed net-power sensor per phase (import positive, export negative) to
   test the grid dialog's "negative value" warning. It goes negative during PV
@@ -25,12 +29,17 @@ dialogs to test the full data pipeline without real hardware.
 Dev-only: this app is not included in the production Docker image.
 """
 
-import math
 import random
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import appdaemon.plugins.hass.hassapi as hass
-
+from dev_tools.emulator_world import (
+    PHASES,
+    ForecastSeries,
+    World,
+    WorldParams,
+    panels_from,
+)
 from v2g_liberty import constants as c
 
 
@@ -54,11 +63,38 @@ class GridPvEmulator(hass.Hass):
     _SURPRISE_ENTITY = "input_number.emulator_surprise_w"
     _last_surprise_w: float = 0.0
     _cycle: int = 0  # Alternating offset to ensure state changes
+    _panels_logged: list | None = None
+    _pv_numbers: frozenset = frozenset()  # the PV sensors written last tick
+    _following_logged: frozenset | None = None  # panels on a forecast
+    _forecast_failing: frozenset = frozenset()  # sensors whose fetch failed
+    # The PV forecast: fetched this often, this far ahead, at this step.
+    _FORECAST_EVERY_S = 15 * 60
+    _FORECAST_AHEAD = "PT3H"
+    _FORECAST_STEP = timedelta(minutes=5)
 
     def initialize(self):
         self._update_interval = int(self.args.get("update_interval", 10))
         self._pv_panels = self.args.get("pv_panels", [])
         self._base_load = self.args.get("base_load", {"l1": 800, "l2": 600, "l3": 400})
+
+        # The world the meter measures. Without a seed in apps.yaml one is
+        # chosen here; it is logged, so the run can be replayed.
+        params, unknown = WorldParams.from_args(self.args.get("world"))
+        if unknown:
+            self.log(f"Unknown world settings ignored: {unknown}", level="WARNING")
+        seed = self.args.get("seed")
+        if seed is None:
+            seed = random.SystemRandom().randrange(1_000_000)
+        self._world = World(
+            {p: float(self._base_load[f"l{p}"]) for p in PHASES}, params, int(seed)
+        )
+        # Per FlexMeasures sensor; the first fetch waits for the app's login.
+        self._forecasts: dict[int, ForecastSeries] = {}
+        self.run_every(
+            self._refresh_forecasts,
+            datetime.now(UTC) + timedelta(seconds=120),
+            self._FORECAST_EVERY_S,
+        )
 
         # Prefer real HA input entities (dev package) so the toggles are
         # interactive in the dev dashboard; create virtual fallbacks only when
@@ -126,27 +162,45 @@ class GridPvEmulator(hass.Hass):
         self.run_every(self._update_sensors, "now", self._update_interval)
         baseline = {k: round(v, 1) for k, v in self._energy.items()}
         self.log(
-            f"Grid & PV emulator started: base_load {self._base_load} W, "
-            f"{len(self._pv_panels)} PV panel(s), tick {self._update_interval}s, "
-            f"fuse {fuse_threshold}A, energy baseline (kWh) {baseline}"
+            f"Grid & PV emulator started: seed {self._world.seed}, "
+            f"base_load {self._base_load} W, tick {self._update_interval}s, "
+            f"fuse {fuse_threshold}A, energy baseline (kWh) {baseline}, "
+            f"world {params}"
         )
 
     def _update_sensors(self, kwargs):
         if self.get_state(self._PAUSE_ENTITY) == "on":
             return
 
-        now = datetime.now()
+        now = self._local_now()
         # Alternating +1/-1 offset ensures state always changes,
         # even when the rounded value would be identical.
         self._cycle = 1 - self._cycle
         offset = self._cycle  # 0 or 1
 
         # Calculate components
-        base = self._calculate_base_load(now)
+        panels = self._current_panels()
+        tick = self._world.step(
+            now, self._update_interval, panels, self._forecast_at(panels, now)
+        )
+        following = frozenset(tick.forecast_w)
+        if following != self._following_logged:
+            on_the_sky = sorted(set(tick.pv_w) - following)
+            self.log(
+                f"PV follows the FlexMeasures forecast for panel(s) "
+                f"{sorted(following) or 'none'}, a clear sky for "
+                f"{on_the_sky or 'none'}."
+            )
+            self._following_logged = following
+        for event in tick.started:
+            self.log(
+                f"World: {event.describe()} for {event.minutes_left(now):.1f} min."
+            )
+        base = tick.house_w
         extra_per_phase = self._surprise_w() / 3
         household = {p: base[p] + extra_per_phase for p in (1, 2, 3)}
         charger = self._calculate_charger_impact()
-        pv_per_phase = self._calculate_pv_per_phase(now)
+        pv_per_phase = tick.pv_by_phase
 
         force_negative = self.get_state(self._FORCE_NEGATIVE_ENTITY) == "on"
 
@@ -190,14 +244,25 @@ class GridPvEmulator(hass.Hass):
                 f"Emulated Grid Net L{phase}",
             )
 
-        # PV sensors (total per panel, not per phase)
-        pv_totals = self._calculate_pv_totals(now)
-        for i, power in enumerate(pv_totals, start=1):
+        # PV sensors (total per panel, not per phase). One that is no longer
+        # emulated (its panel left the settings) is set unavailable once, so
+        # it does not hang at its last value.
+        for number, power in tick.pv_w.items():
             self._set_sensor(
-                f"sensor.emulated_pv_power_{i}",
+                f"sensor.emulated_pv_power_{number}",
                 round(power),
-                f"Emulated PV Power {i}",
+                f"Emulated PV Power {number}",
             )
+        for number in sorted(self._pv_numbers - set(tick.pv_w)):
+            self.set_state(
+                f"sensor.emulated_pv_power_{number}",
+                state="unavailable",
+                attributes={
+                    **self._ENTITY_ATTRS_POWER,
+                    "friendly_name": f"Emulated PV Power {number}",
+                },
+            )
+        self._pv_numbers = frozenset(tick.pv_w)
 
         # Cumulative energy registers. The meter sums the phases at one instant,
         # gates the sign, then integrates — so use the CROSS-PHASE net, not the
@@ -241,7 +306,9 @@ class GridPvEmulator(hass.Hass):
         self._ticks_since_status += 1
         if self._status_every and self._ticks_since_status >= self._status_every:
             self._ticks_since_status = 0
-            self._log_status(household, charger, pv_per_phase, total_net_w, tariff)
+            self._log_status(
+                household, charger, pv_per_phase, total_net_w, tariff, tick, now
+            )
 
     def _set_sensor(self, entity_id: str, value: float, friendly_name: str):
         self.set_state(
@@ -275,15 +342,30 @@ class GridPvEmulator(hass.Hass):
         """Dutch dual tariff: 2 (dal) at night, 1 (normaal) during the day."""
         return 2 if now.hour < 7 or now.hour >= 23 else 1
 
-    def _log_status(self, household, charger, pv_per_phase, total_net_w, tariff):
-        """Heartbeat: per-phase net, the cross-phase net + gate, register totals."""
+    def _log_status(
+        self, household, charger, pv_per_phase, total_net_w, tariff, tick, now
+    ):
+        """Heartbeat: per-phase net, the cross-phase net + gate, the sun and
+        the world's events, register totals."""
         per_phase = {
             p: round(household[p] + charger[p] - pv_per_phase[p]) for p in (1, 2, 3)
         }
         direction = "import" if total_net_w > 0 else "export"
+        events = (
+            "; ".join(
+                f"{e.describe()} ({e.minutes_left(now):.1f} min left)"
+                for e in tick.active
+            )
+            or "none"
+        )
+        pv = f"PV {round(sum(tick.pv_w.values()))} W"
+        if tick.forecast_w:
+            pv += f" (forecast {round(sum(tick.forecast_w.values()))} W)"
         self.log(
             f"net/phase (W) {per_phase} | cross-phase {round(total_net_w)} W -> "
-            f"{direction} (tarif {tariff}) | registers (kWh) "
+            f"{direction} (tarif {tariff}) | sun {tick.elevation_deg:.1f}°, "
+            f"{pv} | events: {events} | "
+            f"registers (kWh) "
             f"cons_t1={round(self._energy['import_t1'], 3)} "
             f"cons_t2={round(self._energy['import_t2'], 3)} "
             f"prod_t1={round(self._energy['export_t1'], 3)} "
@@ -305,23 +387,85 @@ class GridPvEmulator(hass.Hass):
             self._last_surprise_w = surprise_w
         return surprise_w
 
-    def _calculate_base_load(self, now: datetime) -> dict[int, float]:
-        """Calculate household base load per phase with time-of-day variation."""
-        hour = now.hour + now.minute / 60
+    @staticmethod
+    def _local_now() -> datetime:
+        """Home Assistant's local time (the container may run on UTC), for
+        the day profile, the tariff and the sun."""
+        return datetime.now(tz=c.TZ) if c.TZ else datetime.now().astimezone()
 
-        # Time-of-day factor
-        if 7 <= hour < 9 or 17 <= hour < 21:
-            factor = 1.5  # Morning/evening peak
-        elif 23 <= hour or hour < 6:
-            factor = 0.5  # Night
-        else:
-            factor = 1.0
+    def _current_panels(self):
+        """The panels to emulate, from the solar panel settings with apps.yaml
+        filling in; read every tick, as the settings can change while the
+        emulator runs. A change is logged once."""
+        panels = panels_from(self._pv_panels, c.SOLAR_PANELS)
+        if panels != self._panels_logged:
+            described = ", ".join(
+                f"{p.number}: {p.peak_wp:.0f} Wp on "
+                + "/".join(f"L{phase}" for phase in p.phases)
+                for p in panels
+            )
+            self.log(f"PV panels: {described or 'none'}")
+            self._panels_logged = panels
+        return panels
 
-        return {
-            1: self._base_load["l1"] * factor + random.uniform(-200, 200),
-            2: self._base_load["l2"] * factor + random.uniform(-150, 150),
-            3: self._base_load["l3"] * factor + random.uniform(-100, 100),
-        }
+    def _forecast_at(self, panels, now: datetime) -> dict[int, float]:
+        """The PV forecast at ``now`` per panel number, for the panels whose
+        sensor has one."""
+        forecast_w = {}
+        for panel in panels:
+            series = self._forecasts.get(panel.fm_sensor_id)
+            value = series.value_at(now) if series else None
+            if value is not None:
+                forecast_w[panel.number] = value
+        return forecast_w
+
+    async def _refresh_forecasts(self, kwargs):
+        """Fetch the latest PV forecast for each emulated panel with a
+        FlexMeasures sensor, through the app's FM client. Without a source
+        filter FlexMeasures gives the measurements for the past and the
+        forecast for the future, so the series starts at the current slot.
+        A failed fetch keeps what was fetched before, which still covers
+        the next hours; it is logged once until a fetch succeeds again."""
+        sensor_ids = sorted(
+            {
+                p.fm_sensor_id
+                for p in panels_from(self._pv_panels, c.SOLAR_PANELS)
+                if p.fm_sensor_id
+            }
+        )
+        if not sensor_ids:
+            return
+        fm_client = getattr(await self.get_app("v2g-app"), "fm_client", None)
+        if fm_client is None:
+            return
+        now = self._local_now()
+        start = now.replace(minute=now.minute - now.minute % 5, second=0, microsecond=0)
+        forecasts = dict(self._forecasts)
+        failing = set(self._forecast_failing)
+        for sensor_id in sensor_ids:
+            response = await fm_client.get_sensor_data(
+                sensor_id=sensor_id,
+                start=start.isoformat(),
+                duration=self._FORECAST_AHEAD,
+                uom="W",
+                resolution="PT5M",
+            )
+            series = ForecastSeries.from_response(response, self._FORECAST_STEP)
+            if series is None:
+                if sensor_id not in failing:
+                    self.log(
+                        f"No PV forecast from FlexMeasures for sensor {sensor_id}; "
+                        "keeping what was fetched before.",
+                        level="WARNING",
+                    )
+                    failing.add(sensor_id)
+                continue
+            if sensor_id in failing:
+                self.log(f"PV forecast for sensor {sensor_id} fetched again.")
+                failing.discard(sensor_id)
+            forecasts[sensor_id] = series
+        self._forecasts = forecasts
+        self._forecast_failing = frozenset(failing)
 
     def _calculate_charger_impact(self) -> dict[int, float]:
         """Read actual charger power and distribute over the correct phase(s)."""
@@ -351,47 +495,3 @@ class GridPvEmulator(hass.Hass):
             impact[charger_phase] = charger_power
 
         return impact
-
-    def _calculate_pv_totals(self, now: datetime) -> list[float]:
-        """Calculate total PV production per panel."""
-        results = []
-        for panel in self._pv_panels:
-            peak_wp = panel.get("peak_wp", 5000)
-            power = self._pv_power(now, peak_wp)
-            results.append(power)
-        return results
-
-    def _calculate_pv_per_phase(self, now: datetime) -> dict[int, float]:
-        """Calculate PV production distributed over phases."""
-        pv = {1: 0.0, 2: 0.0, 3: 0.0}
-
-        for panel in self._pv_panels:
-            peak_wp = panel.get("peak_wp", 5000)
-            phases = panel.get("phases", 1)
-            connected_to = panel.get("connected_to_phase", 1)
-            power = self._pv_power(now, peak_wp)
-
-            if phases == 3:
-                per_phase = power / 3
-                for p in (1, 2, 3):
-                    pv[p] += per_phase
-            else:
-                pv[connected_to] += power
-
-        return pv
-
-    @staticmethod
-    def _pv_power(now: datetime, peak_wp: float) -> float:
-        """Calculate PV power as a sine curve over the day."""
-        hour = now.hour + now.minute / 60
-
-        if hour <= 6 or hour >= 21:
-            return 0.0
-
-        # Sine curve: 0 at 6:00, peak at 13:30, 0 at 21:00
-        sun_factor = max(0.0, math.sin((hour - 6) / 15 * math.pi))
-
-        # Add some variation (clouds, etc.)
-        cloud_factor = 0.8 + random.uniform(0, 0.4)
-
-        return peak_wp * sun_factor * cloud_factor

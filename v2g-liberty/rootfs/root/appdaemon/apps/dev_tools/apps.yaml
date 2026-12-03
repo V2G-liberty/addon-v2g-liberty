@@ -7,6 +7,14 @@ grid_pv_emulator:
   log: grid_pv_emulator_log
   update_interval: 10
   status_log_seconds: 30
+  # The world the meter measures (emulator_world.py, the README has the
+  # details): a clear sky over Utrecht on panels at 21 degrees south-west,
+  # a slow drift, clouds, kettles and ovens, meter noise. Without a seed one
+  # is chosen at start and logged. Settings of the world go under `world:`,
+  # e.g. `world: {house_drift_w: 0}`.
+  # seed: 47
+  # Used until a solar panel in the settings reads the same sensor; then
+  # that panel's peak power and phases are used.
   pv_panels:
     - peak_wp: 3200
       phases: 1
