@@ -268,9 +268,16 @@ Writes the reaction engine's verdict per meter sample to `/config/logs/reaction_
 - Each row is flushed, and the file is opened per row, so you can delete it while the app runs to start afresh. An unwritable path gives one warning and no further attempts.
 - Configuration: `path` in `apps.yaml`. The app depends on `v2g-app`, whose event bus it listens to (`reaction_sample` and `schedule_request`), so it reloads with it.
 - **Schedule requests.** Next to the samples, in the same folder, `schedule_requests.csv` gets one row per request for a schedule (`requests_path` in `apps.yaml` to put it elsewhere), so the samples can be read against the plans that came and why they were asked for. Columns `sent,reason,outcome,arrived,schedule_start,rules`:
-  - `sent` and `arrived` are ISO 8601 with offset and milliseconds. The schedule is in force from `arrived`; its first slot is `schedule_start`, which lies after `arrived` when the request went out in the second half of a five-minute slot (the engine keeps the previous rule until then).
+  - `sent` and `arrived` are ISO 8601 with offset and milliseconds. `arrived` is when a schedule came in, just before it was processed; whether it was put in force is in `outcome`. Its first slot is `schedule_start`, which lies after `arrived` when the request went out in the second half of a five-minute slot (the engine keeps the previous rule until then).
   - `reason` is what asked for the request: `timer` (the refresh 15 minutes after the previous call), `significant_soc_change` (a step of 2 % in the state of charge), `settings_change`, `initialise` (the start of the app), `handle_car_connect`, `__handle_charge_mode_change`, `changed v2g_events` (the calendar), `deferred_schedule_request` and so on.
-  - `outcome` is `schedule`, `none` (FlexMeasures gave no schedule) or `waiting`: the request was not sent because another was in flight, and the request that follows that one has the reason `deferred_schedule_request`.
-  - `rules` is 1 when the schedule carries reaction rules, 0 when not.
+  - `outcome` says what came of the request:
+    - `schedule`: a schedule came in and was put in force, its timers set and its reaction rules handed to the engine (within a second of `arrived`). Only this one means a new plan.
+    - `rejected`: a schedule came in and was turned away: the charge mode was no longer Automatic, the car was disconnected, a boost to the minimum SoC was running, or the schedule was invalid. The timers and the rules stay as they were, which after a change of charge mode or a disconnect means none.
+    - `error`: a schedule came in and processing it raised an exception; whether it is in force is not known. The error log has the traceback.
+    - `none`: the request went out and no schedule came of it: FlexMeasures gave none, or the request failed (a timeout, a network error).
+    - `not_sent`: nothing went out, because the FlexMeasures client was not ready, as at a start before the login.
+    - `waiting`: nothing went out, because another request was in flight; the request that follows that one has the reason `deferred_schedule_request`.
+  - `rules` is 1 when the schedule carries reaction rules, 0 when not, whatever came of it: with `rejected` they were not installed.
+  - A row is written when its request is over, so a request refused meanwhile (`waiting`) stands above the one that was in flight. Sort on `sent` for the order in which they were made.
   - About 100 rows a day; rotated like the samples. The 0.9.2 retriggers (a band exit, drift, a target) will show up here as reasons of their own.
 - Like the emulators it is stripped from the add-on image; on a pre-production host it can be placed by hand as described above.

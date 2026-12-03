@@ -1,6 +1,7 @@
 """set_next_action reports every request for a schedule on the event bus,
 for a recorder (dev tools): when it went out, what asked for it and what
-came of it. Only when something listens."""
+came of it, where "schedule" means the plan was put in force, not that it
+came in. Only when something listens."""
 
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,7 +13,8 @@ from apps.v2g_liberty.main_app import V2Gliberty
 
 TZ = timezone(timedelta(hours=1))
 T0 = datetime(2026, 12, 10, 12, 3, 41, tzinfo=TZ)
-TOOK = timedelta(seconds=4)
+TOOK = timedelta(seconds=4)  # FlexMeasures, to answer
+PROCESSING = timedelta(milliseconds=500)  # the app, to set the timers
 START = "2026-12-10T12:05:00+01:00"
 
 
@@ -56,10 +58,15 @@ def v2g(monkeypatch, clock):
     app.fm_client_app.schedule_request_deferred = False
     app.fm_client_app.pop_deferred_schedule_request = MagicMock(return_value=False)
     answers(app, clock, {"start": START, "reaction_rules": object()})
+    app.processing = processes(clock, puts_in_force=True)
     with (
         patch("apps.v2g_liberty.main_app.set_oneshot_timer", AsyncMock()),
         patch("apps.v2g_liberty.main_app.get_local_now", clock),
-        patch.object(app, "_V2Gliberty__process_schedule", AsyncMock()),
+        patch.object(
+            app,
+            "_V2Gliberty__process_schedule",
+            AsyncMock(side_effect=lambda schedule: app.processing(schedule)),
+        ),
     ):
         yield app
 
@@ -74,6 +81,19 @@ def answers(app, clock, schedule):
     app.fm_client_app.get_new_schedule = AsyncMock(side_effect=get_new_schedule)
 
 
+def processes(clock, puts_in_force=None, raises=None):
+    """Processing takes PROCESSING, then says whether the schedule was put
+    in force, or raises."""
+
+    def process(schedule):
+        clock.now += PROCESSING
+        if raises is not None:
+            raise raises
+        return puts_in_force
+
+    return process
+
+
 def reported(v2g) -> dict:
     v2g.event_bus.emit_event.assert_called_once()
     assert v2g.event_bus.emit_event.call_args.args == ("schedule_request",)
@@ -81,7 +101,8 @@ def reported(v2g) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_a_request_is_reported_with_its_reason_and_what_came_of_it(v2g):
+async def test_a_schedule_put_in_force_is_reported_with_its_reason(v2g):
+    """arrived_at is when it came in, before the processing."""
     await v2g.set_next_action(v2g_args="significant_soc_change")
     assert reported(v2g) == {
         "sent_at": T0,
@@ -91,6 +112,33 @@ async def test_a_request_is_reported_with_its_reason_and_what_came_of_it(v2g):
         "schedule_start": START,
         "has_rules": True,
     }
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_that_is_turned_away_is_rejected(v2g, clock):
+    """The charge mode changed, the car left, a boost runs or the schedule
+    is invalid: it came in, and nothing was put in force."""
+    v2g.processing = processes(clock, puts_in_force=False)
+    await v2g.set_next_action(v2g_args="timer")
+    assert reported(v2g) == {
+        "sent_at": T0,
+        "reason": "timer",
+        "outcome": "rejected",
+        "arrived_at": T0 + TOOK,
+        "schedule_start": START,
+        "has_rules": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_processing_that_raises_is_an_error_and_still_a_row(v2g, clock):
+    """Whether the plan is in force is not known then; the request must not
+    drop out of the record, and the exception goes on as before."""
+    v2g.processing = processes(clock, raises=RuntimeError("no chart"))
+    with pytest.raises(RuntimeError, match="no chart"):
+        await v2g.set_next_action(v2g_args="timer")
+    assert reported(v2g)["outcome"] == "error"
+    assert reported(v2g)["arrived_at"] == T0 + TOOK
 
 
 @pytest.mark.asyncio
@@ -114,7 +162,8 @@ async def test_a_schedule_without_rules_says_so(v2g, clock):
 
 
 @pytest.mark.asyncio
-async def test_a_request_that_brings_nothing_is_reported_too(v2g, clock):
+async def test_a_request_that_brings_nothing_is_none(v2g, clock):
+    """It went out, and FlexMeasures gave no schedule or the request failed."""
     answers(v2g, clock, None)
     await v2g.set_next_action(v2g_args="handle_car_connect")
     assert reported(v2g) == {
@@ -125,6 +174,22 @@ async def test_a_request_that_brings_nothing_is_reported_too(v2g, clock):
         "schedule_start": None,
         "has_rules": False,
     }
+
+
+@pytest.mark.asyncio
+async def test_a_request_that_raises_is_none(v2g):
+    v2g.fm_client_app.get_new_schedule = AsyncMock(side_effect=TimeoutError())
+    await v2g.set_next_action(v2g_args="timer")
+    assert reported(v2g)["outcome"] == "none"
+
+
+@pytest.mark.asyncio
+async def test_without_a_client_nothing_went_out(v2g, clock):
+    """At a start, before the login: not FlexMeasures giving no schedule."""
+    answers(v2g, clock, None)
+    v2g.fm_client_app.client = None
+    await v2g.set_next_action(v2g_args="initialise")
+    assert reported(v2g)["outcome"] == "not_sent"
 
 
 @pytest.mark.asyncio

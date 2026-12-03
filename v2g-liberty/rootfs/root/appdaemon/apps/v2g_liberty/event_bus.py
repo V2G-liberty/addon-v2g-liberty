@@ -143,12 +143,26 @@ class EventBus(AsyncIOEventEmitter):
               `handle_car_connect`, `deferred_schedule_request` (the request
               that follows one refused while another was in flight) and so
               on; `unknown` when no source was named.
-            - `outcome` (str): `schedule` when FlexMeasures gave one, `none`
-              when it did not, `waiting` when the request was not sent
-              because another was still in flight.
-            - `arrived_at` (datetime | None): when the schedule came in.
+            - `outcome` (str): what came of it.
+                - `schedule`: a schedule came in and was put in force (its
+                  timers set, its reaction rules handed to the engine).
+                - `rejected`: a schedule came in and was turned away: the
+                  charge mode was no longer Automatic, the car was gone, a
+                  boost to the minimum SoC was running, or the schedule was
+                  invalid. The timers and the rules stay as they were.
+                - `error`: a schedule came in and processing it raised;
+                  whether it is in force is not known (see the error log).
+                - `none`: the request went out and no schedule came of it:
+                  FlexMeasures gave none, or the request failed.
+                - `not_sent`: nothing went out, the FlexMeasures client was
+                  not ready (a start, before the login).
+                - `waiting`: nothing went out, another request was still in
+                  flight; fm_client asks again once that one is in.
+            - `arrived_at` (datetime | None): when the schedule came in, just
+              before it was processed.
             - `schedule_start` (str | None): the schedule's start, as served.
-            - `has_rules` (bool): whether it carries reaction rules.
+            - `has_rules` (bool): whether it carries reaction rules, put in
+              force or not.
 
     #### Data / stats related
 
