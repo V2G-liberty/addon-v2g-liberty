@@ -147,9 +147,10 @@ class EventBus(AsyncIOEventEmitter):
                 - `schedule`: a schedule came in and was put in force (its
                   timers set, its reaction rules handed to the engine).
                 - `rejected`: a schedule came in and was turned away: the
-                  charge mode was no longer Automatic, the car was gone, a
-                  boost to the minimum SoC was running, or the schedule was
-                  invalid. The timers and the rules stay as they were.
+                  charge mode was no longer Automatic, the car was gone, the
+                  SoC was unknown, a boost to the minimum SoC was running, or
+                  the schedule was incomplete (no values, duration or start)
+                  or invalid. The timers and the rules stay as they were.
                 - `error`: a schedule came in and processing it raised;
                   whether it is in force is not known (see the error log).
                 - `none`: the request went out and no schedule came of it:

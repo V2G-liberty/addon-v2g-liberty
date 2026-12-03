@@ -53,18 +53,18 @@ can be read against the plans that came and why they were asked for::
 ``schedule_start``. ``reason`` is what asked for the request: ``timer`` (the
 15-minute refresh), ``significant_soc_change``, ``settings_change``,
 ``initialise`` and so on, a comma in it written as a semicolon. ``outcome``
-says what came of it: ``schedule`` (it came in and was put in force, so a
-new plan and its rules hold from ``arrived``), ``rejected`` (it came in and
-was turned away, for instance because the charge mode had changed or the car
-had gone; nothing changed), ``error`` (processing it raised; not known),
-``none`` (sent, and no schedule came of it), ``not_sent`` (the FlexMeasures
-client was not ready) or ``waiting`` (not sent, another request was in
-flight; the request that follows it has the reason
-``deferred_schedule_request``). ``rules`` is 1 when the schedule carries
-reaction rules, 0 when not, whatever came of it. A row is written when its
-request is over, so a request refused meanwhile stands above the one that
-was in flight: sort on ``sent`` for the order in which they were made. The
-same rotation and the same promise about a path that cannot be written
+says what came of it: ``schedule`` (it came in and was put in force, so a new
+plan and its rules hold, usually within a second of ``arrived``),
+``rejected`` (it came in and was turned away, for instance because the charge
+mode had changed or the car had gone; nothing changed), ``error`` (processing
+it raised; not known), ``none`` (sent, and no schedule came of it),
+``not_sent`` (the FlexMeasures client was not ready) or ``waiting`` (not
+sent, another request was in flight; the request that follows it has the
+reason ``deferred_schedule_request``). ``rules`` is 1 when the schedule
+carries reaction rules, 0 when not, whatever came of it. A row is written
+when its request is over, so a request refused meanwhile stands above the one
+that was in flight: sort on ``sent`` for the order in which they were made.
+The same rotation and the same promise about a path that cannot be written
 apply, per file.
 """
 
