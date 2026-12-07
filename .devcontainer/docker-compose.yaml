@@ -30,7 +30,7 @@ services:
 
   homeassistant:
     logging: *default-logging
-    image: homeassistant/home-assistant:2026.9.4
+    image: homeassistant/home-assistant:2026.12.0
     restart: unless-stopped
     ports:
       - 8123:8123
