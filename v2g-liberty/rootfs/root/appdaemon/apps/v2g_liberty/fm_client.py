@@ -881,19 +881,23 @@ class FMClient(AsyncIOEventEmitter):
             return False
 
         try:
+            # FlexMeasures answers a post with 202 (Accepted) and ingests the
+            # data in a background job. From 0.10.0 the client waits for that
+            # job by default; the sender does not read the data back, so it
+            # returns as soon as the server has accepted the post, as before.
             await self.client.post_sensor_data(
                 sensor_id=sensor_id,
                 values=values,
                 start=start,
                 duration=duration,
                 unit=uom,
+                await_ingestion=False,
             )
         except Exception as e:
-            # flexmeasures-client raises on any status other than its single
-            # expected one. FlexMeasures returns 202 (Accepted) for sensor-data
-            # posts, which the client (0.8.1) does not whitelist. A 2xx status
-            # means the data was accepted, so treat it as success rather than a
-            # failure (which would otherwise retry forever and flag FM as down).
+            # Older clients raise on any status other than their single
+            # expected one, 202 (Accepted) included. A 2xx status means the
+            # data was accepted, so treat it as success rather than a failure
+            # (which would otherwise retry forever and flag FM as down).
             status = _fm_http_status(e)
             if status is not None and 200 <= status < 300:
                 self.__log(
@@ -1050,7 +1054,7 @@ class FMClient(AsyncIOEventEmitter):
         the trigger and get_schedule, and on FlexMeasures 0.33+ a wait for the
         scheduling job of up to job_polling_timeout, plus the status lookup
         that may start just before that deadline. Then the retries, with a
-        one-second pause between attempts. With the 0.9.6 defaults: 4202 s.
+        one-second pause between attempts. With the client's defaults: 4202 s.
 
         A request younger than this is still being worked on, so a second one
         would only duplicate it; the guard in get_new_schedule only treats a

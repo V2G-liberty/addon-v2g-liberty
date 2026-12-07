@@ -202,6 +202,13 @@ class TestPostSensorDataClassification:
         fm.set_fm_connection_status.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_post_does_not_wait_for_ingestion(self, fm):
+        # The client would otherwise wait for the server's ingestion job on
+        # every post; the sender never reads the data back.
+        await _post(fm)
+        assert fm.client.post_sensor_data.call_args.kwargs["await_ingestion"] is False
+
+    @pytest.mark.asyncio
     async def test_success_for_healthy_sensor_emits_nothing(self, fm):
         # No exception -> normal success; the happy path must stay silent.
         result = await _post(fm)
