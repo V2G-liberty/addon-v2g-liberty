@@ -744,8 +744,11 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             ):
                 # Only a stop that reached the charger counts; otherwise the
                 # setpoint stays as it was, so stop_charging's own 0 W request
-                # writes it again.
+                # (or else the base poll) writes it again.
+                self._failed_setpoint = None
                 self._note_requested_power(0, at)
+            else:
+                self._failed_setpoint = 0
             await self._modbus_write_mbr(
                 self._MBR_SUSPEND_MODE, 0, source=f"set_charger_action: stop {reason}"
             )
@@ -1049,10 +1052,13 @@ class EVtecBiDiProClient(BidirectionalEVSE):
         charge_power: int,
         skip_min_soc_check: bool = False,
         source: str | None = None,
+        retry_of: int | None = None,
     ):
         """Set the desired (dis)charge power in Watt (X+86). Does not by itself
         start a session. Checks: not below the minimum SoC when discharging,
         within the configured maxima, and the two V2G interlocks / windows.
+        ``retry_of``: the failed setpoint this call writes again, see the
+        base class.
         """
         self._log(f"called from {source}, power {charge_power}.", level="DEBUG")
         if not self._am_i_active:
@@ -1090,6 +1096,11 @@ class EVtecBiDiProClient(BidirectionalEVSE):
         elif charge_power > 0:
             charge_power = await self._clamp_to_charge_window(charge_power, source)
 
+        if retry_of is not None and self._failed_setpoint != retry_of:
+            # A newer request took over while this retry waited.
+            return
+        self._failed_setpoint = None
+
         if self.requested_charge_power == charge_power:
             self._log(
                 f"New-charge-power-setting from {source=} is same as "
@@ -1105,8 +1116,9 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             source=f"set_charge_power, from {source}",
         )
         if not res:
-            # Not recorded: the next request for this power writes it again
-            # instead of being skipped as already set.
+            # Not recorded, so a request for this power is not skipped as
+            # already set; the base poll writes it again.
+            self._failed_setpoint = charge_power
             self._log(
                 f"Failed to set charge power to {charge_power} Watt.", level="WARNING"
             )
@@ -1185,6 +1197,7 @@ class EVtecBiDiProClient(BidirectionalEVSE):
         await self._retry_car_id()
         self._clear_refusal_if_resolved()
         await self._time_settling_on_poll()
+        await self._retry_failed_setpoint()
         self.event_bus.emit_event("evse_polled", stop=False)
 
     ######################################################################

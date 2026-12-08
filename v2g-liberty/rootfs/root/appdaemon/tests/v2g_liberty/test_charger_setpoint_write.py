@@ -1,9 +1,13 @@
-"""A driver records a setpoint only once the charger has accepted it.
+"""A driver records a setpoint only once the charger has accepted it, and
+writes a failed one again on every base poll.
 
 The drivers skip a request for the power they already hold. If a failed
 write were recorded anyway, every later request for that power would be
 skipped too, and the charger would stay at the old power until a different
-one was asked for; with a lowered fuse guard limit that is an overload.
+one was asked for; with a lowered fuse guard limit that is an overload. Nor
+does the fuse guard ask again: its limit has not moved, so it sends no new
+event. The driver therefore retries from its poll, until the write lands, a
+newer request replaces it or the car is disconnected.
 """
 
 from types import SimpleNamespace
@@ -37,6 +41,9 @@ def quasar():
     e._am_i_active = True
     e._get_car_soc = AsyncMock(return_value=50)
     e._clock = lambda: 1000.0
+    e.is_car_connected = AsyncMock(return_value=True)
+    e._recovery_probe = MagicMock(is_armed=False)
+    e._get_and_process_registers = AsyncMock()
     e.requested_charge_power = 4750
     return e
 
@@ -47,6 +54,11 @@ def evtec():
     e._am_i_active = True
     e._clamp_to_charge_window = AsyncMock(side_effect=lambda power, _source: power)
     e._clock = lambda: 2000.0
+    e.is_car_connected = AsyncMock(return_value=True)
+    e._recovery_probe = MagicMock(is_armed=False)
+    e._get_and_process_registers = AsyncMock()
+    e._retry_car_id = AsyncMock()
+    e._clear_refusal_if_resolved = MagicMock()
     e.requested_charge_power = 4750
     return e
 
@@ -112,3 +124,68 @@ class TestEVtec:
             evtec._MBR_SUSPEND_MODE,
         ]
         assert evtec.requested_charge_power == 0
+
+
+@pytest.mark.asyncio
+class TestRetryOnPoll:
+    async def test_the_quasar_poll_writes_a_failed_setpoint_again(self, quasar):
+        quasar._modbus_write = AsyncMock(side_effect=[None, REFUSED, OK])
+        await quasar._set_charge_power(2250, source="fuse guard")
+        await quasar._base_polling({})  # refused again
+        assert quasar._failed_setpoint == 2250
+        await quasar._base_polling({})  # lands
+        assert quasar.requested_charge_power == 2250
+        assert quasar._failed_setpoint is None
+        await quasar._base_polling({})  # nothing left to retry
+        assert quasar._modbus_write.await_count == 3
+
+    async def test_the_bidipro_poll_writes_a_failed_setpoint_again(self, evtec):
+        evtec._modbus_write_mbr = AsyncMock(side_effect=[False, True])
+        await evtec._set_charge_power(2250, source="fuse guard")
+        await evtec._base_polling({})
+        assert evtec.requested_charge_power == 2250
+        assert evtec._failed_setpoint is None
+        assert evtec._modbus_write_mbr.await_count == 2
+
+    async def test_a_failed_bidipro_stop_is_retried_by_the_poll(self, evtec):
+        evtec._modbus_write_mbr = AsyncMock(side_effect=[False, True, True])
+        await evtec._set_charger_action("stop", reason="test")
+        assert evtec._failed_setpoint == 0
+        await evtec._base_polling({})
+        assert evtec.requested_charge_power == 0
+        assert evtec._failed_setpoint is None
+
+    async def test_a_newer_request_replaces_the_failed_setpoint(self, quasar):
+        # The limit went back up before the retry: the charger still holds
+        # 4750 W, which is now what is asked, so 2250 W must not follow.
+        quasar._modbus_write = AsyncMock(side_effect=[None, OK])
+        await quasar._set_charge_power(2250, source="fuse guard")
+        await quasar._set_charge_power(4750, source="fuse guard")
+        assert quasar._failed_setpoint is None
+        await quasar._base_polling({})
+        assert quasar._modbus_write.await_count == 1
+        assert quasar.requested_charge_power == 4750
+
+    async def test_a_retry_gives_way_to_a_request_that_came_while_it_waited(
+        self, quasar
+    ):
+        quasar._modbus_write = AsyncMock(side_effect=[None, OK])
+        await quasar._set_charge_power(-2250, source="schedule")
+
+        async def soc_while_a_newer_request_lands():
+            quasar._failed_setpoint = None  # what a newer request does
+            return 50
+
+        quasar._get_car_soc = AsyncMock(side_effect=soc_while_a_newer_request_lands)
+        await quasar._retry_failed_setpoint()
+        assert quasar._modbus_write.await_count == 1
+
+    async def test_a_failed_setpoint_is_dropped_when_the_car_is_gone(self, quasar):
+        quasar._modbus_write = AsyncMock(side_effect=[None, OK])
+        await quasar._set_charge_power(2250, source="fuse guard")
+        quasar.is_car_connected = AsyncMock(return_value=False)
+        await quasar._retry_failed_setpoint()
+        assert quasar._failed_setpoint is None
+        quasar.is_car_connected = AsyncMock(return_value=True)
+        await quasar._retry_failed_setpoint()
+        assert quasar._modbus_write.await_count == 1

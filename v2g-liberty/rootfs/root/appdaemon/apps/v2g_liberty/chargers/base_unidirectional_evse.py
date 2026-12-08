@@ -101,6 +101,9 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     event_bus: EventBus = None
     _am_i_active: bool = None  # whether the app is driving the charger
     requested_charge_power: int = 0
+    # A setpoint whose write failed, written again on every base poll until
+    # it lands, a newer request replaces it or the car is gone.
+    _failed_setpoint: int | None = None
 
     # Owned here: only _handle_charge_power_change reads or writes it, and
     # that moved. Left in the drivers it would be state nobody there touches.
@@ -118,9 +121,18 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
 
     @abstractmethod
     async def _set_charge_power(
-        self, charge_power: int, skip_min_soc_check: bool = False, source: str = None
+        self,
+        charge_power: int,
+        skip_min_soc_check: bool = False,
+        source: str = None,
+        retry_of: int | None = None,
     ):
-        """Ask the charger for this power in Watt, positive to charge."""
+        """Ask the charger for this power in Watt, positive to charge.
+
+        A failed write sets ``_failed_setpoint``; every request that gets as
+        far as writing clears it first. ``retry_of`` marks a retry of that
+        failed setpoint: it gives way when a newer request took over while
+        it waited."""
 
     @abstractmethod
     async def _set_charger_action(self, action: str, reason: str = ""):
@@ -257,6 +269,23 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
         drivers from their base poll, as a power that stands still is not
         reported."""
         await self._report_settling(self._settle.note_poll(self._clock()))
+
+    async def _retry_failed_setpoint(self):
+        """Write a setpoint again that did not reach the charger. Called by
+        the drivers from their base poll, so it repeats every poll until it
+        lands, a newer request replaces it or the car is disconnected."""
+        power = self._failed_setpoint
+        if power is None:
+            return
+        if not await self.is_car_connected():
+            # A setpoint for a car that left must not reach the next one.
+            if self._failed_setpoint == power:
+                self._failed_setpoint = None
+            return
+        self._log(f"Writing {power} W again: the previous write failed.")
+        await self._set_charge_power(
+            power, source="retry after a failed write", retry_of=power
+        )
 
     async def _report_settling(self, measured):
         if measured is None:
