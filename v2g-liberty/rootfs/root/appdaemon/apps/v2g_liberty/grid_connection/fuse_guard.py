@@ -46,11 +46,16 @@ The minimum comes from the driver (``min_charge_power_w`` and
 ``min_discharge_power_w``, 0 when it knows none).
 
 Without a meter sample, none yet after a start or none for ``STALE_AFTER_S``,
-the guard cannot see the household. The limits then fall back to the blind
+the guard cannot see the household. It then bounds the charger by the blind
 bound: ``BLIND_SHARE`` of the capacity of the charger's phase(s), at most the
 charger's configured maximum, the static bound the user set with their
-electrician. Never "no limit": the configured maximum is always enforced by
-the drivers as well.
+electrician. A limit lowered before the meter fell silent stays: going blind
+may lower the bound, never raise it, because the household that filled the
+phase a minute ago is a better guess than the blind bound's share. The limit
+comes back up through the normal restore once samples return, which also
+works for a meter slower than ``STALE_AFTER_S``: a restore that was waiting
+keeps waiting through the silence. Never "no limit": the configured maximum
+is always enforced by the drivers as well.
 
 The guard is active as soon as the per-phase grid sensors and the charger's
 phase are known; otherwise every clip passes through unchanged and the sensor
@@ -97,7 +102,8 @@ HYSTERESIS_W = STEP_A * NOMINAL_VOLTAGE_V  # per charger phase; see _step_w()
 # 100 % the charger alone would sit on the fuse and any household load on
 # top is an overload; 70 % keeps 7.5 A of a 25 A phase for the house. Blind
 # periods are short (seconds after a start, minutes while HA restarts), so
-# the cost is a slower charge then, not a lost one. Only a single-phase
+# the cost is a slower charge then, not a lost one. A lower standing limit
+# stays while blind: this share is a ceiling, never a reason to go up. Only a single-phase
 # charger on a 25 A or 35 A phase notices: 3 x 25 A with a 10 kW charger
 # stays at 10 kW (70 % of 17250 W).
 BLIND_SHARE = 0.7
@@ -277,14 +283,13 @@ class FuseGuard:
 
     def limit_w(self, direction: str) -> int:
         """The standing limit as a magnitude, never above the configured
-        maximum; without a meter sample the blind bound. Never in the
-        charger's dead zone."""
+        maximum; without a meter sample also never above the blind bound
+        (a lower standing limit stays). Never in the charger's dead zone."""
         maximum = self._configured_max_w(direction)
         standing = self._limit[direction]
-        if standing is None:
-            bound = self._blind_bound_w(direction) if self._stale else maximum
-        else:
-            bound = min(standing, maximum)
+        bound = maximum if standing is None else min(standing, maximum)
+        if self._stale:
+            bound = min(bound, self._blind_bound_w(direction))
         return self._usable(direction, bound)
 
     @property
@@ -553,8 +558,12 @@ class FuseGuard:
 
     def _check_stale(self, now: datetime) -> bool:
         """Mark the meter stale after STALE_AFTER_S without a sample; the
-        limits fall back to the blind bound (BLIND_SHARE of the capacity, at
-        most the configured maximum). Returns True on a change."""
+        bound becomes the lower of the standing limit and the blind bound
+        (BLIND_SHARE of the capacity, at most the configured maximum).
+        The standing limits and a restore that was waiting are kept: a
+        silent meter is no reason to raise a limit, and a meter that only
+        reports every minute or two must still be able to restore. Returns
+        True on a change."""
         if self._stale:
             return False
         if (
@@ -562,15 +571,13 @@ class FuseGuard:
             or (now - self._last_sample_at).total_seconds() > STALE_AFTER_S
         ):
             self._stale = True
-            for direction in (CHARGE, DISCHARGE):
-                self._limit[direction] = None
-                self._limiting_phase[direction] = None
-                self._restore_since[direction] = None
             if self.is_active():
                 self._log(
                     f"No grid sample for {STALE_AFTER_S} s; the fuse guard is "
-                    f"blind and bounds the charger to {BLIND_SHARE:.0%} of the "
-                    "capacity of its phases.",
+                    f"blind: charging at most {self.charge_limit_w} W, "
+                    f"discharging at most {self.discharge_limit_w} W (a limit "
+                    f"it set stays, else {BLIND_SHARE:.0%} of the capacity of "
+                    "its phases).",
                     level="WARNING",
                 )
             return True

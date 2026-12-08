@@ -613,20 +613,66 @@ async def test_a_blind_bound_in_the_dead_zone_is_zero(
 
 
 @pytest.mark.asyncio
-async def test_a_silent_meter_falls_back_to_the_blind_bound(guard, clock, one_phase):
+async def test_a_silent_meter_keeps_a_limit_below_the_blind_bound(
+    guard, clock, one_phase
+):
+    """The household filled the phase, so the charge limit came down to
+    2000 W. When the meter then falls silent (a P1 reader off Wi-Fi, a Home
+    Assistant restart) the household is most likely still there: going blind
+    must not raise the limit to the blind bound."""
     await _lowered_to(guard, clock, 2000)
     clock.tick(fg.STALE_AFTER_S + 1)
 
     await guard._tick()
 
     assert guard.meter_is_stale
-    assert guard.charge_limit_w == BLIND
+    assert guard.charge_limit_w == 2000
+    assert guard.discharge_limit_w == BLIND  # no limit there: the blind bound
     (event,) = _events(guard)
     assert event["reason"] == "meter stale"
-    assert event["charge_limit_w"] == BLIND
+    assert event["charge_limit_w"] == 2000
+    assert event["discharge_limit_w"] == BLIND
     assert _sensor(guard)[1]["meter_stale"] is True
-    assert (await guard.clip(MAX)).allowed_w == BLIND
+    assert (await guard.clip(MAX)).allowed_w == 2000
     assert (await guard.clip(-MAX)).allowed_w == -BLIND
+
+
+@pytest.mark.asyncio
+async def test_a_silent_meter_lowers_a_limit_above_the_blind_bound(
+    guard, clock, one_phase
+):
+    await _lowered_to(guard, clock, 4750)
+    clock.tick(fg.STALE_AFTER_S + 1)
+
+    await guard._tick()
+
+    assert guard.charge_limit_w == BLIND
+    (event,) = _events(guard)
+    assert event["charge_limit_w"] == BLIND
+
+
+@pytest.mark.asyncio
+async def test_a_meter_slower_than_the_stale_time_still_restores(
+    guard, clock, one_phase
+):
+    """A meter that reports every two minutes goes stale between every two
+    samples. The restore that started on one sample must survive the
+    silence, or the limit would never come back up."""
+    await _lowered_to(guard, clock, 2000)
+    clock.tick(fg.COOLDOWN_S)
+
+    # The household drops to 500 W: headroom 5250 W, enough to restore.
+    await _sample(guard, clock, net_w=2000 + 500, advance=60)
+    clock.tick(fg.STALE_CHECK_EVERY_S)
+    await guard._tick()
+    assert guard.meter_is_stale
+    assert guard.charge_limit_w == 2000
+    clock.tick(30)
+
+    await _sample(guard, clock, net_w=2000 + 500)
+
+    assert not guard.meter_is_stale
+    assert guard.charge_limit_w == CAP - 500 - fg.HYSTERESIS_W
 
 
 @pytest.mark.asyncio
