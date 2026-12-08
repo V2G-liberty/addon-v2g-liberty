@@ -10,6 +10,7 @@ the stale-meter fallback and the multi-phase arithmetic. The clock is
 injected, so nothing here waits.
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -143,6 +144,23 @@ async def test_without_a_charger_phase_on_three_phases_everything_passes(
 
     assert not guard.is_active()
     assert (await guard.clip(MAX)).allowed_w == MAX
+
+
+@pytest.mark.asyncio
+async def test_a_charger_phase_set_later_shows_on_the_next_tick(
+    guard, three_phase, monkeypatch
+):
+    """The charger phase can be set (or detected) after the grid settings,
+    and nothing tells the guard. Its sensor must not stay 'unavailable'."""
+    monkeypatch.setattr(c, "CHARGER_CONNECTED_TO_PHASE", None, raising=False)
+    await guard.initialize()
+    assert _sensor(guard)[0] == "unavailable"
+
+    monkeypatch.setattr(c, "CHARGER_CONNECTED_TO_PHASE", [2], raising=False)
+    await guard._tick()
+
+    assert guard.is_active()
+    assert _sensor(guard)[0] == guard.charge_limit_w
 
 
 def test_a_one_phase_grid_needs_no_charger_phase(one_phase):
@@ -283,7 +301,9 @@ async def test_a_request_is_clipped_to_the_headroom_before_any_overload(
     assert result.phase == 1
     assert guard.charge_limit_w == CAP - 3000
     assert _events(guard) == []  # the caller has the answer already
-    assert _sensor(guard)[0] == CAP - 3000
+    assert _sensor(guard)[0] == MAX  # the clip does not wait on HA ...
+    await guard._tick()
+    assert _sensor(guard)[0] == CAP - 3000  # ... the next tick writes it
 
 
 @pytest.mark.asyncio
@@ -537,6 +557,7 @@ async def test_a_clip_that_lands_in_the_dead_zone_goes_to_zero(
     assert result.allowed_w == 0
     assert result.phase == 1
     assert quasar_guard.charge_limit_w == 0
+    await quasar_guard._tick()
     assert _sensor(quasar_guard)[0] == 0
 
 
@@ -921,3 +942,45 @@ async def test_the_sensor_is_only_written_on_a_change(guard, clock, one_phase):
     await _sample(guard, clock, net_w=1200)
 
     assert guard.hass.set_state.await_count == writes
+
+
+@pytest.mark.asyncio
+async def test_a_failed_sensor_write_is_tried_again_on_the_next_tick(
+    guard, clock, one_phase
+):
+    guard.hass.set_state = AsyncMock(side_effect=[RuntimeError("HA busy"), None])
+    await _sample(guard, clock, net_w=1000)  # meter back: the write fails
+
+    await guard._tick()  # nothing changed, yet the sensor is not written
+
+    assert guard.hass.set_state.await_count == 2
+    assert _sensor(guard)[0] == MAX
+
+
+@pytest.mark.asyncio
+async def test_an_older_sensor_write_cannot_land_after_a_newer_one(
+    guard, clock, one_phase
+):
+    """Two writes in flight can reach HA in either order. If the older one
+    landed last, HA would keep it while the guard, holding the newer
+    snapshot, would never write it again."""
+    in_ha = []  # what HA receives, in the order it arrives
+    sent = []
+    held = asyncio.Event()
+
+    async def set_state(entity, state, attributes):
+        sent.append(state)
+        if len(sent) == 1:
+            await held.wait()  # the first write is slow to arrive
+        in_ha.append(state)
+
+    guard.hass.set_state = AsyncMock(side_effect=set_state)
+    first = asyncio.create_task(_sample(guard, clock, net_w=1000))  # writes MAX
+    await asyncio.sleep(0)
+    clock.tick(fg.STALE_AFTER_S + 1)
+    second = asyncio.create_task(guard._tick())  # stale: writes the blind bound
+    await asyncio.sleep(0)
+    held.set()
+    await asyncio.gather(first, second)
+
+    assert in_ha == [MAX, BLIND]
