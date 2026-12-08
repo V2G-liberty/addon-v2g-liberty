@@ -46,11 +46,18 @@ The minimum comes from the driver (``min_charge_power_w`` and
 ``min_discharge_power_w``, 0 when it knows none).
 
 Without a meter sample, none yet after a start or none for ``STALE_AFTER_S``,
-the guard cannot see the household. The limits then fall back to the blind
+the guard cannot see the household. It then bounds the charger by the blind
 bound: ``BLIND_SHARE`` of the capacity of the charger's phase(s), at most the
 charger's configured maximum, the static bound the user set with their
-electrician. Never "no limit": the configured maximum is always enforced by
-the drivers as well.
+electrician. A limit lowered before the meter fell silent stays: going blind
+may lower the bound, never raise it, because the household that filled the
+phase a minute ago is a better guess than the blind bound's share. The limit
+comes back up through the normal restore once samples return, which also
+works for a meter slower than ``STALE_AFTER_S``: a restore that was waiting
+keeps waiting through a silence of up to ``LONG_SILENCE_S``. A meter silent
+for ``SILENCE_NOTIFY_AFTER_S`` is reported to the user (a notification and a
+persistent memo), withdrawn at the first sample. Never "no limit": the
+configured maximum is always enforced by the drivers as well.
 
 The guard is active as soon as the per-phase grid sensors and the charger's
 phase are known; otherwise every clip passes through unchanged and the sensor
@@ -97,7 +104,8 @@ HYSTERESIS_W = STEP_A * NOMINAL_VOLTAGE_V  # per charger phase; see _step_w()
 # 100 % the charger alone would sit on the fuse and any household load on
 # top is an overload; 70 % keeps 7.5 A of a 25 A phase for the house. Blind
 # periods are short (seconds after a start, minutes while HA restarts), so
-# the cost is a slower charge then, not a lost one. Only a single-phase
+# the cost is a slower charge then, not a lost one. A lower standing limit
+# stays while blind: this share is a ceiling, never a reason to go up. Only a single-phase
 # charger on a 25 A or 35 A phase notices: 3 x 25 A with a 10 kW charger
 # stays at 10 kW (70 % of 17250 W).
 BLIND_SHARE = 0.7
@@ -112,6 +120,16 @@ SETTLE_S = 10
 
 STALE_AFTER_S = 60
 STALE_CHECK_EVERY_S = 30
+
+# A silence longer than a slow meter needs between two samples: the headroom
+# seen before it says nothing about now, so a restore that was waiting starts
+# again. A meter that reports every minute or two stays under this.
+LONG_SILENCE_S = 3 * STALE_AFTER_S
+
+# The user hears about a silent meter after this long, so a Home Assistant
+# restart or a short Wi-Fi drop does not raise a notification.
+SILENCE_NOTIFY_AFTER_S = 15 * 60
+SILENCE_TAG = "fuse_guard_meter_silent"
 
 SENSOR_FUSE_GUARD_LIMIT = "sensor.fuse_guard_limit"
 
@@ -154,13 +172,16 @@ class FuseGuard:
         event_bus,
         now: Callable[[], datetime] | None = None,
         get_evse_client: Callable[[], object] | None = None,
+        notifier=None,
     ):
         """``get_evse_client`` returns the current charger driver, late-bound
         because a charger-type change replaces it. None (tests) means no
-        minimum power is known."""
+        minimum power is known. ``notifier`` tells the user about a meter
+        that stays silent; None means nobody is told."""
         self.hass = hass
         self.event_bus = event_bus
         self._get_evse_client = get_evse_client
+        self._notifier = notifier
         if now is None:
             # Late import: v2g_globals imports from this package.
             from ..v2g_globals import get_local_now  # pylint: disable=import-outside-toplevel
@@ -187,6 +208,10 @@ class FuseGuard:
         self._last_change_at: datetime | None = None
         self._stale = True  # no sample yet
         self._stale_warned = False
+        # Since when the guard has been waiting for a sample, for the
+        # notification: the last sample, or the start when there was none.
+        self._started_at: datetime | None = None
+        self._silence_notified = False
         self._clip_count = 0
         self._tick_handle = None
         self._published: tuple | None = None
@@ -194,6 +219,7 @@ class FuseGuard:
         self._publish_pending = False
 
     async def initialize(self):
+        self._started_at = self._now()
         self.event_bus.add_event_listener("grid_power_sample", self._on_grid_sample)
         self.event_bus.add_event_listener(
             "charge_power_change", self._on_charge_power_change
@@ -277,14 +303,13 @@ class FuseGuard:
 
     def limit_w(self, direction: str) -> int:
         """The standing limit as a magnitude, never above the configured
-        maximum; without a meter sample the blind bound. Never in the
-        charger's dead zone."""
+        maximum; without a meter sample also never above the blind bound
+        (a lower standing limit stays). Never in the charger's dead zone."""
         maximum = self._configured_max_w(direction)
         standing = self._limit[direction]
-        if standing is None:
-            bound = self._blind_bound_w(direction) if self._stale else maximum
-        else:
-            bound = min(standing, maximum)
+        bound = maximum if standing is None else min(standing, maximum)
+        if self._stale:
+            bound = min(bound, self._blind_bound_w(direction))
         return self._usable(direction, bound)
 
     @property
@@ -340,8 +365,8 @@ class FuseGuard:
                 self._stale_warned = True
                 self._log(
                     f"No grid samples; the fuse guard bounds the charger to "
-                    f"{bound} W (at most {BLIND_SHARE:.0%} of the capacity of its "
-                    "phases).",
+                    f"{bound} W (a limit it set stays, else {BLIND_SHARE:.0%} of "
+                    "the capacity of its phases).",
                     level="WARNING",
                 )
             if abs(requested_w) > bound:
@@ -366,6 +391,8 @@ class FuseGuard:
     async def _on_grid_sample(self, phase: int, net_power_w: int):
         now = self._now()
         change = self._process_sample(int(phase), int(net_power_w), now)
+        if self._silence_notified:
+            self._clear_silence_notification()
         if change is not None:
             await self._announce(change)
         elif self._publish_pending:
@@ -387,6 +414,8 @@ class FuseGuard:
             self._restore_since[direction] = None
         active = self.is_active()
         self._log(f"Grid settings changed, fuse guard active: {active}.")
+        if not active and self._silence_notified:
+            self._clear_silence_notification()
         if not active and any(self._limit[d] is not None for d in (CHARGE, DISCHARGE)):
             for direction in (CHARGE, DISCHARGE):
                 self._limit[direction] = None
@@ -404,12 +433,54 @@ class FuseGuard:
         now = self._now()
         if self._check_stale(now):
             await self._announce("meter stale")
+        await self._maybe_notify_silence(now)
+
+    # ── Telling the user about a silent meter ────────────────────────────
+
+    async def _maybe_notify_silence(self, now: datetime):
+        """After SILENCE_NOTIFY_AFTER_S without a sample, tell the user once:
+        the guard is working on the blind bound or an old limit, and only the
+        meter coming back fixes that. Like a charger that stops answering."""
+        if self._silence_notified or not self._stale or not self.is_active():
+            return
+        since = self._last_sample_at or self._started_at
+        if since is None or (now - since).total_seconds() < SILENCE_NOTIFY_AFTER_S:
+            return
+        self._silence_notified = True  # claimed before the first await
+        minutes = int((now - since).total_seconds() // 60)
+        self._log(
+            f"No grid sample for {minutes} min; notifying the user.", level="WARNING"
+        )
+        if self._notifier is None:
+            return
+        title = "No readings from the grid meter"
+        message = (
+            f"V2G Liberty has had no readings from your grid meter for {minutes} "
+            "minutes, so it cannot see how much your home uses. To protect the "
+            f"main fuse it now charges at most {self.charge_limit_w} W and "
+            f"discharges at most {self.discharge_limit_w} W until the readings "
+            "return. Please check that your meter (for example the P1 reader) "
+            "is online in Home Assistant."
+        )
+        self._notifier.post_sticky_memo(
+            message=message, title=title, memo_id=SILENCE_TAG
+        )
+        await self._notifier.notify_user(message=message, title=title, tag=SILENCE_TAG)
+
+    def _clear_silence_notification(self):
+        self._silence_notified = False
+        self._log("Grid meter readings are back; notification cleared.")
+        if self._notifier is None:
+            return
+        self._notifier.clear_notification(tag=SILENCE_TAG)
+        self._notifier.dismiss_sticky_memo(memo_id=SILENCE_TAG)
 
     # ── Core logic (synchronous, testable) ───────────────────────────────
 
     def _process_sample(self, phase: int, net_w: int, now: datetime) -> str | None:
         """Take a meter sample. Returns a reason when a standing limit
         changed and must be announced, else None."""
+        previous = self._last_sample_at
         self._net_w[phase] = net_w
         self._last_sample_at = now
         reason = None
@@ -420,6 +491,11 @@ class FuseGuard:
             self._stale = False
             self._stale_warned = False
             reason = "meter back"
+            if previous is None or (now - previous).total_seconds() > LONG_SILENCE_S:
+                # The other phases' readings are as old as the silence: a
+                # restore must earn its delay again on fresh samples.
+                for direction in (CHARGE, DISCHARGE):
+                    self._restore_since[direction] = None
 
         phases = self.charger_phases()
         if not self.is_active() or phases is None or phase not in phases:
@@ -553,8 +629,12 @@ class FuseGuard:
 
     def _check_stale(self, now: datetime) -> bool:
         """Mark the meter stale after STALE_AFTER_S without a sample; the
-        limits fall back to the blind bound (BLIND_SHARE of the capacity, at
-        most the configured maximum). Returns True on a change."""
+        bound becomes the lower of the standing limit and the blind bound
+        (BLIND_SHARE of the capacity, at most the configured maximum).
+        The standing limits and a restore that was waiting are kept: a
+        silent meter is no reason to raise a limit, and a meter that only
+        reports every minute or two must still be able to restore. Returns
+        True on a change."""
         if self._stale:
             return False
         if (
@@ -562,15 +642,13 @@ class FuseGuard:
             or (now - self._last_sample_at).total_seconds() > STALE_AFTER_S
         ):
             self._stale = True
-            for direction in (CHARGE, DISCHARGE):
-                self._limit[direction] = None
-                self._limiting_phase[direction] = None
-                self._restore_since[direction] = None
             if self.is_active():
                 self._log(
                     f"No grid sample for {STALE_AFTER_S} s; the fuse guard is "
-                    f"blind and bounds the charger to {BLIND_SHARE:.0%} of the "
-                    "capacity of its phases.",
+                    f"blind: charging at most {self.charge_limit_w} W, "
+                    f"discharging at most {self.discharge_limit_w} W (a limit "
+                    f"it set stays, else {BLIND_SHARE:.0%} of the capacity of "
+                    "its phases).",
                     level="WARNING",
                 )
             return True

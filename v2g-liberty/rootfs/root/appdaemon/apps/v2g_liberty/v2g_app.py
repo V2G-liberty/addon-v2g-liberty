@@ -106,6 +106,7 @@ class V2GLibertyApp(Hass):
             self,
             event_bus=event_bus,
             get_evse_client=lambda: v2g_globals.evse_client_app,
+            notifier=notifier,
         )
         self._log_init_time("FuseGuard", start_module)
 

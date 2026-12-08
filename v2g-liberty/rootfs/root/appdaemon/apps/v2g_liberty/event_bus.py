@@ -207,8 +207,9 @@ class EventBus(AsyncIOEventEmitter):
     - `fuse_guard_limit_change`:
         - **Description**: The fuse guard moved a standing limit without being
           asked: lowered on an overload of a phase the charger is on, raised
-          again when the headroom came back, or reset when the meter went
-          stale or came back. The main app re-applies its outstanding power
+          again when the headroom came back, bounded by the blind bound when
+          the meter went stale (a lower limit stays), or freed from it when
+          the meter came back. The main app re-applies its outstanding power
           request within the new bound.
         - **Emitted by** fuse_guard
         - **Arguments**:

@@ -73,12 +73,14 @@ def three_phase(monkeypatch):
     monkeypatch.setattr(c, "CHARGER_MAX_DISCHARGE_POWER", MAX, raising=False)
 
 
-def _make_guard(clock, get_evse_client=None):
+def _make_guard(clock, get_evse_client=None, notifier=None):
     hass = AsyncMock()
     hass.set_state = AsyncMock()
     hass.run_every = AsyncMock(return_value="tick-handle")
     bus = MagicMock()
-    return FuseGuard(hass, bus, now=clock, get_evse_client=get_evse_client)
+    return FuseGuard(
+        hass, bus, now=clock, get_evse_client=get_evse_client, notifier=notifier
+    )
 
 
 @pytest.fixture
@@ -613,20 +615,163 @@ async def test_a_blind_bound_in_the_dead_zone_is_zero(
 
 
 @pytest.mark.asyncio
-async def test_a_silent_meter_falls_back_to_the_blind_bound(guard, clock, one_phase):
+async def test_a_silent_meter_keeps_a_limit_below_the_blind_bound(
+    guard, clock, one_phase
+):
+    """The household filled the phase, so the charge limit came down to
+    2000 W. When the meter then falls silent (a P1 reader off Wi-Fi, a Home
+    Assistant restart) the household is most likely still there: going blind
+    must not raise the limit to the blind bound."""
     await _lowered_to(guard, clock, 2000)
     clock.tick(fg.STALE_AFTER_S + 1)
 
     await guard._tick()
 
     assert guard.meter_is_stale
-    assert guard.charge_limit_w == BLIND
+    assert guard.charge_limit_w == 2000
+    assert guard.discharge_limit_w == BLIND  # no limit there: the blind bound
     (event,) = _events(guard)
     assert event["reason"] == "meter stale"
-    assert event["charge_limit_w"] == BLIND
+    assert event["charge_limit_w"] == 2000
+    assert event["discharge_limit_w"] == BLIND
     assert _sensor(guard)[1]["meter_stale"] is True
-    assert (await guard.clip(MAX)).allowed_w == BLIND
+    assert (await guard.clip(MAX)).allowed_w == 2000
     assert (await guard.clip(-MAX)).allowed_w == -BLIND
+
+
+@pytest.mark.asyncio
+async def test_a_silent_meter_lowers_a_limit_above_the_blind_bound(
+    guard, clock, one_phase
+):
+    await _lowered_to(guard, clock, 4750)
+    clock.tick(fg.STALE_AFTER_S + 1)
+
+    await guard._tick()
+
+    assert guard.charge_limit_w == BLIND
+    (event,) = _events(guard)
+    assert event["charge_limit_w"] == BLIND
+
+
+@pytest.mark.asyncio
+async def test_a_meter_slower_than_the_stale_time_still_restores(
+    guard, clock, one_phase
+):
+    """A meter that reports every two minutes goes stale between every two
+    samples. The restore that started on one sample must survive the
+    silence, or the limit would never come back up."""
+    await _lowered_to(guard, clock, 2000)
+    clock.tick(fg.COOLDOWN_S)
+
+    # The household drops to 500 W: headroom 5250 W, enough to restore.
+    await _sample(guard, clock, net_w=2000 + 500, advance=60)
+    clock.tick(fg.STALE_CHECK_EVERY_S)
+    await guard._tick()
+    assert guard.meter_is_stale
+    assert guard.charge_limit_w == 2000
+    clock.tick(30)
+
+    await _sample(guard, clock, net_w=2000 + 500)
+
+    assert not guard.meter_is_stale
+    assert guard.charge_limit_w == CAP - 500 - fg.HYSTERESIS_W
+
+
+@pytest.mark.asyncio
+async def test_after_a_long_silence_a_restore_starts_again(guard, clock, one_phase):
+    """After minutes of silence the other phases' readings are old, so the
+    first fresh sample is not enough to restore: the delay starts again."""
+    await _lowered_to(guard, clock, 2000)
+    clock.tick(fg.COOLDOWN_S)
+    await _sample(guard, clock, net_w=2000 + 500)  # a restore starts waiting
+    clock.tick(fg.LONG_SILENCE_S + 1)
+    await guard._tick()
+
+    await _sample(guard, clock, net_w=2000 + 500)
+    assert guard.charge_limit_w == 2000  # one fresh sample: not yet
+
+    for _ in range(fg.RESTORE_DELAY_S):
+        await _sample(guard, clock, net_w=2000 + 500)
+    assert guard.charge_limit_w == CAP - 500 - fg.HYSTERESIS_W
+
+
+@pytest.fixture
+def notifier():
+    n = MagicMock()
+    n.notify_user = AsyncMock()
+    return n
+
+
+async def _silent_for(guard, clock, seconds):
+    """Let the 30 s timer run over a silence of the given length."""
+    for _ in range(int(seconds // fg.STALE_CHECK_EVERY_S)):
+        clock.tick(fg.STALE_CHECK_EVERY_S)
+        await guard._tick()
+
+
+@pytest.mark.asyncio
+async def test_a_meter_silent_for_a_quarter_hour_is_reported_once(
+    clock, one_phase, notifier
+):
+    guard = _make_guard(clock, notifier=notifier)
+    await guard.initialize()
+    await _lowered_to(guard, clock, 2000)
+
+    await _silent_for(guard, clock, fg.SILENCE_NOTIFY_AFTER_S - 60)
+    notifier.notify_user.assert_not_awaited()
+
+    await _silent_for(guard, clock, 5 * 60)
+
+    notifier.notify_user.assert_awaited_once()
+    kwargs = notifier.notify_user.await_args.kwargs
+    assert kwargs["tag"] == fg.SILENCE_TAG
+    assert "at most 2000 W" in kwargs["message"]  # the limit it holds
+    notifier.post_sticky_memo.assert_called_once()
+    assert notifier.post_sticky_memo.call_args.kwargs["memo_id"] == fg.SILENCE_TAG
+
+
+@pytest.mark.asyncio
+async def test_the_report_is_withdrawn_at_the_first_sample(clock, one_phase, notifier):
+    guard = _make_guard(clock, notifier=notifier)
+    await guard.initialize()
+    await _sample(guard, clock, net_w=1000)
+    await _silent_for(guard, clock, fg.SILENCE_NOTIFY_AFTER_S + 60)
+    notifier.notify_user.assert_awaited_once()
+
+    await _sample(guard, clock, net_w=1000)
+
+    notifier.clear_notification.assert_called_once_with(tag=fg.SILENCE_TAG)
+    notifier.dismiss_sticky_memo.assert_called_once_with(memo_id=fg.SILENCE_TAG)
+
+    # A second long silence is reported again.
+    await _silent_for(guard, clock, fg.SILENCE_NOTIFY_AFTER_S + 60)
+    assert notifier.notify_user.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_meter_that_never_reported_is_reported_after_the_start(
+    clock, one_phase, notifier
+):
+    guard = _make_guard(clock, notifier=notifier)
+    await guard.initialize()
+
+    await _silent_for(guard, clock, fg.SILENCE_NOTIFY_AFTER_S + 60)
+
+    notifier.notify_user.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_inactive_guard_reports_no_silence(
+    clock, one_phase, notifier, monkeypatch
+):
+    monkeypatch.setattr(c, "GRID_CONSUMPTION_ENTITIES", [], raising=False)
+    guard = _make_guard(clock, notifier=notifier)
+    await guard.initialize()
+
+    await _silent_for(guard, clock, fg.SILENCE_NOTIFY_AFTER_S + 60)
+
+    notifier.notify_user.assert_not_awaited()
+    notifier.post_sticky_memo.assert_not_called()
 
 
 @pytest.mark.asyncio
