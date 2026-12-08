@@ -68,6 +68,7 @@ state.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -217,6 +218,9 @@ class FuseGuard:
         self._published: tuple | None = None
         # Set when the sensor must be rewritten without a limit having moved.
         self._publish_pending = False
+        # One sensor write at a time: two in flight could reach HA in the
+        # wrong order and leave it showing the older one (see _publish).
+        self._publish_lock = asyncio.Lock()
 
     async def initialize(self):
         self._started_at = self._now()
@@ -679,33 +683,46 @@ class FuseGuard:
         await self._publish()
 
     async def _publish(self):
-        """Write the sensor, only when something in it changed."""
-        active = self.is_active()
-        if active:
-            state = self.charge_limit_w
-            attributes = {
-                "discharge_limit_w": self.discharge_limit_w,
-                "limiting_phase": (
-                    self._limiting_phase[CHARGE] or self._limiting_phase[DISCHARGE]
-                ),
-                "meter_stale": self._stale,
-                "capacity_per_phase_w": self.capacity_per_phase_w(),
-                "charger_phases": self.charger_phases(),
-                "clips": self._clip_count,
-            }
-        else:
-            state = "unavailable"
-            attributes = {"meter_stale": self._stale}
-        snapshot = (state, tuple(sorted((k, str(v)) for k, v in attributes.items())))
-        self._publish_pending = False
-        if snapshot == self._published:
-            return
-        self._published = snapshot
-        try:
-            await self.hass.set_state(
-                SENSOR_FUSE_GUARD_LIMIT, state=state, attributes=attributes
+        """Write the sensor, only when something in it changed.
+
+        Under a lock, from the snapshot to the write: each write starts after
+        the previous one is done, and takes the state as it is by then. The
+        clip does not publish (see clip()), so the lock holds up no command."""
+        async with self._publish_lock:
+            active = self.is_active()
+            if active:
+                state = self.charge_limit_w
+                attributes = {
+                    "discharge_limit_w": self.discharge_limit_w,
+                    "limiting_phase": (
+                        self._limiting_phase[CHARGE] or self._limiting_phase[DISCHARGE]
+                    ),
+                    "meter_stale": self._stale,
+                    "capacity_per_phase_w": self.capacity_per_phase_w(),
+                    "charger_phases": self.charger_phases(),
+                    "clips": self._clip_count,
+                }
+            else:
+                state = "unavailable"
+                attributes = {"meter_stale": self._stale}
+            snapshot = (
+                state,
+                tuple(sorted((k, str(v)) for k, v in attributes.items())),
             )
-        except Exception as e:  # noqa: BLE001  # HA may be restarting
-            self._log(
-                f"Could not write {SENSOR_FUSE_GUARD_LIMIT}: {e}", level="WARNING"
-            )
+            self._publish_pending = False
+            if snapshot == self._published:
+                return
+            self._published = snapshot
+            try:
+                await self.hass.set_state(
+                    SENSOR_FUSE_GUARD_LIMIT, state=state, attributes=attributes
+                )
+            except Exception as e:  # noqa: BLE001
+                # Seldom reached: AppDaemon logs a timeout or an HTTP error
+                # itself and returns as if the write worked, and an HA restart
+                # restarts the apps, which writes the sensor anew. A write that
+                # does fail here is tried again on the next tick.
+                self._published = None
+                self._log(
+                    f"Could not write {SENSOR_FUSE_GUARD_LIMIT}: {e}", level="WARNING"
+                )
