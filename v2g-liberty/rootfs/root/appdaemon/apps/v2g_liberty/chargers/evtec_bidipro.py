@@ -746,9 +746,9 @@ class EVtecBiDiProClient(BidirectionalEVSE):
                 # setpoint stays as it was, so stop_charging's own 0 W request
                 # (or else the base poll) writes it again.
                 self._failed_setpoint = None
-                self._note_requested_power(0, at)
+                self._note_write_landed(0, at)
             else:
-                self._failed_setpoint = 0
+                self._note_write_failed(0)
             await self._modbus_write_mbr(
                 self._MBR_SUSPEND_MODE, 0, source=f"set_charger_action: stop {reason}"
             )
@@ -1102,6 +1102,8 @@ class EVtecBiDiProClient(BidirectionalEVSE):
         self._failed_setpoint = None
 
         if self.requested_charge_power == charge_power:
+            # Nothing left to write again: a later failure starts a new series.
+            self._failed_writes = 0
             self._log(
                 f"New-charge-power-setting from {source=} is same as "
                 f"current-charge-power-setting: {charge_power} W. Not writing to charger.",
@@ -1118,12 +1120,9 @@ class EVtecBiDiProClient(BidirectionalEVSE):
         if not res:
             # Not recorded, so a request for this power is not skipped as
             # already set; the base poll writes it again.
-            self._failed_setpoint = charge_power
-            self._log(
-                f"Failed to set charge power to {charge_power} Watt.", level="WARNING"
-            )
+            self._note_write_failed(charge_power)
             return
-        self._note_requested_power(charge_power, at)
+        self._note_write_landed(charge_power, at)
 
     ######################################################################
     #                   POLLING RELATED FUNCTIONS                        #

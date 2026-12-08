@@ -180,6 +180,40 @@ class TestRetryOnPoll:
         await quasar._retry_failed_setpoint()
         assert quasar._modbus_write.await_count == 1
 
+    async def test_a_charger_that_keeps_refusing_warns_once_per_series(self, quasar):
+        # E.g. a Quasar with the wrong grid code refuses to discharge on
+        # every poll (5 s): one WARNING, then DEBUG, and INFO when it lands.
+        quasar._log = MagicMock()
+        quasar._modbus_write = AsyncMock(side_effect=[REFUSED] * 4 + [OK])
+        await quasar._set_charge_power(-2250, source="schedule")
+        for _ in range(4):
+            await quasar._base_polling({})
+        assert quasar.requested_charge_power == -2250
+        logged = [
+            (call.kwargs.get("level", "INFO"), call.args[0])
+            for call in quasar._log.mock_calls
+        ]
+        assert [level for level, _ in logged].count("WARNING") == 1
+        assert (
+            "INFO",
+            "Charge power -2250 Watt set, after 4 failed writes.",
+        ) in logged
+
+    async def test_a_new_series_warns_again(self, evtec):
+        # The failed setpoint is no longer asked for (the charger holds what
+        # is): that series is over, so the next failure is news again.
+        evtec._log = MagicMock()
+        evtec._modbus_write_mbr = AsyncMock(return_value=False)
+        await evtec._set_charge_power(2250, source="fuse guard")
+        await evtec._set_charge_power(4750, source="fuse guard")  # held, skipped
+        await evtec._set_charge_power(1000, source="schedule")
+        warnings = [
+            call
+            for call in evtec._log.mock_calls
+            if call.kwargs.get("level") == "WARNING"
+        ]
+        assert len(warnings) == 2
+
     async def test_a_failed_setpoint_is_dropped_when_the_car_is_gone(self, quasar):
         quasar._modbus_write = AsyncMock(side_effect=[None, OK])
         await quasar._set_charge_power(2250, source="fuse guard")

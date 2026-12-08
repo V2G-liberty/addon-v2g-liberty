@@ -104,6 +104,10 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     # A setpoint whose write failed, written again on every base poll until
     # it lands, a newer request replaces it or the car is gone.
     _failed_setpoint: int | None = None
+    # Failed writes since the last one that landed; only the first of a
+    # series is a WARNING, so a charger that keeps refusing (e.g. a Quasar
+    # with the wrong grid code, refusing to discharge) does not flood the log.
+    _failed_writes: int = 0
 
     # Owned here: only _handle_charge_power_change reads or writes it, and
     # that moved. Left in the drivers it would be state nobody there touches.
@@ -281,11 +285,42 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
             # A setpoint for a car that left must not reach the next one.
             if self._failed_setpoint == power:
                 self._failed_setpoint = None
+                self._failed_writes = 0
+                self._log(f"Not writing {power} W again: the car is disconnected.")
             return
-        self._log(f"Writing {power} W again: the previous write failed.")
+        self._log(f"Writing {power} W again: the previous write failed.", level="DEBUG")
         await self._set_charge_power(
             power, source="retry after a failed write", retry_of=power
         )
+
+    def _note_write_failed(self, charge_power: int):
+        """A setpoint write did not reach the charger: keep it for the base
+        poll to write again. Only the first failure of a series warns."""
+        self._failed_setpoint = charge_power
+        self._failed_writes += 1
+        if self._failed_writes == 1:
+            self._log(
+                f"Failed to set charge power to {charge_power} Watt; writing it "
+                f"again on every poll, further failures are logged at DEBUG.",
+                level="WARNING",
+            )
+        else:
+            self._log(
+                f"Failed to set charge power to {charge_power} Watt "
+                f"({self._failed_writes} failed writes in a row).",
+                level="DEBUG",
+            )
+
+    def _note_write_landed(self, charge_power: int, at: float | None = None):
+        """A setpoint write reached the charger: record it, and end a series
+        of failed writes, if there was one."""
+        if self._failed_writes:
+            self._log(
+                f"Charge power {charge_power} Watt set, after "
+                f"{self._failed_writes} failed writes."
+            )
+            self._failed_writes = 0
+        self._note_requested_power(charge_power, at)
 
     async def _report_settling(self, measured):
         if measured is None:

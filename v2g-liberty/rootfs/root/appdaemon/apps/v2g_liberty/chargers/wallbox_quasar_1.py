@@ -1064,6 +1064,8 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         self._failed_setpoint = None
 
         if self.requested_charge_power == charge_power:
+            # Nothing left to write again: a later failure starts a new series.
+            self._failed_writes = 0
             self._log(
                 f"New-charge-power-setting from {source=} is same as "
                 f"current-charge-power-setting: {charge_power} W. Not writing to charger.",
@@ -1082,13 +1084,10 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         if res is None or res.isError():
             # Not recorded, so a request for this power is not skipped as
             # already set; the base poll writes it again.
-            self._failed_setpoint = charge_power
-            self._log(
-                f"Failed to set charge power to {charge_power} Watt.", level="WARNING"
-            )
             # If negative value result in false, check if grid code is set correct in charger.
+            self._note_write_failed(charge_power)
             return
-        self._note_requested_power(charge_power, at)
+        self._note_write_landed(charge_power, at)
 
     ######################################################################
     #                   POLLING RELATED FUNCTIONS                        #
