@@ -1002,7 +1002,11 @@ class WallboxQuasar1Client(BidirectionalEVSE):
                     self._log(f"unknown action: '{str_action}'.", level="WARNING")
 
     async def _set_charge_power(
-        self, charge_power: int, skip_min_soc_check: bool = False, source: str = None
+        self,
+        charge_power: int,
+        skip_min_soc_check: bool = False,
+        source: str = None,
+        retry_of: int | None = None,
     ):
         """Private function to set desired (dis-)charge power in Watt in the charger.
            Check in place not to discharge below the set minimum.
@@ -1017,6 +1021,8 @@ class WallboxQuasar1Client(BidirectionalEVSE):
                 This is used when this method is called from the _get_car_soc Defaults to False.
             source (str, optional):
               For logging purposes.
+            retry_of (int, optional):
+              The failed setpoint this call writes again, see the base class.
         """
         self._log(f"called from {source}, power {charge_power}.", level="DEBUG")
         if not self._am_i_active:
@@ -1052,7 +1058,14 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             )
             charge_power = -c.CHARGER_MAX_DISCHARGE_POWER
 
+        if retry_of is not None and self._failed_setpoint != retry_of:
+            # A newer request took over while this retry waited.
+            return
+        self._failed_setpoint = None
+
         if self.requested_charge_power == charge_power:
+            # Nothing left to write again: a later failure starts a new series.
+            self._failed_writes = 0
             self._log(
                 f"New-charge-power-setting from {source=} is same as "
                 f"current-charge-power-setting: {charge_power} W. Not writing to charger.",
@@ -1066,14 +1079,15 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             value=charge_power,
             source=f"set_charge_power, from {source}",
         )
-        self._note_requested_power(charge_power, at)
-
-        if not res:
-            self._log(
-                f"Failed to set charge power to {charge_power} Watt.", level="WARNING"
-            )
+        # _modbus_write returns the raw response: None when the write did not
+        # go out, an error response (truthy) when the charger refused it.
+        if res is None or res.isError():
+            # Not recorded, so a request for this power is not skipped as
+            # already set; the base poll writes it again.
             # If negative value result in false, check if grid code is set correct in charger.
-        return
+            self._note_write_failed(charge_power)
+            return
+        self._note_write_landed(charge_power, at)
 
     ######################################################################
     #                   POLLING RELATED FUNCTIONS                        #
@@ -1173,6 +1187,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         await self._get_and_process_registers(self.CHARGER_POLLING_ENTITIES)
         await self._get_and_process_registers([self._MCE_CHARGER_LOCKED])
         await self._time_settling_on_poll()
+        await self._retry_failed_setpoint()
         self.event_bus.emit_event("evse_polled", stop=False)
 
     ######################################################################
