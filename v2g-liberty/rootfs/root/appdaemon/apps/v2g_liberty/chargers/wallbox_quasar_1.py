@@ -1066,14 +1066,17 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             value=charge_power,
             source=f"set_charge_power, from {source}",
         )
-        self._note_requested_power(charge_power, at)
-
-        if not res:
+        # _modbus_write returns the raw response: None when the write did not
+        # go out, an error response (truthy) when the charger refused it.
+        if res is None or res.isError():
+            # Not recorded: the next request for this power writes it again
+            # instead of being skipped as already set.
             self._log(
                 f"Failed to set charge power to {charge_power} Watt.", level="WARNING"
             )
             # If negative value result in false, check if grid code is set correct in charger.
-        return
+            return
+        self._note_requested_power(charge_power, at)
 
     ######################################################################
     #                   POLLING RELATED FUNCTIONS                        #

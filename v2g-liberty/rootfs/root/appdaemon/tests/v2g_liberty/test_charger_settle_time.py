@@ -6,6 +6,7 @@ the setpoint write to the first power report within tolerance, judged from
 the power the charger reported rather than the previous setpoint.
 """
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -200,7 +201,8 @@ def quasar(monkeypatch):
     monkeypatch.setattr(c, "CHARGER_MAX_DISCHARGE_POWER", 7400)
     e = WallboxQuasar1Client(_hass(), MagicMock(), MagicMock())
     e._am_i_active = True
-    e._modbus_write = AsyncMock(return_value=True)
+    # The raw pymodbus response a successful write gives.
+    e._modbus_write = AsyncMock(return_value=SimpleNamespace(isError=lambda: False))
     e._get_car_soc = AsyncMock(return_value=50)
     clock = [1000.0]
     e._clock = lambda: clock[0]
@@ -257,7 +259,7 @@ class TestQuasar:
 
         async def slow_write(**_):
             clock[0] += 2.5
-            return True
+            return SimpleNamespace(isError=lambda: False)
 
         e._modbus_write = slow_write
         await e._handle_charge_power_change(0)

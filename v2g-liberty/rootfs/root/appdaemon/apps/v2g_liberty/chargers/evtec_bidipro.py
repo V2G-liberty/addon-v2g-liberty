@@ -737,12 +737,15 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             )
         elif action == "stop":
             at = self._clock()
-            await self._modbus_write_mbr(
+            if await self._modbus_write_mbr(
                 self._MBR_SET_CHARGE_POWER,
                 0,
                 source=f"set_charger_action: stop {reason}",
-            )
-            self._note_requested_power(0, at)
+            ):
+                # Only a stop that reached the charger counts; otherwise the
+                # setpoint stays as it was, so stop_charging's own 0 W request
+                # writes it again.
+                self._note_requested_power(0, at)
             await self._modbus_write_mbr(
                 self._MBR_SUSPEND_MODE, 0, source=f"set_charger_action: stop {reason}"
             )
@@ -1101,11 +1104,14 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             int(charge_power),
             source=f"set_charge_power, from {source}",
         )
-        self._note_requested_power(charge_power, at)
         if not res:
+            # Not recorded: the next request for this power writes it again
+            # instead of being skipped as already set.
             self._log(
                 f"Failed to set charge power to {charge_power} Watt.", level="WARNING"
             )
+            return
+        self._note_requested_power(charge_power, at)
 
     ######################################################################
     #                   POLLING RELATED FUNCTIONS                        #
