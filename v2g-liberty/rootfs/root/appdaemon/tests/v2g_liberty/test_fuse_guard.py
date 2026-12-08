@@ -145,6 +145,23 @@ async def test_without_a_charger_phase_on_three_phases_everything_passes(
     assert (await guard.clip(MAX)).allowed_w == MAX
 
 
+@pytest.mark.asyncio
+async def test_a_charger_phase_set_later_shows_on_the_next_tick(
+    guard, three_phase, monkeypatch
+):
+    """The charger phase can be set (or detected) after the grid settings,
+    and nothing tells the guard. Its sensor must not stay 'unavailable'."""
+    monkeypatch.setattr(c, "CHARGER_CONNECTED_TO_PHASE", None, raising=False)
+    await guard.initialize()
+    assert _sensor(guard)[0] == "unavailable"
+
+    monkeypatch.setattr(c, "CHARGER_CONNECTED_TO_PHASE", [2], raising=False)
+    await guard._tick()
+
+    assert guard.is_active()
+    assert _sensor(guard)[0] == guard.charge_limit_w
+
+
 def test_a_one_phase_grid_needs_no_charger_phase(one_phase):
     assert FuseGuard.charger_phases() == [1]
 
@@ -283,7 +300,9 @@ async def test_a_request_is_clipped_to_the_headroom_before_any_overload(
     assert result.phase == 1
     assert guard.charge_limit_w == CAP - 3000
     assert _events(guard) == []  # the caller has the answer already
-    assert _sensor(guard)[0] == CAP - 3000
+    assert _sensor(guard)[0] == MAX  # the clip does not wait on HA ...
+    await guard._tick()
+    assert _sensor(guard)[0] == CAP - 3000  # ... the next tick writes it
 
 
 @pytest.mark.asyncio
@@ -537,6 +556,7 @@ async def test_a_clip_that_lands_in_the_dead_zone_goes_to_zero(
     assert result.allowed_w == 0
     assert result.phase == 1
     assert quasar_guard.charge_limit_w == 0
+    await quasar_guard._tick()
     assert _sensor(quasar_guard)[0] == 0
 
 

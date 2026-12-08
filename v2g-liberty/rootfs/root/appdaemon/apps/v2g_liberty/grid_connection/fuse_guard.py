@@ -383,7 +383,11 @@ class FuseGuard:
                 f"(capacity {self.capacity_per_phase_w()} W per phase; {source})."
             )
         if changed:
-            await self._publish()
+            # Not written here: waiting on HA would hold up the command, and
+            # with a sample lowering the limit meanwhile, the sensor could end
+            # up showing this older, higher one. The next sample or tick
+            # writes the sensor.
+            self._publish_pending = True
         return result
 
     # ── Listeners ────────────────────────────────────────────────────────
@@ -433,6 +437,11 @@ class FuseGuard:
         now = self._now()
         if self._check_stale(now):
             await self._announce("meter stale")
+        else:
+            # Also writes what changed without an event of its own: a clip
+            # (see clip()) or the charger phase set after the grid settings.
+            # An unchanged sensor is not written again.
+            await self._publish()
         await self._maybe_notify_silence(now)
 
     # ── Telling the user about a silent meter ────────────────────────────
