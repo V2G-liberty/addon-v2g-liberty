@@ -75,6 +75,21 @@ async def test_a_failing_kick_off_is_logged_not_lost(app, main_app):
     main_app.write_versions_to_fm.assert_awaited_once_with(*VERSIONS)
 
 
+@pytest.mark.asyncio
+async def test_failing_to_log_the_versions_never_stops_the_kick_off(app, main_app):
+    main_app.log_versions.side_effect = RuntimeError("no state")
+
+    await app._kick_off(main_app)  # does not raise
+
+    main_app.kick_off_v2g_liberty.assert_awaited_once_with(v2g_args="initialise")
+    app.log.assert_called_once()
+    message = app.log.call_args.args[0]
+    assert "Logging the versions failed" in message
+    assert "RuntimeError: no state" in message
+    assert app.log.call_args.kwargs["level"] == "ERROR"
+    main_app.write_versions_to_fm.assert_awaited_once_with("unknown", "unknown")
+
+
 def test_the_kick_off_task_is_the_last_thing_initialize_awaits():
     source = textwrap.dedent(inspect.getsource(V2GLibertyApp.initialize))
     awaits = [

@@ -310,7 +310,15 @@ class V2GLibertyApp(Hass):
         schedule, which with a slow FlexMeasures takes minutes or longer. They
         go to FlexMeasures after the kick-off, failed or not: by then the
         Mains Connection asset they belong on is usually provisioned."""
-        versions = await main_app.log_versions()
+        try:
+            versions = await main_app.log_versions()
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Logging the versions must never keep the kick-off from running.
+            self.log(
+                f"Logging the versions failed:\n{traceback.format_exc()}",
+                level="ERROR",
+            )
+            versions = ("unknown", "unknown")
         start = datetime.now()
         try:
             await main_app.kick_off_v2g_liberty(v2g_args="initialise")
