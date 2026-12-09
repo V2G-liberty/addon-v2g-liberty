@@ -19,6 +19,8 @@
         "problem-title": "Een sensor heeft aandacht nodig",
         "problem-alert": "%{role} rapporteert niet correct. De monitoring is gepauzeerd totdat dit is opgelost.",
         "problem-alert-generic": "Een sensor rapporteert niet correct. De monitoring is gepauzeerd totdat dit is opgelost.",
+        "shared-title": "Sensor meer dan eens gekozen",
+        "shared-alert": "Meer dan eens gekozen: %{sensors}. V2G Liberty ziet dan niet op elke fase wat je huishouden afneemt of teruglevert, en begrenst de lader niet op je netaansluiting. Kies voor elke fase en richting een eigen sensor.",
         "incomplete-title": "Nog niet volledig ingesteld",
         "incomplete-alert": "%{set} van %{total} sensoren geselecteerd. Nog niet ingesteld: %{names}. Rond de configuratie af om te starten met monitoren.",
         "not-set-up": "Configureer je netaansluiting zodat V2G Liberty de energiepatronen van je huishouden leert — voor betere voorspellingen en slimmere schema's, en om klaar te zijn voor het einde van de saldering.",
@@ -76,7 +78,10 @@
         "consumption-sub": "vermogen dat van het net wordt afgenomen",
         "production-title": "Verkoop",
         "production-sub": "vermogen dat aan het net wordt teruggeleverd",
-        "incomplete-alert": "Sensor(en) ontbreken nog — kies voor elke fase een sensor, voor zowel inkoop als verkoop, om verder te gaan.",
+        "incomplete-alert": "Sensor(en) ontbreken nog — kies voor elke fase een sensor voor inkoop en een andere voor verkoop, om verder te gaan.",
+        "shared-alert": "Meer dan eens gekozen: %{sensors}. V2G Liberty zou dan niet op elke fase zien wat je huishouden afneemt of teruglevert, en je hoofdzekering niet kunnen beschermen. Kies voor elke fase en richting een eigen sensor.",
+        "signed-hint-summary": "Maar één vermogenssensor per fase?",
+        "signed-hint-body": "Sommige meters geven per fase één vermogenssensor die negatief wordt als je teruglevert. Kies die dan niet voor zowel inkoop als verkoop: maak er twee template-sensoren van, één per richting, en kies die. De documentatie van de add-on legt onder Load balancing uit hoe.",
         "not-recognised-what": "vermogen per fase"
       },
       "meter": {
@@ -275,7 +280,7 @@
       "connected-since": "Verbonden, laatste contact %{time} geleden",
       "max-power-description": "De lader is ingesteld op maximaal **%{value}** W laden en ontladen.",
       "grid-limit": "V2G Liberty houdt het (ont)laadvermogen per fase binnen de capaciteit van je netaansluiting, zoals ingesteld bij Netaansluiting.",
-      "grid-limit-inactive": "V2G Liberty houdt het (ont)laadvermogen pas binnen de capaciteit van je netaansluiting als de netaansluiting en de laderfase zijn ingesteld. Tot die tijd begrenst alleen het maximale (ont)laadvermogen de lader.",
+      "grid-limit-inactive": "V2G Liberty houdt het (ont)laadvermogen pas binnen de capaciteit van je netaansluiting als de netaansluiting goed is ingesteld en de laderfase bekend is. Tot die tijd begrenst alleen het maximale (ont)laadvermogen de lader.",
       "reduce-max-power-description": "Beperk het maximale laad- en ontlaadvermogen.",
       "2-connection-details": {
         "header": "verbindingsinstellingen",
@@ -304,6 +309,9 @@
         "select-error": "Kies op welke fase je lader is aangesloten.",
         "hint-summary": "Niet zeker?",
         "hint-body": "Kijk op het label in je meterkast, of gebruik de automatische detectie hieronder.",
+        "connected-label": "Aangesloten op fase",
+        "not-set-title": "Laderfase niet ingesteld",
+        "not-set-alert": "Open de laderinstellingen om de fase in te stellen of daar te laten vaststellen. Tot die tijd kan de energie per fase niet aan de lader worden toegerekend.",
         "detect": {
           "title": "Automatische fasedetectie",
           "explain": "De fase kan ook automatisch worden vastgesteld. Daarbij wordt kort geladen (en bij een bidirectionele lader ook ontladen) terwijl de sensoren van je netaansluiting worden gevolgd. De laadmodus gaat tijdens de detectie tijdelijk op Pauze. Zorg dat je auto is aangesloten.",

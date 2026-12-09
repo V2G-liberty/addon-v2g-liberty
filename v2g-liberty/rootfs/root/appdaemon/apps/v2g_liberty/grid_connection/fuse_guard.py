@@ -61,14 +61,20 @@ configured maximum is always enforced by the drivers as well.
 
 The guard is active as soon as the per-phase grid sensors and the charger's
 phase are known; otherwise every clip passes through unchanged and the sensor
-reads unavailable. All state changes happen before the first ``await`` in
-each entry point, so two calls arriving together cannot both act on the old
-state.
+reads unavailable. A sensor chosen more than once keeps it inactive. Chosen
+for consumption and production alike (a signed one, negative on export), the
+two cancel out and the guard would take a loaded phase for an idle one;
+chosen for two phases, it sees one phase twice and the other not at all.
+Saving such settings is refused; settings stored before that are reported
+with a WARNING at the start. All state changes happen before the first
+``await`` in each entry point, so two calls arriving together cannot both
+act on the old state.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -136,6 +142,15 @@ SENSOR_FUSE_GUARD_LIMIT = "sensor.fuse_guard_limit"
 
 CHARGE = "charge"
 DISCHARGE = "discharge"
+
+
+def shared_power_sensors(consumption, production) -> list[str]:
+    """The entities chosen more than once for grid consumption and
+    production, within one list or across both; empty entries do not count.
+    The guard stays inactive while there is one (see the module docstring),
+    and the grid connection settings refuse to save it."""
+    counts = Counter(e for e in [*(consumption or []), *(production or [])] if e)
+    return sorted(e for e, n in counts.items() if n > 1)
 
 
 @dataclass(frozen=True)
@@ -239,6 +254,18 @@ class FuseGuard:
             f"(grid sensors: {bool(c.GRID_CONSUMPTION_ENTITIES)}, "
             f"charger phases: {self.charger_phases()})."
         )
+        shared = shared_power_sensors(
+            c.GRID_CONSUMPTION_ENTITIES, c.GRID_PRODUCTION_ENTITIES
+        )
+        if shared:
+            # Stored before saving this was refused; the upgrade does not check.
+            self._log(
+                f"The fuse guard is not active: {', '.join(shared)} is chosen "
+                "more than once for grid consumption and production. Choose a "
+                "sensor per phase and direction in the grid connection "
+                "settings; see 'Load balancing' in the documentation.",
+                level="WARNING",
+            )
         await self._publish()
 
     # ── Configuration ────────────────────────────────────────────────────
@@ -261,7 +288,13 @@ class FuseGuard:
         return phases or None
 
     def is_active(self) -> bool:
-        return bool(c.GRID_CONSUMPTION_ENTITIES) and self.charger_phases() is not None
+        return (
+            bool(c.GRID_CONSUMPTION_ENTITIES)
+            and self.charger_phases() is not None
+            and not shared_power_sensors(
+                c.GRID_CONSUMPTION_ENTITIES, c.GRID_PRODUCTION_ENTITIES
+            )
+        )
 
     @staticmethod
     def capacity_per_phase_w() -> int:
