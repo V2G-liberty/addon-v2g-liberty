@@ -11,8 +11,9 @@ The task must also be the last thing initialize() awaits. The kick-off stamps
 sensor.last_reboot_at, on which the settings cards ask for their settings
 again. While initialize() still awaited the versions after creating the task,
 that stamp landed first, the cards' requests were discarded and after every
-restart they said V2G Liberty could not be reached. The versions now follow
-the kick-off, in the task.
+restart they said V2G Liberty could not be reached. The versions are now
+handled in the task: to the log first, because the kick-off can wait minutes
+for its first schedule, and to FlexMeasures after the kick-off.
 """
 
 import ast
@@ -31,24 +32,31 @@ def app():
     return instance
 
 
+VERSIONS = ("1.2.3", "2026.5.0")
+
+
 @pytest.fixture
 def main_app():
     """Records the kick-off and the versions in the order they are called."""
     mock = MagicMock()
+    mock.attach_mock(AsyncMock(return_value=VERSIONS), "log_versions")
     mock.attach_mock(AsyncMock(), "kick_off_v2g_liberty")
-    mock.attach_mock(AsyncMock(), "log_versions")
+    mock.attach_mock(AsyncMock(), "write_versions_to_fm")
     return mock
 
 
 @pytest.mark.asyncio
-async def test_the_kick_off_runs_then_the_versions(app, main_app):
+async def test_the_versions_are_logged_before_and_sent_after_the_kick_off(
+    app, main_app
+):
     await app._kick_off(main_app)
 
     assert main_app.mock_calls == [
-        call.kick_off_v2g_liberty(v2g_args="initialise"),
         call.log_versions(),
+        call.kick_off_v2g_liberty(v2g_args="initialise"),
+        call.write_versions_to_fm(*VERSIONS),
     ]
-    main_app.log_versions.assert_awaited_once()
+    main_app.write_versions_to_fm.assert_awaited_once()
     app.log.assert_not_called()
 
 
@@ -63,8 +71,8 @@ async def test_a_failing_kick_off_is_logged_not_lost(app, main_app):
     assert "Kick-off failed" in message
     assert "RuntimeError: no charger" in message
     assert app.log.call_args.kwargs["level"] == "ERROR"
-    # The versions are still logged.
-    main_app.log_versions.assert_awaited_once()
+    # The versions still go to FlexMeasures.
+    main_app.write_versions_to_fm.assert_awaited_once_with(*VERSIONS)
 
 
 def test_the_kick_off_task_is_the_last_thing_initialize_awaits():

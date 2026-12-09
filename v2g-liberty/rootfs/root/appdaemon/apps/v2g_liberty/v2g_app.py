@@ -302,11 +302,15 @@ class V2GLibertyApp(Hass):
         self._log_init_time("V2GLibertyApp (total)", start_app, True)
 
     async def _kick_off(self, main_app: V2Gliberty):
-        """The kick-off, as a task of its own, then the versions. An error
-        raised inside initialize() reached AppDaemon's log; in a task it would
-        vanish, so it is logged here. The versions follow the kick-off, failed
-        or not: by then the Mains Connection asset they belong on is usually
-        provisioned."""
+        """The kick-off, as a task of its own. An error raised inside
+        initialize() reached AppDaemon's log; in a task it would vanish, so it
+        is logged here.
+
+        The versions go to the log first: the kick-off waits for its first
+        schedule, which with a slow FlexMeasures takes minutes or longer. They
+        go to FlexMeasures after the kick-off, failed or not: by then the
+        Mains Connection asset they belong on is usually provisioned."""
+        versions = await main_app.log_versions()
         start = datetime.now()
         try:
             await main_app.kick_off_v2g_liberty(v2g_args="initialise")
@@ -316,7 +320,7 @@ class V2GLibertyApp(Hass):
             self._log_init_time(
                 "main_app.kick_off_v2g_liberty() (in background)", start
             )
-        await main_app.log_versions()
+        await main_app.write_versions_to_fm(*versions)
 
     def _log_init_time(self, name: str, start: datetime, forced: bool = False):
         now = datetime.now()

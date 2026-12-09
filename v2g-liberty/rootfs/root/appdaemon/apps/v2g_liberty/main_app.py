@@ -705,8 +705,10 @@ class V2Gliberty:
     #                         PRIVATE METHODS                            #
     ######################################################################
 
-    async def log_versions(self):
-        """Log V2G Liberty and Home Assistant versions at startup."""
+    async def log_versions(self) -> tuple[str, str]:
+        """Log the V2G Liberty and Home Assistant versions at start-up and
+        return them, for write_versions_to_fm. Two local reads, so the line
+        comes early in the log, where support looks for it."""
         try:
             v2g_version = await self.hass.get_state(
                 "update.v2g_liberty_update", attribute="installed_version"
@@ -739,7 +741,10 @@ class V2Gliberty:
         self.__log(
             f"V2G Liberty version: {v2g_version}, Home Assistant version: {ha_version}"
         )
+        return v2g_version, ha_version
 
+    async def write_versions_to_fm(self, v2g_version: str, ha_version: str):
+        """Write the versions, as log_versions returned them, to FlexMeasures."""
         # Prefer the Mains Connection asset (site-level metadata fits there);
         # the helper falls back to the charger asset when grid is not yet
         # configured so the version info is still visible somewhere in FM.
