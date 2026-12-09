@@ -6,7 +6,7 @@ The rule says how the device may deviate from its plan when the uncontrolled
 part of the house differs from the power the plan is balanced against
 (the deviation from the balance point)::
 
-    deviation = (meter - realized device power) - reference
+    deviation = (meter - realised device power) - reference
     setpoint = p - react * deviation, held inside the band
 
 This module is the contract: the dataclasses, the parser that checks a

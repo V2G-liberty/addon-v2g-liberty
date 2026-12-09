@@ -997,11 +997,13 @@ class TestUpgradeLoadBalancerJson:
             raise OSError("No space left on device")
 
         with patch("os.replace", _REAL_OS_REPLACE):
-            with patch.object(
-                SettingsManager, "_SettingsManager__write_to_file", disk_full
+            with (
+                patch.object(
+                    SettingsManager, "_SettingsManager__write_to_file", disk_full
+                ),
+                pytest.raises(OSError),
             ):
-                with pytest.raises(OSError):
-                    SettingsManager(log=log_mock).retrieve_settings()
+                SettingsManager(log=log_mock).retrieve_settings()
             assert lb_path.exists()  # still there for the next start
             assert json.loads(settings_path.read_text()) == _PROXIED  # unchanged
 

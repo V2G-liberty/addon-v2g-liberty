@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from apps.v2g_liberty import constants as c
 from apps.v2g_liberty.main_app import V2Gliberty
 

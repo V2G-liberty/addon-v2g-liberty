@@ -7,27 +7,24 @@ That file also contains possible changes that the next release might include.
 
 ### Added
 
-- 🚀 FEAT: Sign-aware fuse guard replaces the load balancer's power limiting (#524)
+- 🚀 FEAT: Built-in load balancing per phase, also for 3-phase connections (#524, #553, #555, #556)
+- 🚀 FEAT: Prepared for reaction rules in schedules: computed, not yet acted on (#529, #530)
 - 🚀 FEAT: Measurements go to FlexMeasures every five minutes instead of hourly (#528)
-- 🚀 FEAT: Parse the per-slot reaction rules FlexMeasures may serve with a schedule (#529)
-- 🚀 FEAT: Shadow engine computes the reaction setpoint from the rules and the meter (#530)
-- 🚀 FEAT: Measure the charger's settle time per kind of transition, shown in a sensor (#532)
+- 🚀 FEAT: A sensor shows how long the charger takes to follow a new setpoint (#532)
 
 ### Fixed
 
 - 🪲 BUG: A grid or solar sensor that appeared after start-up was read as kW (#524)
+- 🪲 BUG: A setpoint that failed to reach the charger was not sent again (#554)
+- 🪲 BUG: After a restart the settings cards sometimes could not reach V2G Liberty (#557)
 
 ### Removed
 
-- 🛠️ The Modbus-proxy load balancer; proxy users: check the charger host (#525)
+- 🛠️ The Modbus-proxy load balancer; its users: check charger host and grid connection (#525, #541)
 
 ### Changed
 
 - 🛠️ Cards show the grid connection's power limit, not load balancer advice (#527)
-- 🛠️ Reaction engine: 50 W exit tolerance, short excursions and energy past the band (#533)
-- 🛠️ Reaction rules: in a dead zone the setpoint keeps the plan's mode, as the client does (#534)
-- 🛠️ Reaction engine: the sensor's surprise attribute is now deviation, as the contract says (#534)
-- 🛠️ Reaction engine: drift_kwh, the energy the shadow setpoint would move the car off plan (#536)
 - ⬆️ Bump flexmeasures-client to 0.10.0 (#552)
 
 ## 0.9.0 2026-10-13
