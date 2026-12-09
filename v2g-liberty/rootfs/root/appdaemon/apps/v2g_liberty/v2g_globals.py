@@ -14,7 +14,7 @@ from .notifier_util import Notifier
 from . import constants as c
 from .log_wrapper import get_class_method_logger
 from .grid_connection.charger_phase_detector import ChargerPhaseDetector
-from .grid_connection.fuse_guard import sensors_in_both_lists
+from .grid_connection.fuse_guard import shared_power_sensors
 from .grid_connection.grid_entity_detector import detect_grid_entities
 from .grid_connection.meter_register_detector import detect_meter_registers
 from .chargers.factory import DEFAULT_CHARGER_TYPE, create_evse_client
@@ -926,20 +926,20 @@ class V2GLibertyGlobals:
                 error=f"Expected {phases} entity/entities per list",
             )
             return
-        shared = sensors_in_both_lists(consumption, production)
+        shared = shared_power_sensors(consumption, production)
         if shared:
-            # A signed sensor in both lists cancels out: the fuse guard would
-            # take a loaded phase for an idle one. The dialog checks this first,
-            # in the user's language; this is the safety net, so it still says
-            # what to do.
+            # A sensor chosen twice hides a phase or a direction from the fuse
+            # guard, which would then take a loaded phase for an idle one. The
+            # dialog checks this first, in the user's language; this is the
+            # safety net, so it still says what to do.
             self.hass.fire_event(
                 "save_grid_connection_settings.result",
                 error=(
-                    f"The same sensor is chosen for consumption and production "
-                    f"({', '.join(shared)}). Each direction needs its own "
-                    "sensor. If your meter only has a sensor that goes negative "
-                    "when you return power, make two template sensors from it: "
-                    "see 'Load balancing' in the add-on documentation."
+                    f"A sensor is chosen more than once ({', '.join(shared)}). "
+                    "Each phase and direction needs its own sensor. If your "
+                    "meter only has a sensor per phase that goes negative when "
+                    "you return power, make two template sensors from it: see "
+                    "'Load balancing' in the add-on documentation."
                 ),
             )
             return

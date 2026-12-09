@@ -816,8 +816,8 @@ export class EditGridConnectionSettingsDialog extends DialogBase {
   }
 
   // Shown as soon as it happens, not only on Continue: it is a wrong choice,
-  // not a missing one, and the fix (two template sensors) takes the user out
-  // of this dialog.
+  // not a missing one, and for a signed sensor the fix (two template sensors)
+  // takes the user out of this dialog.
   private _sharedPowerSensors(): string[] {
     return sharedPowerSensors(this._consumptionEntities, this._productionEntities);
   }

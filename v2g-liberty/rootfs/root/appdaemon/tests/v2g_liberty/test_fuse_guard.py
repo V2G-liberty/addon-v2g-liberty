@@ -171,6 +171,24 @@ async def test_a_sensor_in_both_lists_keeps_the_guard_inactive_and_warns(
     the guard would take a loaded phase for an idle one. Saving that is
     refused now; settings stored before that are reported at the start."""
     monkeypatch.setattr(c, "GRID_PRODUCTION_ENTITIES", ["sensor.cons_l1"])
+    await _assert_inactive_with_one_warning(guard, "sensor.cons_l1")
+
+
+@pytest.mark.asyncio
+async def test_a_sensor_for_two_phases_keeps_the_guard_inactive_and_warns(
+    guard, three_phase, monkeypatch
+):
+    """One sensor chosen for L1 and L2 shows L1 twice and L2 not at all, so a
+    load on L2 would go unseen. The same check catches it."""
+    monkeypatch.setattr(
+        c,
+        "GRID_CONSUMPTION_ENTITIES",
+        ["sensor.cons_l1", "sensor.cons_l1", "sensor.cons_l3"],
+    )
+    await _assert_inactive_with_one_warning(guard, "sensor.cons_l1")
+
+
+async def _assert_inactive_with_one_warning(guard, sensor):
     guard._log = MagicMock()
     await guard.initialize()
 
@@ -183,15 +201,22 @@ async def test_a_sensor_in_both_lists_keeps_the_guard_inactive_and_warns(
         if call.kwargs.get("level") == "WARNING"
     ]
     assert len(warnings) == 1
-    assert "sensor.cons_l1" in warnings[0]
+    assert sensor in warnings[0]
 
 
-def test_only_a_real_entity_counts_as_in_both_lists():
-    assert fg.sensors_in_both_lists(["", "sensor.a"], ["", "sensor.b"]) == []
-    assert fg.sensors_in_both_lists(None, ["sensor.a"]) == []
-    assert fg.sensors_in_both_lists(
+def test_a_sensor_is_shared_within_a_list_or_across_both():
+    assert fg.shared_power_sensors(
         ["sensor.b", "sensor.a"], ["sensor.a", "sensor.b"]
     ) == ["sensor.a", "sensor.b"]
+    assert fg.shared_power_sensors(
+        ["sensor.a", "sensor.a", "sensor.c"], ["sensor.p1", "sensor.p2", "sensor.p3"]
+    ) == ["sensor.a"]
+    assert fg.shared_power_sensors(
+        ["sensor.a", "sensor.b", "sensor.c"], ["sensor.p1", "sensor.p1", "sensor.p3"]
+    ) == ["sensor.p1"]
+    # Empty entries are no sensor.
+    assert fg.shared_power_sensors(["", "", "sensor.a"], ["", "sensor.b"]) == []
+    assert fg.shared_power_sensors(None, ["sensor.a"]) == []
 
 
 def test_a_one_phase_grid_needs_no_charger_phase(one_phase):

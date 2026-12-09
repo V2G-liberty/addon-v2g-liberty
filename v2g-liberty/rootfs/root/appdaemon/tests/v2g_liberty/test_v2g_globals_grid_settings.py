@@ -276,17 +276,38 @@ class TestSaveGridConnectionSettings:
         )
 
     @pytest.mark.asyncio
-    async def test_save_refuses_a_sensor_in_both_lists(
-        self, globals_instance, settings_manager_mock, hass_mock
+    @pytest.mark.parametrize(
+        "consumption, production",
+        [
+            # A signed sensor for consumption and production cancels out.
+            (
+                ["sensor.l1", "sensor.l2", "sensor.l3"],
+                ["sensor.p1", "sensor.l2", "sensor.p3"],
+            ),
+            # One sensor for two phases hides the other phase.
+            (
+                ["sensor.l1", "sensor.l2", "sensor.l2"],
+                ["sensor.p1", "sensor.p2", "sensor.p3"],
+            ),
+        ],
+        ids=["in-both-lists", "for-two-phases"],
+    )
+    async def test_save_refuses_a_sensor_chosen_twice(
+        self,
+        globals_instance,
+        settings_manager_mock,
+        hass_mock,
+        consumption,
+        production,
     ):
-        """A signed sensor chosen for consumption and production cancels out
-        in the fuse guard. The dialog shows the error as-is, so it names the
-        sensor and says what to do instead."""
+        """A sensor chosen twice hides a phase or a direction from the fuse
+        guard. The dialog shows the error as-is, so it names the sensor and
+        says what to do instead."""
         data = {
             "phases": 3,
             "capacity_per_phase": 25,
-            "consumption_entities": ["sensor.l1", "sensor.l2", "sensor.l3"],
-            "production_entities": ["sensor.p1", "sensor.l2", "sensor.p3"],
+            "consumption_entities": consumption,
+            "production_entities": production,
         }
 
         await globals_instance._V2GLibertyGlobals__save_grid_connection_settings(
