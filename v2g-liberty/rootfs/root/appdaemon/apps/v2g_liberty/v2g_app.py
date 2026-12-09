@@ -293,23 +293,42 @@ class V2GLibertyApp(Hass):
         # longer. While initialize() runs, AppDaemon discards this app's timers
         # and events, so short timers were lost and the settings cards got no
         # answer. Everything the kick-off needs is initialised above.
+        # Keep this the last thing initialize() awaits: the kick-off stamps
+        # sensor.last_reboot_at, on which the settings cards ask for their
+        # settings again. Anything awaited after it lets that stamp land while
+        # the cards' requests are still discarded, and they wait in vain.
         await self.create_task(self._kick_off(main_app))
-
-        await main_app.log_versions()
 
         self._log_init_time("V2GLibertyApp (total)", start_app, True)
 
     async def _kick_off(self, main_app: V2Gliberty):
         """The kick-off, as a task of its own. An error raised inside
         initialize() reached AppDaemon's log; in a task it would vanish, so it
-        is logged here."""
+        is logged here.
+
+        The versions go to the log first: the kick-off waits for its first
+        schedule, which with a slow FlexMeasures takes minutes or longer. They
+        go to FlexMeasures after the kick-off, failed or not: by then the
+        Mains Connection asset they belong on is usually provisioned."""
+        try:
+            versions = await main_app.log_versions()
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Logging the versions must never keep the kick-off from running.
+            self.log(
+                f"Logging the versions failed:\n{traceback.format_exc()}",
+                level="ERROR",
+            )
+            versions = ("unknown", "unknown")
         start = datetime.now()
         try:
             await main_app.kick_off_v2g_liberty(v2g_args="initialise")
         except Exception:  # pylint: disable=broad-exception-caught
             self.log(f"Kick-off failed:\n{traceback.format_exc()}", level="ERROR")
-            return
-        self._log_init_time("main_app.kick_off_v2g_liberty() (in background)", start)
+        else:
+            self._log_init_time(
+                "main_app.kick_off_v2g_liberty() (in background)", start
+            )
+        await main_app.write_versions_to_fm(*versions)
 
     def _log_init_time(self, name: str, start: datetime, forced: bool = False):
         now = datetime.now()
