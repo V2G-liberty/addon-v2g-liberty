@@ -216,9 +216,9 @@ class FMClient(AsyncIOEventEmitter):
     client = None
     # ID of the user's *charger* asset in FlexMeasures, resolved at FM
     # client init by name (c.FM_ASSET_NAME). Kept as a single-asset
-    # reference for backward compat — see TODO in todo.md for the full
-    # rename of c.FM_ASSET_NAME → c.FM_CHARGER_ASSET_NAME, which is
-    # deferred because it touches the on-disk settings + HA YAML.
+    # reference for backward compat. The full rename of c.FM_ASSET_NAME →
+    # c.FM_CHARGER_ASSET_NAME is deferred because it touches the on-disk
+    # settings + HA YAML.
     _charger_asset_id: int = None
     user_id: int | None = None
     _cached_account_id: int | None = None
@@ -1489,7 +1489,7 @@ class FMClient(AsyncIOEventEmitter):
         """
         try:
             rules = parse_reaction(schedule, sensor_id=c.FM_ACCOUNT_POWER_SENSOR_ID)
-        except Exception as e:
+        except Exception as e:  # pylint: disable=broad-exception-caught
             # Not only contract errors: a bug in the parser or an odd shape
             # from the server must not take the schedule down with it.
             reason = (

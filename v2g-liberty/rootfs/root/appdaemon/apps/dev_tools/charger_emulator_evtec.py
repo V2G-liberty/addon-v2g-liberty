@@ -4,7 +4,7 @@ Makes the static EVtec mock (``evtec-mock:5020``) dynamic by acting as a second
 Modbus client to it, so V2G Liberty's ``evtec_bidipro`` driver sees a charger
 that responds to its commands. Same machinery as the Quasar emulator
 (``charger_emulator_base``), mapped onto the ECP4 / Modbus 2.0 register model
-from the hardware-tested contract in ``.private/…/MODBUS_PROXY.md``.
+as tested on the hardware.
 
 Register model (connector ``X`` at base ``X*100``; multi-register values are
 big-endian, see ``charger_scenarios_evtec``):
