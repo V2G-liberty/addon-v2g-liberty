@@ -444,13 +444,3 @@ async def test_without_solar_panels_there_is_no_inflexible_production(
     sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
     assert sent["inflexible-consumption"] == [{"sensor": 586}]
     assert "inflexible-production" not in sent
-
-
-def test_the_access_token_file_is_read_stripped_or_not_at_all(monkeypatch, tmp_path):
-    token_file = tmp_path / "fm_access_token"
-    monkeypatch.setattr(fm_module, "TEST_ACCESS_TOKEN_FILES", (str(token_file),))
-    assert fm_module._test_access_token() is None  # no file: the normal login
-    token_file.write_text("eyJ.example.token\n")
-    assert fm_module._test_access_token() == "eyJ.example.token"
-    token_file.write_text("\n")
-    assert fm_module._test_access_token() is None  # an empty file is no token

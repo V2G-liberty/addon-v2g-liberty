@@ -58,17 +58,13 @@ def _is_connection_error(exception: Exception) -> bool:
     return False
 
 
-# Two test facilities, switched on by a file and inert without it, so that a
+# A test facility, switched on by a file and inert without it, so that a
 # test installation can run unattended against a FlexMeasures server that
-# serves the reaction rules. Nothing for a user to set; a release ships
-# neither file. Each is looked for in the add-on's own config folder first
+# serves the reaction rules. Nothing for a user to set; a release does not
+# ship the file. It is looked for in the add-on's own config folder first
 # (/config here, /addon_configs/<slug>/ on the host, reachable without
 # docker) and then in /data (the development container's bind mount).
 #
-# An access token, for an account that FlexMeasures protects with two-factor
-# authentication, which refuses the e-mail and password login the client
-# uses. Absent: the normal login.
-TEST_ACCESS_TOKEN_FILES = ("/config/fm_access_token", "/data/fm_access_token")
 # Present: the trigger carries ``react: true`` and the charger's operation
 # modes, the opt-in of the reaction rules, which a server without the
 # feature refuses as an unknown field, and the inflexible sensors whose
@@ -86,17 +82,6 @@ def _test_file(candidates) -> Path | None:
         if path.exists():
             return path
     return None
-
-
-def _test_access_token() -> str | None:
-    path = _test_file(TEST_ACCESS_TOKEN_FILES)
-    if path is None:
-        return None
-    try:
-        token = path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-    return token or None
 
 
 def reaction_opt_in_fields() -> dict:
@@ -286,7 +271,6 @@ class FMClient(AsyncIOEventEmitter):
                 email=username,
                 password=password,
                 ssl=ssl,
-                access_token=_test_access_token(),
             )
         except ValueError as ve:
             # e.g. a port in the host that is not a number
@@ -341,7 +325,6 @@ class FMClient(AsyncIOEventEmitter):
                 email=c.FM_ACCOUNT_USERNAME,
                 password=c.FM_ACCOUNT_PASSWORD,
                 ssl=ssl,
-                access_token=_test_access_token(),
             )
         except ValueError as ve:
             # e.g. a port in the host that is not a number
@@ -358,13 +341,8 @@ class FMClient(AsyncIOEventEmitter):
         self.__log("successfully initialised flexmeasures client")
 
         try:
-            if self.client.access_token is None:
-                self.__log("getting access token...")
-                await self.client.get_access_token()
-            else:
-                self.__log(
-                    f"using the access token from {_test_file(TEST_ACCESS_TOKEN_FILES)}."
-                )
+            self.__log("getting access token...")
+            await self.client.get_access_token()
         except ValueError as ve:
             self.__log(f"V2G ERROR: {ve}")
             # ValueErrors:
