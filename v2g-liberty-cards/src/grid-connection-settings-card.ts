@@ -11,8 +11,13 @@ import {
   RoleDefinition,
   statusOf,
   aggregateStatus,
+  sensorNames,
 } from './grid-connection-status';
-import { powerRoles, meterRoles } from './grid-connection-roles';
+import {
+  powerRoles,
+  meterRoles,
+  sharedPowerSensors,
+} from './grid-connection-roles';
 import { partial } from './util/translate';
 import * as entityIds from './entity-ids';
 
@@ -124,7 +129,13 @@ export class GridConnectionSettingsCard extends LitElement {
 
   private _state(): 'ok' | 'problem' | 'incomplete' | 'not_set' {
     if (!this._isConfigured) return 'not_set';
+    if (this._sharedSensors().length > 0) return 'problem';
     return aggregateStatus(this._roles().map(r => statusOf(this._hass, r)));
+  }
+
+  // Settings stored before the add-on refused this: the fuse guard is off.
+  private _sharedSensors(): string[] {
+    return sharedPowerSensors(this._consumptionEntities, this._productionEntities);
   }
 
   private _roleLabel(role: RoleDefinition): string {
@@ -238,18 +249,25 @@ export class GridConnectionSettingsCard extends LitElement {
   }
 
   private _renderProblem() {
+    const shared = this._sharedSensors();
     const failing = this._roles().find(r => {
       const s = statusOf(this._hass, r);
       return s === 'stale' || s === 'wrong_type';
     });
+    const alert =
+      shared.length > 0
+        ? html`<ha-alert alert-type="error" title=${tp('card.shared-title')}>
+            ${tp('card.shared-alert', {
+              sensors: sensorNames(this._hass, shared),
+            })}
+          </ha-alert>`
+        : html`<ha-alert alert-type="error" title=${tp('card.problem-title')}>
+            ${failing
+              ? tp('card.problem-alert', { role: this._roleLabel(failing) })
+              : tp('card.problem-alert-generic')}
+          </ha-alert>`;
     return html`
-      <div class="card-content">
-        <ha-alert alert-type="error" title=${tp('card.problem-title')}>
-          ${failing
-            ? tp('card.problem-alert', { role: this._roleLabel(failing) })
-            : tp('card.problem-alert-generic')}
-        </ha-alert>
-      </div>
+      <div class="card-content">${alert}</div>
       <div class="card-actions">
         ${renderButton(this._hass, () => this._openDialog(), true, tp('card.fix'))}
       </div>

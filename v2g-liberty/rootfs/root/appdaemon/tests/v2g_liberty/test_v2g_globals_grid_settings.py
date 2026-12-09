@@ -275,6 +275,31 @@ class TestSaveGridConnectionSettings:
             error="Expected 3 entity/entities per list",
         )
 
+    @pytest.mark.asyncio
+    async def test_save_refuses_a_sensor_in_both_lists(
+        self, globals_instance, settings_manager_mock, hass_mock
+    ):
+        """A signed sensor chosen for consumption and production cancels out
+        in the fuse guard. The dialog shows the error as-is, so it names the
+        sensor and says what to do instead."""
+        data = {
+            "phases": 3,
+            "capacity_per_phase": 25,
+            "consumption_entities": ["sensor.l1", "sensor.l2", "sensor.l3"],
+            "production_entities": ["sensor.p1", "sensor.l2", "sensor.p3"],
+        }
+
+        await globals_instance._V2GLibertyGlobals__save_grid_connection_settings(
+            "event", data, {}
+        )
+
+        settings_manager_mock.store_object.assert_not_called()
+        (event,), kwargs = hass_mock.fire_event.call_args
+        assert event == "save_grid_connection_settings.result"
+        assert "sensor.l2" in kwargs["error"]
+        assert "template sensors" in kwargs["error"]
+        assert "Load balancing" in kwargs["error"]
+
 
 class TestSaveGridConnectionBlocking:
     """FM provisioning is blocking: on FM failure nothing is persisted, the
@@ -440,7 +465,7 @@ class TestSaveGridClearsChargerPhase:
 
     @pytest.mark.asyncio
     async def test_keeps_phase_when_only_capacity_changes(
-        self, globals_instance, settings_manager_mock, hass_mock
+        self, globals_with_fm, settings_manager_mock, hass_mock
     ):
         """Changing only capacity_per_phase does NOT clear charger phase."""
         settings_manager_mock.store_object(
@@ -455,9 +480,9 @@ class TestSaveGridClearsChargerPhase:
         settings_manager_mock.store_object(
             "charger_phase", {"connected_to_phase": 2, "detected_at": "2026-04-29"}
         )
-        globals_instance._V2GLibertyGlobals__initialise_charger_phase_settings()
+        globals_with_fm._V2GLibertyGlobals__initialise_charger_phase_settings()
 
-        await globals_instance._V2GLibertyGlobals__save_grid_connection_settings(
+        await globals_with_fm._V2GLibertyGlobals__save_grid_connection_settings(
             "event",
             {
                 "phases": 3,
@@ -468,7 +493,54 @@ class TestSaveGridClearsChargerPhase:
             {},
         )
 
+        # Saved, so the phase was kept, not left alone by a refused save.
+        stored = settings_manager_mock.get_object("grid_connection")
+        assert stored["capacity_per_phase"] == 35
         assert c.CHARGER_CONNECTED_TO_PHASE == 2
+
+    @pytest.mark.asyncio
+    async def test_keeps_phase_when_only_production_changes(
+        self, globals_with_fm, settings_manager_mock, hass_mock
+    ):
+        """Other production sensors alone do NOT clear the charger phase:
+        detection reads only the consumption sensors. Here a production
+        entry that held the consumption sensor of L1 is set right."""
+        settings_manager_mock.store_object(
+            "grid_connection",
+            {
+                "phases": 3,
+                "capacity_per_phase": 25,
+                "consumption_entities": ["sensor.l1", "sensor.l2", "sensor.l3"],
+                "production_entities": ["sensor.l1", "sensor.p2", "sensor.p3"],
+            },
+        )
+        settings_manager_mock.store_object(
+            "charger_phase", {"connected_to_phase": 2, "detected_at": "2026-04-29"}
+        )
+        globals_with_fm._V2GLibertyGlobals__initialise_charger_phase_settings()
+
+        await globals_with_fm._V2GLibertyGlobals__save_grid_connection_settings(
+            "event",
+            {
+                "phases": 3,
+                "capacity_per_phase": 25,
+                "consumption_entities": ["sensor.l1", "sensor.l2", "sensor.l3"],
+                "production_entities": ["sensor.p1", "sensor.p2", "sensor.p3"],
+            },
+            {},
+        )
+
+        stored = settings_manager_mock.get_object("grid_connection")
+        assert stored["production_entities"] == ["sensor.p1", "sensor.p2", "sensor.p3"]
+        assert c.CHARGER_CONNECTED_TO_PHASE == 2
+        assert settings_manager_mock.get_object("charger_phase") == {
+            "connected_to_phase": 2,
+            "detected_at": "2026-04-29",
+        }
+        # Nor is a cleared phase written to FlexMeasures in the background.
+        for _ in range(3):
+            await asyncio.sleep(0)
+        globals_with_fm.fm_client_app.set_asset_attributes.assert_not_awaited()
 
 
 class TestGetGridConnectionSettings:

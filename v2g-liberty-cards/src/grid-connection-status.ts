@@ -1,10 +1,9 @@
 // Status model for the grid connection settings (redesign, Fase 1).
 //
-// Design: `.private/UX design/Grid connection flow/README.md` — "Status
-// vocabulary". Everything here is derived from `hass.states`; there is no
-// backend service that watches whether a cumulative meter reading keeps
-// increasing, so meter-reading roles deliberately have no waiting/stale status
-// (they report `unmonitored` once set).
+// Everything here is derived from `hass.states`; there is no backend service
+// that watches whether a cumulative meter reading keeps increasing, so
+// meter-reading roles deliberately have no waiting/stale status (they report
+// `unmonitored` once set).
 //
 // Filtering is on attributes (device_class, unit, state_class), never on the
 // entity id text: Home Assistant generates entity ids from the default name in
@@ -94,6 +93,16 @@ export function friendlyName(stateObj: HassEntity): string {
     (stateObj.attributes as { friendly_name?: string }).friendly_name ??
     stateObj.entity_id
   );
+}
+
+/** These entities by friendly name, for a sentence; the id of one that is gone. */
+export function sensorNames(hass: HomeAssistant, entityIds: string[]): string {
+  return entityIds
+    .map(id => {
+      const stateObj = hass.states[id] as HassEntity | undefined;
+      return stateObj ? friendlyName(stateObj) : id;
+    })
+    .join(', ');
 }
 
 /**

@@ -112,6 +112,23 @@ export function roleTarget(key: string): RoleTarget | null {
   return null;
 }
 
+/**
+ * Power sensors chosen for consumption and production alike. A signed sensor
+ * (negative on export) in both lists cancels out, so the fuse guard would take
+ * a loaded phase for an idle one. The add-on refuses to save that and keeps the
+ * guard inactive while stored settings hold one; this is the same check, so
+ * the dialog can say so in the user's language before saving.
+ */
+export function sharedPowerSensors(
+  consumption: string[],
+  production: string[]
+): string[] {
+  const produced = new Set(production.filter(e => !!e));
+  return Array.from(
+    new Set(consumption.filter(e => !!e && produced.has(e)))
+  ).sort();
+}
+
 /** All non-empty selected entity ids across the given role lists. */
 export function selectedEntityIds(
   ...roleLists: RoleDefinition[][]

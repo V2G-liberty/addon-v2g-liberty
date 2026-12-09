@@ -163,6 +163,37 @@ async def test_a_charger_phase_set_later_shows_on_the_next_tick(
     assert _sensor(guard)[0] == guard.charge_limit_w
 
 
+@pytest.mark.asyncio
+async def test_a_sensor_in_both_lists_keeps_the_guard_inactive_and_warns(
+    guard, one_phase, monkeypatch
+):
+    """A signed sensor chosen for consumption and production cancels out:
+    the guard would take a loaded phase for an idle one. Saving that is
+    refused now; settings stored before that are reported at the start."""
+    monkeypatch.setattr(c, "GRID_PRODUCTION_ENTITIES", ["sensor.cons_l1"])
+    guard._log = MagicMock()
+    await guard.initialize()
+
+    assert not guard.is_active()
+    assert (await guard.clip(MAX)).allowed_w == MAX
+    assert _sensor(guard)[0] == "unavailable"
+    warnings = [
+        call.args[0]
+        for call in guard._log.mock_calls
+        if call.kwargs.get("level") == "WARNING"
+    ]
+    assert len(warnings) == 1
+    assert "sensor.cons_l1" in warnings[0]
+
+
+def test_only_a_real_entity_counts_as_in_both_lists():
+    assert fg.sensors_in_both_lists(["", "sensor.a"], ["", "sensor.b"]) == []
+    assert fg.sensors_in_both_lists(None, ["sensor.a"]) == []
+    assert fg.sensors_in_both_lists(
+        ["sensor.b", "sensor.a"], ["sensor.a", "sensor.b"]
+    ) == ["sensor.a", "sensor.b"]
+
+
 def test_a_one_phase_grid_needs_no_charger_phase(one_phase):
     assert FuseGuard.charger_phases() == [1]
 

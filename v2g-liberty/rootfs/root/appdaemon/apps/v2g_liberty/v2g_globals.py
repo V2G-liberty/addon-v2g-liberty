@@ -14,6 +14,7 @@ from .notifier_util import Notifier
 from . import constants as c
 from .log_wrapper import get_class_method_logger
 from .grid_connection.charger_phase_detector import ChargerPhaseDetector
+from .grid_connection.fuse_guard import sensors_in_both_lists
 from .grid_connection.grid_entity_detector import detect_grid_entities
 from .grid_connection.meter_register_detector import detect_meter_registers
 from .chargers.factory import DEFAULT_CHARGER_TYPE, create_evse_client
@@ -925,14 +926,32 @@ class V2GLibertyGlobals:
                 error=f"Expected {phases} entity/entities per list",
             )
             return
+        shared = sensors_in_both_lists(consumption, production)
+        if shared:
+            # A signed sensor in both lists cancels out: the fuse guard would
+            # take a loaded phase for an idle one. The dialog checks this first,
+            # in the user's language; this is the safety net, so it still says
+            # what to do.
+            self.hass.fire_event(
+                "save_grid_connection_settings.result",
+                error=(
+                    f"The same sensor is chosen for consumption and production "
+                    f"({', '.join(shared)}). Each direction needs its own "
+                    "sensor. If your meter only has a sensor that goes negative "
+                    "when you return power, make two template sensors from it: "
+                    "see 'Load balancing' in the add-on documentation."
+                ),
+            )
+            return
 
-        # Check if phases or entities changed (triggers charger phase re-detect)
+        # The charger phase is a phase number, tied to the order of the
+        # consumption sensors: detection reads only those. Another number of
+        # phases or other consumption sensors may make it point at another
+        # phase, so it is cleared for re-detection. Other production sensors
+        # alone leave it valid.
         old = self.v2g_settings.get_object("grid_connection") or {}
         phases_changed = old.get("phases") != phases
-        entities_changed = (
-            old.get("consumption_entities") != consumption
-            or old.get("production_entities") != production
-        )
+        consumption_changed = old.get("consumption_entities") != consumption
 
         grid_data = {
             "phases": phases,
@@ -989,14 +1008,16 @@ class V2GLibertyGlobals:
         # Provisioning succeeded → persist locally.
         self.v2g_settings.store_object("grid_connection", grid_data)
 
-        if phases_changed or entities_changed:
+        if phases_changed or consumption_changed:
             self.v2g_settings.store_object(
                 "charger_phase",
                 {"connected_to_phase": None, "detected_at": None},
             )
             self.__initialise_charger_phase_settings()
             asyncio.ensure_future(self.__write_charger_phase_to_fm())
-            self.__log("Cleared charger phase (grid phases or entities changed)")
+            self.__log(
+                "Cleared charger phase (grid phases or consumption sensors changed)"
+            )
 
         # Let data_monitor re-register its grid listeners on the new entities
         # without an app restart.

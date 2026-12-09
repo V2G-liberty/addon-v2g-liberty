@@ -201,6 +201,8 @@
         "problem-title": "A sensor needs attention",
         "problem-alert": "%{role} is not reporting correctly. Monitoring is paused until it is resolved.",
         "problem-alert-generic": "A sensor is not reporting correctly. Monitoring is paused until it is resolved.",
+        "shared-title": "Same sensor for consumption and production",
+        "shared-alert": "Set for both consumption and production: %{sensors}. The two cancel out, so V2G Liberty cannot see what your household draws or returns, and it does not limit the charger to your grid connection. Choose a separate sensor for each direction.",
         "incomplete-title": "Not fully set up",
         "incomplete-alert": "%{set} of %{total} sensors selected. Still missing: %{names}. Complete the setup to start monitoring.",
         "not-set-up": "Configure your grid connection so V2G Liberty learns your household energy patterns — for better predictions and smarter schedules, and to be ready for the end of net metering.",
@@ -258,7 +260,10 @@
         "consumption-sub": "power drawn from the grid",
         "production-title": "Production",
         "production-sub": "power fed back to the grid",
-        "incomplete-alert": "Sensor(s) still missing — choose a sensor for every phase, for both consumption and production, to continue.",
+        "incomplete-alert": "Sensor(s) still missing — choose a sensor for every phase, one for consumption and another for production, to continue.",
+        "shared-alert": "Chosen for both consumption and production: %{sensors}. The two would cancel out, so V2G Liberty could not see what your household draws or returns, nor protect your main fuse. Choose a separate sensor for each direction.",
+        "signed-hint-summary": "Only one power sensor per phase?",
+        "signed-hint-body": "Some meters give one power sensor per phase that goes negative when you return power. Do not choose it for both consumption and production: make two template sensors from it, one per direction, and choose those. The add-on documentation explains how, under Load balancing.",
         "not-recognised-what": "power per phase"
       },
       "meter": {
@@ -430,7 +435,7 @@
       "connected-since": "Connected, last contact %{time} ago",
       "max-power-description": "The charger is configured to (dis)charge at max. **%{value}** W.",
       "grid-limit": "V2G Liberty keeps the (dis)charge power per phase within the capacity of your grid connection, as set under Grid connection.",
-      "grid-limit-inactive": "V2G Liberty keeps the (dis)charge power within the capacity of your grid connection only once the grid connection and the charger phase are set. Until then, only the maximum (dis)charge power limits the charger.",
+      "grid-limit-inactive": "V2G Liberty keeps the (dis)charge power within the capacity of your grid connection only once the grid connection is set up correctly and the charger phase is known. Until then, only the maximum (dis)charge power limits the charger.",
       "reduce-max-power-description": "Reduce max. (dis)charge power.",
       "2-connection-details": {
         "header": "connection settings",
@@ -459,6 +464,9 @@
         "select-error": "Please select which phase your charger is connected to.",
         "hint-summary": "Not sure?",
         "hint-body": "Check the label on your fuse box, or use the automatic detection below.",
+        "connected-label": "Connected to phase",
+        "not-set-title": "Charger phase not set",
+        "not-set-alert": "Open the charger settings to set it, or have it detected there. Until then the energy per phase cannot be attributed to the charger.",
         "detect": {
           "title": "Automatic phase detection",
           "explain": "Optionally, the phase can be detected automatically. This briefly charges (and discharges for bidirectional chargers) while monitoring the grid sensors. The charge mode will be temporarily set to Stop during detection. Make sure your car is connected.",

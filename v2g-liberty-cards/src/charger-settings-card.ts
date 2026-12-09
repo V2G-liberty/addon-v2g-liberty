@@ -200,7 +200,7 @@ export class ChargerSettingsCard extends LitElement {
 
     if (!this._phaseValid || this._connectedToPhase === null) {
       if (this._phaseRequired) {
-        return html`<div style="margin-bottom: 16px;"><ha-alert alert-type="warning" title="Charger phase not set">Open the charger settings to set it, or have it detected there. Until then the energy per phase cannot be attributed to the charger.</ha-alert></div>`;
+        return html`<div style="margin-bottom: 16px;"><ha-alert alert-type="warning" title=${tp('phase.not-set-title')}>${tp('phase.not-set-alert')}</ha-alert></div>`;
       }
       return nothing;
     }
@@ -211,7 +211,7 @@ export class ChargerSettingsCard extends LitElement {
 
     return renderSettingsRow(
       'mdi:electric-switch',
-      'Connected to phase',
+      tp('phase.connected-label'),
       phaseValue
     );
   }

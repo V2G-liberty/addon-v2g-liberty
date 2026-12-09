@@ -24,13 +24,19 @@ import {
 } from './util/render';
 import { styles } from './card.styles';
 import { DialogBase } from './dialog-base';
-import { RoleDefinition, statusOf, candidatesFor } from './grid-connection-status';
+import {
+  RoleDefinition,
+  statusOf,
+  candidatesFor,
+  sensorNames,
+} from './grid-connection-status';
 import { renderSensorRow, renderStatusIcon } from './grid-connection-sensor-row';
 import {
   powerRoles,
   meterRoles,
   roleTarget,
   selectedEntityIds,
+  sharedPowerSensors,
 } from './grid-connection-roles';
 import {
   tagName as chooseSensorTag,
@@ -433,6 +439,7 @@ export class EditGridConnectionSettingsDialog extends DialogBase {
     const consumption = roles.filter(r => r.key.startsWith('consumption'));
     const production = roles.filter(r => r.key.startsWith('production'));
     const noCandidates = candidatesFor(this.hass, 'power').length === 0;
+    const shared = this._sharedPowerSensors();
 
     return html`
       <div class="sensors-intro">
@@ -464,6 +471,19 @@ export class EditGridConnectionSettingsDialog extends DialogBase {
         })
       )}
 
+      <details class="hint">
+        <summary>${tp('power.signed-hint-summary')}</summary>
+        <p>${tp('power.signed-hint-body')}</p>
+      </details>
+
+      ${shared.length > 0
+        ? html`<ha-alert alert-type="error" style="margin-top: 12px;">
+            ${tp('power.shared-alert', {
+              sensors: sensorNames(this.hass, shared),
+            })}
+          </ha-alert>`
+        : nothing}
+
       ${this._triedContinuePower && this._powerIncomplete()
         ? html`<ha-alert alert-type="error" style="margin-top: 12px;">
             ${tp('power.incomplete-alert')}
@@ -487,7 +507,8 @@ export class EditGridConnectionSettingsDialog extends DialogBase {
 
   private _continueToMeter() {
     this._triedContinuePower = true;
-    if (this._powerIncomplete()) return;
+    // The shared-sensor alert already shows; the add-on would refuse to save.
+    if (this._powerIncomplete() || this._sharedPowerSensors().length > 0) return;
     this._triedContinueMeter = false;
     this._step = Step.Meter;
   }
@@ -792,6 +813,13 @@ export class EditGridConnectionSettingsDialog extends DialogBase {
       this._consumptionEntities,
       this._productionEntities
     ).some(r => !r.entityId);
+  }
+
+  // Shown as soon as it happens, not only on Continue: it is a wrong choice,
+  // not a missing one, and the fix (two template sensors) takes the user out
+  // of this dialog.
+  private _sharedPowerSensors(): string[] {
+    return sharedPowerSensors(this._consumptionEntities, this._productionEntities);
   }
 
   private _isTotalRegister(entityId: string): boolean {
