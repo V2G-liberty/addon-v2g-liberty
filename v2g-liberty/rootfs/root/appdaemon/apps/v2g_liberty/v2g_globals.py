@@ -99,12 +99,16 @@ class V2GLibertyGlobals:
         "entity_type": "input_number",
         "value_type": "int",
         "factory_default": 0,
+        "min": 0,
+        "max": 50,
     }
     SETTING_ENERGY_PRICE_MARKUP_PER_KWH = {
         "entity_name": "energy_price_markup_per_kwh",
         "entity_type": "input_number",
         "value_type": "float",
         "factory_default": 0,
+        "min": 0,
+        "max": 200,
     }
 
     # The entity_name's to which the third party integration
@@ -756,10 +760,24 @@ class V2GLibertyGlobals:
     async def __save_electricity_contract_settings(self, event, data, kwargs):
         self.__log("Saving electricity contract settings")
         if data["contract"] == "nl_generic":
-            self.__store_setting("input_number.energy_price_vat", data["vat"])
-            self.__store_setting(
-                "input_number.energy_price_markup_per_kwh", data["markup"]
+            # Both are checked before either is stored: a refusal stores nothing.
+            vat, vat_error = self.__validate_price_component(
+                self.SETTING_ENERGY_PRICE_VAT, data.get("vat"), "VAT"
             )
+            markup, markup_error = self.__validate_price_component(
+                self.SETTING_ENERGY_PRICE_MARKUP_PER_KWH, data.get("markup"), "Markup"
+            )
+            error = vat_error or markup_error
+            if error:
+                self.__log(
+                    f"refused electricity contract settings: {error}", level="WARNING"
+                )
+                self.hass.fire_event(
+                    "save_electricity_contract_settings.result", error=error
+                )
+                return
+            self.__store_setting("input_number.energy_price_vat", vat)
+            self.__store_setting("input_number.energy_price_markup_per_kwh", markup)
         elif data["contract"] == "au_amber_electric":
             self.__store_setting(
                 "input_text.own_consumption_price_entity_id",
@@ -788,6 +806,22 @@ class V2GLibertyGlobals:
             markup_per_kwh=self.energy_price_markup_per_kwh,
         )
         self.__log("Completed saving electricity contract settings")
+
+    @staticmethod
+    def __validate_price_component(setting: dict, raw, label: str):
+        """Refuse, do not clamp, like the car values. Above all an empty value
+        must never be stored: converting it fails at every start. 0 is fine."""
+        low, high = setting["min"], setting["max"]
+        whole = setting["value_type"] == "int"
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = math.nan
+        # A NaN fails the range check too, so text and empty land here as well.
+        if not low <= value <= high or (whole and not value.is_integer()):
+            kind = "a whole number" if whole else "a number"
+            return None, f"{label} must be {kind} between {low} and {high}."
+        return (int(value) if whole else value), None
 
     async def __save_schedule_settings(self, event, data, kwargs):
         self.__store_setting("input_text.fm_account_username", data["username"])

@@ -1,5 +1,11 @@
 # What's changed?
 
+## 0.9.2 (unreleased)
+
+### Added
+
+- 🚀 FEAT: Generic Dutch contract: markup and VAT count in the schedule from 2027 (#561, #562)
+
 ## 0.9.1 (unreleased)
 
 ### Added
