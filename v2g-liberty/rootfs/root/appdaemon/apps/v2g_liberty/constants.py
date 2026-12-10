@@ -82,6 +82,11 @@ EMISSIONS_UOM: str = "kg/MWh"  # For some ELECTRICITY_PROVIDER-s this can be %
 # For some ELECTRICITY_PROVIDER-s this can be different, e.g. GBP or AUD.
 CURRENCY: str = "EUR"
 PRICE_RESOLUTION_MINUTES: int = 15  # For some ELECTRICITY_PROVIDER-s this can be 30
+# Only for ELECTRICITY_PROVIDER nl_generic, 0 for the others: the VAT in percent
+# and the markup in ct/kWh (energy tax included) the user entered. The app adds
+# them to the price of taking from the grid, see nl_generic_price.py.
+ENERGY_PRICE_VAT: int = 0
+ENERGY_PRICE_MARKUP_PER_KWH: float = 0
 
 # FlexMeasures settings
 # This represents how often schedules should refresh. Keep at this setting.
