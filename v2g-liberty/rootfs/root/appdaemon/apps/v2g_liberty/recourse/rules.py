@@ -61,10 +61,17 @@ The contract, as agreed with Seita (kick-off document, 24 and 26 November
   positive is import.
 - A FlexMeasures without the feature rejects ``react`` with HTTP 422, so
   nothing new goes into the trigger until the server version says it can.
+- ``curve`` (Seita, 9 December): a change under review at FlexMeasures,
+  marked experimental and in no release, gives every rule a response curve
+  of ``[deviation, setpoint]`` pairs and derives ``react`` and ``band`` from
+  it, which it still sends. This module reads only ``react`` and ``band``;
+  ``ReactionSchedule.rules_with_curve`` says how many rules come with a
+  curve, so the numbers of a shadow run can be read per FlexMeasures
+  version.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import isodate
@@ -160,20 +167,33 @@ class ReactionRule:
 @dataclass(frozen=True)
 class ReactionSchedule:
     """The rules of one schedule for one device: a rule per slot, aligned
-    with the schedule's ``values``."""
+    with the schedule's ``values``. ``rules_with_curve`` is how many rules
+    come with a response curve: reported, not read, so it is left out when
+    two schedules are compared."""
 
     sensor_id: int
     start: datetime
     resolution: timedelta
     rules: tuple[ReactionRule, ...]
+    rules_with_curve: int = field(default=0, compare=False)
 
     def __repr__(self) -> str:
         minutes = int(self.resolution.total_seconds()) // 60
         return (
             f"ReactionSchedule(sensor_id={self.sensor_id}, "
             f"start={self.start.isoformat()}, resolution={minutes} min, "
-            f"slots={len(self.rules)})"
+            f"slots={len(self.rules)}, curve={self._curve()})"
         )
+
+    def _curve(self) -> str:
+        """``no`` or ``yes``, the two cases of the contract: a curve on no
+        rule or on every rule. ``mixed`` with the count for a schedule in
+        between, which breaks it."""
+        if self.rules_with_curve == 0:
+            return "no"
+        if self.rules_with_curve == len(self.rules):
+            return "yes"
+        return f"mixed, {self.rules_with_curve} of {len(self.rules)}"
 
     def rule_at(self, when: datetime) -> ReactionRule | None:
         """The rule of the slot that contains ``when``, or None when ``when``
@@ -225,7 +245,16 @@ def parse_reaction(schedule: dict, sensor_id: int) -> ReactionSchedule | None:
         for index, entry in enumerate(reaction)
     )
     return ReactionSchedule(
-        sensor_id=sensor_id, start=start, resolution=resolution, rules=rules
+        sensor_id=sensor_id,
+        start=start,
+        resolution=resolution,
+        rules=rules,
+        # Under the change every rule carries a curve and under today's
+        # release none (Seita). Counting every rule shows a schedule that is
+        # neither, a half-rolled-out change or a bug, in the log. Absent,
+        # null or empty counts as no curve. The parse has made sure every
+        # entry is an object.
+        rules_with_curve=sum(1 for entry in reaction if entry.get("curve")),
     )
 
 

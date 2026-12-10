@@ -147,8 +147,38 @@ class TestParseFixtures:
         rules = rules_of("schedule_with_reaction")
         assert repr(rules) == (
             "ReactionSchedule(sensor_id=65, start=2026-12-10T12:00:00+01:00, "
-            "resolution=5 min, slots=4)"
+            "resolution=5 min, slots=4, curve=no)"
         )
+
+    def test_rules_with_a_curve_are_read_as_without_it(self):
+        """The change under review at FlexMeasures gives every rule a curve
+        and still sends react and band. The curve is not read, so the
+        schedules compare equal; the count is reported, so the numbers of a
+        shadow run can be read per FlexMeasures version."""
+        rules = rules_of("schedule_with_curve")
+        assert rules == rules_of("schedule_with_reaction")
+        assert rules.rules_with_curve == 4
+        assert repr(rules).endswith("slots=4, curve=yes)")
+
+    def test_an_absent_null_or_empty_curve_is_no_curve(self):
+        assert rules_of("schedule_with_reaction").rules_with_curve == 0
+        schedule = fixture("schedule_with_curve")
+        for entry in schedule["reaction"]:
+            entry["curve"] = None
+        schedule["reaction"][0]["curve"] = []
+        rules = parse_reaction(schedule, sensor_id=CHARGER)
+        assert rules.rules_with_curve == 0
+        assert repr(rules).endswith("slots=4, curve=no)")
+
+    def test_curves_on_some_rules_only_show_as_mixed(self):
+        """The contract has a curve on every rule or on none. A schedule in
+        between, from a half-rolled-out change or a bug, shows in the log;
+        with the first rule without one it is not taken for no curve."""
+        schedule = fixture("schedule_with_curve")
+        del schedule["reaction"][0]["curve"]
+        rules = parse_reaction(schedule, sensor_id=CHARGER)
+        assert rules.rules_with_curve == 3
+        assert repr(rules).endswith("slots=4, curve=mixed, 3 of 4)")
 
 
 def _schedule(**changes) -> dict:
@@ -371,6 +401,7 @@ VALID_FIXTURES = [
     "schedule_band_target",
     "schedule_reference_zero",
     "schedule_band_collapsed",
+    "schedule_with_curve",
 ]
 
 

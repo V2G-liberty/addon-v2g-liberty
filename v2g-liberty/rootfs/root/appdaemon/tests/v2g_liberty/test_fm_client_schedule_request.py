@@ -269,6 +269,25 @@ async def test_a_schedule_with_rules_carries_them_parsed(fm, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "noted"),
+    [("schedule_with_reaction", "curve=no"), ("schedule_with_curve", "curve=yes")],
+)
+async def test_the_log_notes_per_schedule_whether_its_rules_carry_a_curve(
+    fm, monkeypatch, caplog, name, noted
+):
+    """Under a change under review at FlexMeasures every rule carries a
+    curve. The log says per schedule whether it does, so the counts of a
+    shadow run can be read per FlexMeasures version."""
+    monkeypatch.setattr(c, "FM_ACCOUNT_POWER_SENSOR_ID", 65, raising=False)
+    fm.client.trigger_and_get_schedule = AsyncMock(return_value=_fixture(name))
+    with caplog.at_level(logging.INFO):
+        await _get(fm)
+    assert "The schedule carries reaction rules: ReactionSchedule(" in caplog.text
+    assert f"slots=4, {noted})." in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_rules_that_do_not_fit_the_values_are_dropped_not_the_schedule(
     fm, caplog
 ):
