@@ -61,6 +61,12 @@ The contract, as agreed with Seita (kick-off document, 24 and 26 November
   positive is import.
 - A FlexMeasures without the feature rejects ``react`` with HTTP 422, so
   nothing new goes into the trigger until the server version says it can.
+- ``curve`` (Seita, 9 December): a change under review at FlexMeasures,
+  marked experimental and in no release, gives every rule a response curve
+  of ``[deviation, setpoint]`` pairs and derives ``react`` and ``band`` from
+  it, which it still sends. This module reads only ``react`` and ``band``;
+  ``ReactionSchedule.carries_curve`` says whether the rules come with a
+  curve, so the counts of a shadow run can be read per FlexMeasures version.
 """
 
 import math
@@ -160,19 +166,22 @@ class ReactionRule:
 @dataclass(frozen=True)
 class ReactionSchedule:
     """The rules of one schedule for one device: a rule per slot, aligned
-    with the schedule's ``values``."""
+    with the schedule's ``values``. ``carries_curve`` is whether the rules
+    come with a response curve: reported, not read."""
 
     sensor_id: int
     start: datetime
     resolution: timedelta
     rules: tuple[ReactionRule, ...]
+    carries_curve: bool = False
 
     def __repr__(self) -> str:
         minutes = int(self.resolution.total_seconds()) // 60
+        curve = "yes" if self.carries_curve else "no"
         return (
             f"ReactionSchedule(sensor_id={self.sensor_id}, "
             f"start={self.start.isoformat()}, resolution={minutes} min, "
-            f"slots={len(self.rules)})"
+            f"slots={len(self.rules)}, curve={curve})"
         )
 
     def rule_at(self, when: datetime) -> ReactionRule | None:
@@ -225,7 +234,14 @@ def parse_reaction(schedule: dict, sensor_id: int) -> ReactionSchedule | None:
         for index, entry in enumerate(reaction)
     )
     return ReactionSchedule(
-        sensor_id=sensor_id, start=start, resolution=resolution, rules=rules
+        sensor_id=sensor_id,
+        start=start,
+        resolution=resolution,
+        rules=rules,
+        # Under the change every rule carries a curve and under today's
+        # release none (Seita), so the first rule tells which served the
+        # schedule. The parse of slot 0 has made sure it is an object.
+        carries_curve=reaction[0].get("curve") is not None,
     )
 
 

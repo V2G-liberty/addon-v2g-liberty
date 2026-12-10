@@ -147,8 +147,24 @@ class TestParseFixtures:
         rules = rules_of("schedule_with_reaction")
         assert repr(rules) == (
             "ReactionSchedule(sensor_id=65, start=2026-12-10T12:00:00+01:00, "
-            "resolution=5 min, slots=4)"
+            "resolution=5 min, slots=4, curve=no)"
         )
+
+    def test_rules_with_a_curve_are_read_as_without_it(self):
+        """The change under review at FlexMeasures gives every rule a curve
+        and still sends react and band. The curve is not read, so the rules
+        are the same; the schedule reports it, so the counts of a shadow run
+        can be read per FlexMeasures version."""
+        rules = rules_of("schedule_with_curve")
+        assert rules.rules == rules_of("schedule_with_reaction").rules
+        assert rules.carries_curve is True
+        assert repr(rules).endswith("slots=4, curve=yes)")
+
+    def test_a_curve_absent_or_null_in_the_first_rule_is_no_curve(self):
+        assert rules_of("schedule_with_reaction").carries_curve is False
+        schedule = fixture("schedule_with_curve")
+        schedule["reaction"][0]["curve"] = None
+        assert parse_reaction(schedule, sensor_id=CHARGER).carries_curve is False
 
 
 def _schedule(**changes) -> dict:
@@ -371,6 +387,7 @@ VALID_FIXTURES = [
     "schedule_band_target",
     "schedule_reference_zero",
     "schedule_band_collapsed",
+    "schedule_with_curve",
 ]
 
 
