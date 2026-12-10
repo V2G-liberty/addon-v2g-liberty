@@ -2779,6 +2779,9 @@ class V2GLibertyGlobals:
             # Reset to defaults when not using VAT/markup
             self.energy_price_vat = 0
             self.energy_price_markup_per_kwh = 0
+        # For the price of taking from the grid that fm_client sends.
+        c.ENERGY_PRICE_VAT = self.energy_price_vat
+        c.ENERGY_PRICE_MARKUP_PER_KWH = self.energy_price_markup_per_kwh
 
         await self.__set_fm_optimisation_context()
 

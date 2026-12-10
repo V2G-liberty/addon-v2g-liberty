@@ -653,3 +653,39 @@ class TestAppDaemonCallbackArgs:
 
         # Verify get_prices was NOT called
         data_importer.get_prices.assert_not_called()
+
+
+class TestFeedInPriceAfterNetMetering:
+    """For nl_generic the chart shows taking from the grid with markup and VAT;
+    from 1 January 2027 it shows feeding in at the bare price, which is what
+    FlexMeasures plans with."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("price_type", "shown"), [("consumption", 18.15), ("production", 10.0)]
+    )
+    async def test_from_2027_feeding_in_is_shown_bare(
+        self, data_importer, fm_client, v2g_main_app, price_type, shown
+    ):
+        data_importer.vat_factor = 1.21
+        data_importer.markup_per_kwh = 5.0
+        fm_client.get_sensor_data.return_value = {"values": [10.0]}
+        now = datetime(2027, 1, 2, 15, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+
+        with (
+            patch("apps.v2g_liberty.fm_data_importer.get_local_now", return_value=now),
+            patch(
+                "apps.v2g_liberty.fm_data_importer.is_price_epex_based",
+                return_value=False,
+            ),
+            patch(
+                "apps.v2g_liberty.data_import.fetchers.price_fetcher.is_local_now_between",
+                return_value=True,
+            ),
+        ):
+            assert await data_importer.get_prices(price_type=price_type) is True
+
+        records = v2g_main_app.set_records_in_chart.call_args.kwargs["records"]
+        # The fetch starts at 1 January 00:00, the first slot without net metering.
+        assert records["records"][0]["time"] == "2027-01-01T00:00:00+01:00"
+        assert records["records"][0]["price"] == shown

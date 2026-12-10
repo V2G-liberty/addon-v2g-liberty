@@ -13,7 +13,8 @@ from . import constants as c
 from .log_wrapper import get_class_method_logger
 from .recourse.rules import InvalidReactionError, parse_reaction
 from .event_bus import EventBus
-from .v2g_globals import time_round, time_ceil, get_local_now
+from .v2g_globals import time_round, time_ceil, time_floor, get_local_now
+from .nl_generic_price import NET_METERING_END, consumption_price_segments
 from .time_range_util import (
     consolidate_time_ranges,
     convert_dates_to_iso_format,
@@ -1406,6 +1407,9 @@ class FMClient(AsyncIOEventEmitter):
                 f"{opt_in_context.get('inflexible-consumption', [])}, production "
                 f"{opt_in_context.get('inflexible-production', [])}."
             )
+        consumption_price = await self._nl_generic_consumption_price(rounded_now)
+        if consumption_price is not None:
+            flex_context["consumption-price"] = consumption_price
         schedule = {}
         max_retries = self.SCHEDULE_MAX_RETRIES
         for attempt in range(max_retries + 1):
@@ -1482,6 +1486,51 @@ class FMClient(AsyncIOEventEmitter):
         if rules is not None:
             self.__log(f"The schedule carries reaction rules: {rules!r}.")
         return rules
+
+    async def _nl_generic_consumption_price(self, start: datetime) -> list | None:
+        """The price of taking from the grid for the generic Dutch contract.
+
+        Fetched from the price sensor at every request, so FlexMeasures plans
+        with the prices it holds now, its forecasts included; see
+        nl_generic_price.py for how markup and VAT come in. None for every
+        other contract and in emissions mode, and when the prices cannot be
+        fetched: the flex-context then keeps the sensor, as before.
+        """
+        if c.ELECTRICITY_PROVIDER != "nl_generic" or c.OPTIMISATION_MODE != "price":
+            return None
+        resolution = timedelta(minutes=c.PRICE_RESOLUTION_MINUTES)
+        first_slot = time_floor(start, resolution)
+        sensor_id = c.FM_PRICE_CONSUMPTION_SENSOR_ID
+        data = await self.get_sensor_data(
+            sensor_id=sensor_id,
+            start=first_slot.isoformat(),
+            # One slot more, as the first slot may start before the schedule.
+            duration=isodate.duration_isoformat(self.FM_SCHEDULE_DURATION + resolution),
+            uom=f"c{c.CURRENCY}/kWh",
+            resolution=isodate.duration_isoformat(resolution),
+        )
+        segments = consumption_price_segments(
+            start=first_slot,
+            prices=(data or {}).get("values") or [],
+            resolution=resolution,
+            vat=c.ENERGY_PRICE_VAT,
+            markup=c.ENERGY_PRICE_MARKUP_PER_KWH,
+        )
+        if not segments:
+            self.__log(
+                f"No prices from sensor {sensor_id}: the request sends the sensor "
+                "as the price of taking from the grid, without markup and VAT.",
+                level="WARNING",
+            )
+            return None
+        self.__log(
+            f"Price of taking from the grid: {len(segments)} slots from sensor "
+            f"{sensor_id}, first {segments[0]['value']}, last "
+            f"{segments[-1]['value']}; markup {c.ENERGY_PRICE_MARKUP_PER_KWH} "
+            f"ct/kWh and VAT {c.ENERGY_PRICE_VAT}% from "
+            f"{NET_METERING_END:%Y-%m-%d}."
+        )
+        return segments
 
     async def set_fm_connection_status(self, connected: bool, error_message: str = ""):
         """Helper to set fm connection status in HA entity"""

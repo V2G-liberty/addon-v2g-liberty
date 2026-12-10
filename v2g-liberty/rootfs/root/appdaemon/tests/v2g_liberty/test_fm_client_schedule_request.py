@@ -46,6 +46,8 @@ def fm(monkeypatch):
         trigger_and_get_schedule=AsyncMock(
             return_value=_fixture("schedule_without_reaction")
         ),
+        # No prices: for nl_generic the request then keeps the price sensor.
+        get_sensor_data=AsyncMock(return_value=None),
     )
     client.emit = MagicMock()
     client.wait_for_complete = AsyncMock()
@@ -463,3 +465,114 @@ async def test_without_solar_panels_there_is_no_inflexible_production(
     sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
     assert sent["inflexible-consumption"] == [{"sensor": 586}]
     assert "inflexible-production" not in sent
+
+
+# The price of taking from the grid for the generic Dutch contract: the app
+# fetches the bare prices and sends them with markup and VAT from 2027 on.
+PRICE_CONTEXT = {
+    "consumption-price": {"sensor": 14},
+    "production-price": {"sensor": 14},
+}
+
+
+@pytest.fixture
+def nl_generic(monkeypatch):
+    monkeypatch.setattr(c, "ELECTRICITY_PROVIDER", "nl_generic", raising=False)
+    monkeypatch.setattr(c, "OPTIMISATION_MODE", "price", raising=False)
+    monkeypatch.setattr(c, "FM_PRICE_CONSUMPTION_SENSOR_ID", 14, raising=False)
+    monkeypatch.setattr(c, "FM_OPTIMISATION_CONTEXT", dict(PRICE_CONTEXT))
+    monkeypatch.setattr(c, "PRICE_RESOLUTION_MINUTES", 15, raising=False)
+    monkeypatch.setattr(c, "CURRENCY", "EUR", raising=False)
+    monkeypatch.setattr(c, "ENERGY_PRICE_VAT", 21, raising=False)
+    monkeypatch.setattr(c, "ENERGY_PRICE_MARKUP_PER_KWH", 15.0, raising=False)
+
+
+async def _get_at(fm, now):
+    with patch("apps.v2g_liberty.fm_client.get_local_now", return_value=now):
+        return await fm.get_new_schedule(
+            targets=[], current_soc_kwh=20.0, back_to_max_soc=None
+        )
+
+
+@pytest.mark.asyncio
+async def test_nl_generic_sends_the_price_of_taking_from_the_grid(fm, nl_generic):
+    fm.client.get_sensor_data = AsyncMock(return_value={"values": [10.0, None, 12.0]})
+    await _get_at(fm, datetime(2027, 1, 5, 12, 7, tzinfo=TEST_TZ))
+
+    fetched = fm.client.get_sensor_data.await_args.kwargs
+    assert fetched["sensor_id"] == 14
+    # From the start of the quarter, one quarter longer than the schedule.
+    assert fetched["start"] == "2027-01-05T12:00:00+01:00"
+    assert fetched["duration"] == "P1DT3H15M"
+    assert fetched["resolution"] == "PT15M"
+    assert fetched["unit"] == "cEUR/kWh"
+
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    # (10 + 15) x 1.21 = 30.25 ct/kWh; (12 + 15) x 1.21 = 32.67 ct/kWh.
+    assert sent["consumption-price"] == [
+        {
+            "start": "2027-01-05T12:00:00+01:00",
+            "end": "2027-01-05T12:15:00+01:00",
+            "value": "302.5 EUR/MWh",
+        },
+        {
+            "start": "2027-01-05T12:15:00+01:00",
+            "end": "2027-01-05T12:30:00+01:00",
+            "value": "302.5 EUR/MWh",
+        },
+        {
+            "start": "2027-01-05T12:30:00+01:00",
+            "end": "2027-01-05T12:45:00+01:00",
+            "value": "326.7 EUR/MWh",
+        },
+    ]
+    # Feeding in keeps the bare price of the sensor.
+    assert sent["production-price"] == {"sensor": 14}
+    # The shared context is left as it was.
+    assert c.FM_OPTIMISATION_CONTEXT == PRICE_CONTEXT
+
+
+@pytest.mark.asyncio
+async def test_before_2027_nl_generic_sends_the_bare_price(fm, nl_generic):
+    fm.client.get_sensor_data = AsyncMock(return_value={"values": [10.0]})
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert [s["value"] for s in sent["consumption-price"]] == ["100.0 EUR/MWh"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "mode"),
+    [("nl_tibber", "price"), ("nl_generic", "emission")],
+)
+async def test_other_contracts_and_emission_mode_keep_the_sensor(
+    fm, nl_generic, monkeypatch, provider, mode
+):
+    monkeypatch.setattr(c, "ELECTRICITY_PROVIDER", provider, raising=False)
+    monkeypatch.setattr(c, "OPTIMISATION_MODE", mode, raising=False)
+    await _get(fm)
+    fm.client.get_sensor_data.assert_not_awaited()
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert sent["consumption-price"] == {"sensor": 14}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fetched",
+    [None, {"values": []}, {"values": [None, None]}, Exception("timeout")],
+)
+async def test_without_prices_nl_generic_keeps_the_sensor(
+    fm, nl_generic, caplog, fetched
+):
+    """FlexMeasures then plans with the bare price, as before; the request
+    itself still goes out."""
+    if isinstance(fetched, Exception):
+        fm.client.get_sensor_data = AsyncMock(side_effect=fetched)
+    else:
+        fm.client.get_sensor_data = AsyncMock(return_value=fetched)
+    with caplog.at_level(logging.WARNING):
+        schedule = await _get_at(fm, datetime(2027, 1, 5, 12, 7, tzinfo=TEST_TZ))
+    assert schedule is not None
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert sent["consumption-price"] == {"sensor": 14}
+    assert "No prices from sensor 14" in caplog.text

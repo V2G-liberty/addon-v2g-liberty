@@ -285,3 +285,41 @@ class TestEndOfFixedPrices:
 
         assert efp_iso == efp_dt.isoformat()
         assert "2026-01-29T23:00:00" in efp_iso
+
+
+class TestBareFrom:
+    """From bare_from on prices are shown without VAT and markup: feeding in
+    earns the bare price once net metering has ended."""
+
+    def test_prices_from_bare_from_on_are_bare(self, price_processor):
+        amsterdam_tz = ZoneInfo("Europe/Amsterdam")
+        start = datetime(2026, 12, 31, 23, 45, tzinfo=amsterdam_tz)
+        bare_from = datetime(2027, 1, 1, tzinfo=amsterdam_tz)
+
+        price_points, _, _, _ = price_processor.process_prices(
+            [10.0, 10.0],
+            start,
+            now=start,
+            vat_factor=1.21,
+            markup_per_kwh=5.0,
+            bare_from=bare_from,
+        )
+
+        # Before: (10 + 5) x 1.21 = 18.15; from bare_from on: 10.0. The
+        # trailing point repeats the last, bare price.
+        assert [point["price"] for point in price_points] == [18.15, 10.0, 10.0]
+
+    def test_a_negative_bare_price_is_still_noticed(self, price_processor):
+        amsterdam_tz = ZoneInfo("Europe/Amsterdam")
+        start = datetime(2027, 1, 2, 12, 0, tzinfo=amsterdam_tz)
+
+        _, first_negative, _, _ = price_processor.process_prices(
+            [-2.0],
+            start,
+            now=start - timedelta(hours=1),
+            vat_factor=1.21,
+            markup_per_kwh=5.0,
+            bare_from=datetime(2027, 1, 1, tzinfo=amsterdam_tz),
+        )
+
+        assert first_negative == {"time": start, "price": -2.0}
