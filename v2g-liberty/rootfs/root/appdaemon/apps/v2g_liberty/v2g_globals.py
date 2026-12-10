@@ -814,7 +814,8 @@ class V2GLibertyGlobals:
         low, high = setting["min"], setting["max"]
         whole = setting["value_type"] == "int"
         try:
-            value = float(raw)
+            # float(True) is 1.0, so a boolean has to be stopped before it.
+            value = math.nan if isinstance(raw, bool) else float(raw)
         except (TypeError, ValueError):
             value = math.nan
         # A NaN fails the range check too, so text and empty land here as well.
@@ -2172,6 +2173,8 @@ class V2GLibertyGlobals:
         - set the setting-entity setting_value to the default that is set in constants
         if not empty:
         - return the setting_value of the setting-entity
+        A stored value that cannot be converted to the setting's type counts as
+        empty: the factory default replaces it.
         """
         entity_name = setting_object["entity_name"]
         entity_type = setting_object["entity_type"]
@@ -2196,6 +2199,29 @@ class V2GLibertyGlobals:
 
         # read the setting from store, write to UI and return it so the constant can be set.
         return_value = ""
+        if stored_setting_value is not None:
+            try:
+                return_value, has_changed = await self.__check_and_convert_value(
+                    setting_object, stored_setting_value
+                )
+            except (TypeError, ValueError, OverflowError):
+                # A number that cannot be converted, such as the "" an older
+                # electricity contract dialog could store. Raising here aborted
+                # kick_off_settings at every start, and with it the whole app.
+                self.__log(
+                    f"stored value '{stored_setting_value}' of '{entity_id}' is not "
+                    f"a valid {setting_object.get('value_type', 'str')}; "
+                    f"replacing it with the factory default.",
+                    level="WARNING",
+                )
+                stored_setting_value = None
+            else:
+                # Write that to HA for UI and return this value to set in constants
+                await self.__write_setting_to_ha(
+                    setting=setting_object,
+                    setting_value=return_value,
+                    source="settings",
+                )
         if stored_setting_value is None:
             # v2g_setting was empty, populate it with the factory default from settings_object
             factory_default = setting_object["factory_default"]
@@ -2230,17 +2256,6 @@ class V2GLibertyGlobals:
                         f"setting '{entity_id}' has no stored value, "
                         f"no factory_default, no value in UI."
                     )
-        else:
-            # Initial call with relevant v2g_setting.
-            # Write that to HA for UI and return this value to set in constants
-            return_value, has_changed = await self.__check_and_convert_value(
-                setting_object, stored_setting_value
-            )
-            await self.__write_setting_to_ha(
-                setting=setting_object,
-                setting_value=return_value,
-                source="settings",
-            )
         # TODO: notify user of changed setting
         # Just for logging
         # Not an exact match of the constant name but good enough for logging

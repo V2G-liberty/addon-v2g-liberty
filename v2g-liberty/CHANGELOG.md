@@ -6,6 +6,10 @@
 
 - 🚀 FEAT: Generic Dutch contract: markup and VAT count in the schedule from 2027 (#561, #562)
 
+### Fixed
+
+- 🪲 BUG: A markup or VAT saved empty stopped V2G Liberty at every start (#562)
+
 ## 0.9.1 (unreleased)
 
 ### Added

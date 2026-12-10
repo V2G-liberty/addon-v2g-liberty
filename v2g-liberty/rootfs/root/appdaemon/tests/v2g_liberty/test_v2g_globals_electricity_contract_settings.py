@@ -148,12 +148,14 @@ async def test_boundary_values_are_accepted(globals_instance, settings_manager_m
         ({"vat": 51}, "VAT must be a whole number between 0 and 50"),
         ({"vat": 21.5}, "VAT must be a whole number between 0 and 50"),
         ({"vat": "nan"}, "VAT must be a whole number between 0 and 50"),
+        ({"vat": True}, "VAT must be a whole number between 0 and 50"),
         ({"markup": ""}, "Markup must be a number between 0 and 200"),
         ({"markup": ...}, "Markup must be a number between 0 and 200"),
         ({"markup": "15,5"}, "Markup must be a number between 0 and 200"),
         ({"markup": -0.1}, "Markup must be a number between 0 and 200"),
         ({"markup": 200.5}, "Markup must be a number between 0 and 200"),
         ({"markup": "inf"}, "Markup must be a number between 0 and 200"),
+        ({"markup": False}, "Markup must be a number between 0 and 200"),
     ],
 )
 @pytest.mark.asyncio

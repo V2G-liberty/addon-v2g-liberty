@@ -273,7 +273,7 @@
       "nl-sub-header": "Bij het energiecontract **%{contract} (%{country})** krijg je van onze server een all-in prijs.",
       "nl-generic-description": "Bij het energiecontract **%{contract} (%{country})** krijg je van onze server de kale marktprijs. Vul in wat jouw contract daarbovenop rekent, zodat V2G Liberty werkt met de prijs die je echt betaalt.",
       "nl-generic-markup-hint-summary": "Wat is de opslag?",
-      "nl-generic-markup-hint-body": "Alles wat je per kWh bovenop de marktprijs betaalt, exclusief btw: de inkoopvergoeding van je leverancier plus de energiebelasting. Beide staan in je contract of op je energierekening, vaak in euro per kWh. Vul de som in centen in: € 0,12154 wordt 12,154.",
+      "nl-generic-markup-hint-body": "Alles wat je per kWh bovenop de marktprijs betaalt, exclusief btw: de inkoopvergoeding van je leverancier plus de energiebelasting. Beide staan in je contract of op je energierekening, vaak in euro per kWh. Vul de som in centen in: € 0,12154 wordt 12,154. Pas de opslag aan als je tarieven veranderen: de energiebelasting verandert elk jaar op 1 januari.",
       "nl-generic-error-whole": "Vul een heel getal tussen %{min} en %{max} in.",
       "nl-generic-error-number": "Vul een getal tussen %{min} en %{max} in."
     },
