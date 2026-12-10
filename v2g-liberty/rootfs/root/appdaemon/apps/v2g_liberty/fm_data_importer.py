@@ -13,6 +13,7 @@ from . import constants as c
 from .notifier_util import Notifier
 from .log_wrapper import get_class_method_logger
 from .main_app import ChartLine
+from .nl_generic_price import NET_METERING_END
 
 # Import refactored components
 from .data_import.utils.datetime_utils import DatetimeUtils
@@ -469,6 +470,9 @@ class FlexMeasuresDataImporter:
                 vat_factor=self.vat_factor,
                 markup_per_kwh=self.markup_per_kwh,
                 end_of_fixed_prices_dt=end_of_fixed_prices_dt,
+                # Feeding in earns the bare price once net metering has ended,
+                # which is also what FlexMeasures plans with.
+                bare_from=NET_METERING_END if price_type == "production" else None,
             )
         )
 
@@ -513,7 +517,9 @@ class FlexMeasuresDataImporter:
         and writes to price_log via DataStore.upsert_prices().
 
         VAT and markup are only applied when configured (nl_generic provider);
-        other providers already include these in their FM prices.
+        other providers already include these in their FM prices. Once net
+        metering has ended the production price stays bare, as feeding in then
+        earns the bare price.
         """
         if self.data_store is None:
             self.__log(
@@ -570,14 +576,15 @@ class FlexMeasuresDataImporter:
         if prices_5min.empty:
             return
 
-        # Convert cents/kWh to EUR/kWh
-        if self.markup_per_kwh != 0 or self.vat_factor != 1:
-            # nl_generic provider: apply markup and VAT
-            prices_5min = (prices_5min + self.markup_per_kwh) * self.vat_factor / 100
-        else:
-            prices_5min = prices_5min / 100
-
-        prices_5min = prices_5min.round(6)
+        # Convert cents/kWh to EUR/kWh, for nl_generic with markup and VAT
+        # (for other providers markup is 0 and the VAT factor 1). Feeding in
+        # earns the bare price once net metering has ended.
+        net_prices = (prices_5min + self.markup_per_kwh) * self.vat_factor
+        after_net_metering = prices_5min.index >= NET_METERING_END
+        net_prices.loc[after_net_metering, "production_price_kwh"] = prices_5min.loc[
+            after_net_metering, "production_price_kwh"
+        ]
+        prices_5min = (net_prices / 100).round(6)
 
         # Build row tuples for upsert_prices()
         rows = list(

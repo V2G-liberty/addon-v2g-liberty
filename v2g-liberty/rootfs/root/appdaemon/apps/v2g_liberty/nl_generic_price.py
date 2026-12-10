@@ -14,13 +14,16 @@ grid itself, per price slot:
     (day-ahead price + markup) × (100 + VAT) / 100
 
 It goes to FlexMeasures as a time series in the schedule request; feeding in
-keeps the bare day-ahead price of the sensor.
+keeps the bare day-ahead price of the sensor. The chart and the local price
+log show the price of feeding in bare from the same moment, so they show what
+FlexMeasures plans with.
 """
 
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-# Markup and VAT count from this moment on; before it the bare price applies.
+# From this moment on markup and VAT count for taking from the grid and feeding
+# in earns the bare price; before it both have the same price.
 NET_METERING_END = datetime(2027, 1, 1, tzinfo=ZoneInfo("Europe/Amsterdam"))
 
 
@@ -28,7 +31,7 @@ def consumption_price_segments(
     start: datetime,
     prices: list[float | None],
     resolution: timedelta,
-    vat: float,
+    vat: int,
     markup: float,
     net_metering_end: datetime = NET_METERING_END,
 ) -> list[dict]:
@@ -39,15 +42,16 @@ def consumption_price_segments(
         prices: the day-ahead prices in ct/kWh, one per ``resolution``; ``None``
             where a price is unknown.
         resolution: the length of each price slot.
-        vat: the VAT in percent.
+        vat: the VAT in whole percent, as the setting holds it.
         markup: the markup in ct/kWh, energy tax included.
         net_metering_end: the moment from which markup and VAT count.
 
     Returns:
         One ``{"start", "end", "value"}`` segment per price slot, the value in
-        EUR/MWh. A slot without a price repeats the last known price, because
-        FlexMeasures extends a series only at its edges and leaves a gap in it
-        open. Slots before the first known price get no segment: FlexMeasures
+        EUR/MWh. A slot without a price repeats the last known price. Inside
+        the series that is needed: FlexMeasures leaves a gap open. At the end
+        it changes nothing, as FlexMeasures would extend the last price anyway.
+        Slots before the first known price get no segment: FlexMeasures
         extends the first price back to the start of the schedule.
     """
     # Counted in UTC, so a change to or from summer time does not shift a slot.

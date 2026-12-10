@@ -32,6 +32,7 @@ class PriceProcessor:
         vat_factor: float,
         markup_per_kwh: float,
         end_of_fixed_prices_dt: Optional[datetime] = None,
+        bare_from: Optional[datetime] = None,
     ) -> Tuple[List[Dict[str, any]], Optional[Dict[str, any]], int, Optional[str]]:
         """
         Process raw price data into UI-ready format.
@@ -44,6 +45,9 @@ class PriceProcessor:
             markup_per_kwh: Fixed markup to add per kWh
             end_of_fixed_prices_dt: Datetime marking the boundary between fixed (EPEX day-ahead)
                                     prices and forecast prices. None for non-EPEX providers.
+            bare_from: From this moment on prices are shown without VAT and markup,
+                       as feeding in earns the bare price once net metering has ended.
+                       None applies VAT and markup to every price.
 
         Returns:
             Tuple containing:
@@ -65,7 +69,10 @@ class PriceProcessor:
                 continue
 
             dt = start + timedelta(minutes=(i * self.price_resolution_minutes))
-            net_price = round((price + markup_per_kwh) * vat_factor, 2)
+            if bare_from is not None and dt >= bare_from:
+                net_price = round(price, 2)
+            else:
+                net_price = round((price + markup_per_kwh) * vat_factor, 2)
 
             data_point = {"time": dt.isoformat(), "price": net_price}
             price_points.append(data_point)

@@ -325,6 +325,37 @@ class TestPersistEpexPricesToDb:
         assert rows[0][1] == 0.12
         assert rows[0][2] == 0.06
 
+    @patch("apps.v2g_liberty.fm_data_importer.c")
+    def test_production_is_bare_once_net_metering_has_ended(
+        self, mock_c, importer, data_store
+    ):
+        """Feeding in earns the bare price from 1 January 2027 on, as
+        FlexMeasures plans it; taking from the grid keeps markup and VAT."""
+        mock_c.PRICE_RESOLUTION_MINUTES = 15
+        importer.vat_factor = 1.21
+        importer.markup_per_kwh = 5.0
+        start = datetime(2026, 12, 31, 23, 45, tzinfo=TEST_TZ)
+        importer._latest_raw_consumption_result = make_raw_result([10.0, 10.0], start)
+        importer._latest_raw_production_result = make_raw_result([5.0, 5.0], start)
+
+        importer._persist_epex_prices_to_db()
+
+        rows = data_store.upsert_prices.call_args[0][0]
+        assert [row[0] for row in rows] == [
+            "2026-12-31T22:45:00+00:00",
+            "2026-12-31T22:50:00+00:00",
+            "2026-12-31T22:55:00+00:00",
+            "2026-12-31T23:00:00+00:00",
+            "2026-12-31T23:05:00+00:00",
+            "2026-12-31T23:10:00+00:00",
+        ]
+        # Consumption: (10 + 5) x 1.21 / 100 throughout.
+        assert {row[1] for row in rows} == {round(15.0 * 1.21 / 100, 6)}
+        # Production: (5 + 5) x 1.21 / 100 before midnight, 5 / 100 after.
+        assert [row[2] for row in rows] == [round(10.0 * 1.21 / 100, 6)] * 3 + [
+            0.05
+        ] * 3
+
 
 class TestPersistAmberPricesToDb:
     """Tests for ManageAmberPriceData._persist_prices_to_db()."""
