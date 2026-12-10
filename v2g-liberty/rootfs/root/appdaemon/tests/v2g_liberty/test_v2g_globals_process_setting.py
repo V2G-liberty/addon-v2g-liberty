@@ -41,6 +41,7 @@ def globals_instance(log_mock):
     instance.v2g_settings = MagicMock()
     instance.v2g_settings.get = Mock(return_value="evtec-bidi-pro-10")
     instance.v2g_settings.store_setting = Mock()
+    instance.notifier = MagicMock()
     # Class-level, so it carries over between tests: start each test clean.
     V2GLibertyGlobals._missing_entities = set()
     return instance
@@ -104,7 +105,9 @@ _MARKUP = V2GLibertyGlobals.SETTING_ENERGY_PRICE_MARKUP_PER_KWH
 
 
 def _known_number_entity(instance):
-    instance.hass.get_state = AsyncMock(return_value={"state": "0.0", "attributes": {}})
+    instance.hass.get_state = AsyncMock(
+        return_value={"state": "0.0", "attributes": {"friendly_name": "Some number"}}
+    )
 
 
 @pytest.mark.parametrize(
@@ -135,6 +138,12 @@ async def test_unconvertible_stored_number_gets_the_factory_default(
         if c.kwargs.get("level") == "WARNING" and entity_id in str(c.args[0])
     ]
     assert len(warnings) == 1
+    # The user hears it too, under the name they know from the settings.
+    memo = globals_instance.notifier.post_sticky_memo
+    memo.assert_called_once()
+    assert memo.call_args.kwargs["memo_id"] == f"auto_adjusted_setting_{entity_id}"
+    assert "'Some number'" in memo.call_args.kwargs["message"]
+    assert "is now 0." in memo.call_args.kwargs["message"]
 
 
 @pytest.mark.asyncio
@@ -145,3 +154,4 @@ async def test_valid_stored_number_is_kept(globals_instance, log_mock):
     assert await _process(globals_instance, _VAT) == 21
     globals_instance.v2g_settings.store_setting.assert_not_called()
     assert not any(c.kwargs.get("level") == "WARNING" for c in log_mock.call_args_list)
+    globals_instance.notifier.post_sticky_memo.assert_not_called()

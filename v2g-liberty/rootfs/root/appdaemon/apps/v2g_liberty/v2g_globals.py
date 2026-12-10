@@ -2214,6 +2214,20 @@ class V2GLibertyGlobals:
                     f"replacing it with the factory default.",
                     level="WARNING",
                 )
+                # Tell the user too: running on a default (a markup of 0, say)
+                # gives a wrong schedule without anything looking wrong.
+                name = setting_entity.get("attributes", {}).get(
+                    "friendly_name", entity_id
+                )
+                self.notifier.post_sticky_memo(
+                    message=(
+                        f"The stored value of '{name}' could not be read and is now "
+                        f"{setting_object['factory_default']}. Please check it in "
+                        f"the V2G Liberty settings."
+                    ),
+                    title="Automatically adjusted setting",
+                    memo_id=f"auto_adjusted_setting_{entity_id}",
+                )
                 stored_setting_value = None
             else:
                 # Write that to HA for UI and return this value to set in constants
