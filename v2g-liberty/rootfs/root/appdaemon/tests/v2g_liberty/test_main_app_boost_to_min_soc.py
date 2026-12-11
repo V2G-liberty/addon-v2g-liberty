@@ -1,12 +1,20 @@
-"""The boost to the minimum SoC must survive a refused discharge.
+"""The boost to the minimum SoC must actually run.
 
-Found while testing the orphaned-timers fix (2026-10-07): with the SoC
-below the minimum the boost starts; the user then presses Max discharge,
-which the app refuses by switching back to Automatic. That return sends 0 W
-to stop the manual mode — and the boost flag, never cleared on leaving
-Automatic, told the next set_next_action that the boost was still running.
-The charger stood at 0 W with the battery below its minimum and the app did
-nothing until the car was unplugged or Stop was pressed.
+It must survive a refused discharge. Found while testing the orphaned-timers
+fix (2026-10-07): with the SoC below the minimum the boost starts; the user
+then presses Max discharge, which the app refuses by switching back to
+Automatic. That return sends 0 W to stop the manual mode — and the boost
+flag, never cleared on leaving Automatic, told the next set_next_action that
+the boost was still running. The charger stood at 0 W with the battery below
+its minimum and the app did nothing until the car was unplugged or Stop was
+pressed.
+
+It must not start before the kick-off. Found in production (2026-12-10): a
+restart with the car connected below its minimum. The charger reported the
+SoC before the kick-off had activated the driver, which until then refuses
+to charge. The boost never ran, but its flag stayed up and kept it from
+starting again: the car stood still below its minimum and no schedule was
+asked for, while the user had been told it was charging.
 """
 
 import asyncio
@@ -46,6 +54,7 @@ def v2g(monkeypatch):
     app.back_to_max_soc = None
     app.unknown_car_ev_id = None
     app.timer_handle_set_next_action = None
+    app.has_kicked_off = True
     app.evse_client_app = AsyncMock()
     app.evse_client_app.is_car_connected = AsyncMock(return_value=True)
     app.evse_client_app.try_get_new_soc_in_process = False
@@ -94,3 +103,68 @@ async def test_refused_discharge_does_not_end_the_boost_to_min_soc(v2g):
     # below its minimum. Before the fix it did not: the charger stayed at 0 W.
     assert boost.await_count == 2
     assert v2g.in_boost_to_reach_min_soc is True
+
+
+async def _kick_off(v2g, activate):
+    """A start-up: a SoC report before the kick-off, then the kick-off, which
+    activates the driver with `activate`. Returns the order in which the
+    driver was activated and the boost started."""
+    order = []
+
+    async def activate_and_note(*_args, **_kwargs):
+        await activate()
+        order.append("activate")
+
+    async def boost_and_note(*_args, **_kwargs):
+        order.append("boost")
+
+    v2g.has_kicked_off = False
+    v2g.evse_client_app.set_active = AsyncMock(side_effect=activate_and_note)
+    with (
+        patch("apps.v2g_liberty.main_app.get_local_now", return_value=TEST_NOW),
+        patch("apps.v2g_liberty.main_app.set_oneshot_timer", AsyncMock()),
+        patch.object(v2g, "_V2Gliberty__start_max_charge_now", boost_and_note),
+        patch.object(v2g, "set_records_in_chart", AsyncMock()),
+    ):
+        # The SoC the charger reports while the app starts, before the kick-off.
+        await v2g.set_next_action(v2g_args="significant_soc_change")
+        assert order == []
+        assert v2g.in_boost_to_reach_min_soc is False
+
+        await v2g.kick_off_v2g_liberty(v2g_args="initialise")
+    return order
+
+
+@pytest.mark.asyncio
+async def test_the_boost_waits_for_the_kick_off(v2g):
+    async def activate():
+        pass
+
+    # Once, and only with the driver active.
+    assert await _kick_off(v2g, activate) == ["activate", "boost"]
+    assert v2g.in_boost_to_reach_min_soc is True
+
+
+@pytest.mark.asyncio
+async def test_a_soc_change_during_activation_starts_no_boost(v2g):
+    """The kick-off counts as done only once the driver is active."""
+
+    async def activate():
+        # A SoC change that lands while the driver is being activated.
+        await v2g.set_next_action(v2g_args="significant_soc_change")
+
+    assert await _kick_off(v2g, activate) == ["activate", "boost"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_activation_does_not_silence_the_app(v2g):
+    """The error goes to the log (v2g_app catches it); the app must still act
+    on the next change, as before, instead of waiting for a kick-off that
+    already happened."""
+    v2g.has_kicked_off = False
+    v2g.evse_client_app.set_active = AsyncMock(side_effect=RuntimeError("modbus"))
+
+    with pytest.raises(RuntimeError):
+        await v2g.kick_off_v2g_liberty(v2g_args="initialise")
+
+    assert v2g.has_kicked_off is True

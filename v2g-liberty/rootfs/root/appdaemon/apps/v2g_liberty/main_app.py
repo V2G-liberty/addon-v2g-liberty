@@ -239,8 +239,9 @@ class V2Gliberty:
 
         self.scheduling_timer_handles = []
         self.scheduling_timers_lock = asyncio.Lock()
-        # Up once kick_off_v2g_liberty has run. Before that, a calendar load
-        # must not ask for a schedule: the kick-off does, with the targets.
+        # Up once kick_off_v2g_liberty has activated the driver. Before that,
+        # set_next_action does nothing and a calendar load does not ask for a
+        # schedule: the kick-off does both, with the targets.
         self.has_kicked_off = False
 
         # Set to initial 'empty' values, makes rendering of graph faster.
@@ -253,15 +254,20 @@ class V2Gliberty:
 
     async def kick_off_v2g_liberty(self, v2g_args=None):
         """Show the settings in the UI and kickoff set_next_action"""
-        self.has_kicked_off = True
-
         charge_mode = await self.hass.get_state("input_select.charge_mode")
-        if charge_mode == "Stop":
-            self.__log("Charge_mode == 'Stop' -> Setting EVSE client to in_active!")
-            await self.evse_client_app.set_inactive()
-        else:
-            self.__log("Charge_mode != 'Stop' -> Setting EVSE client to active!")
-            await self.evse_client_app.set_active()
+        try:
+            if charge_mode == "Stop":
+                self.__log("Charge_mode == 'Stop' -> Setting EVSE client to in_active!")
+                await self.evse_client_app.set_inactive()
+            else:
+                self.__log("Charge_mode != 'Stop' -> Setting EVSE client to active!")
+                await self.evse_client_app.set_active()
+        finally:
+            # Only now that the driver is (in)active as the charge mode asks:
+            # until here set_next_action does nothing (see there). Also when
+            # that fails, so the app still acts on the next change instead of
+            # staying silent.
+            self.has_kicked_off = True
 
         await self.hass.set_state(
             entity_id="sensor.optimisation_mode", state=c.OPTIMISATION_MODE
@@ -293,6 +299,15 @@ class V2Gliberty:
         - Every 15 minutes if none of the above
         """
         self.__log(f"Set next action called from source: {v2g_args}.", level="DEBUG")
+
+        if not self.has_kicked_off:
+            # The driver only takes commands once the kick-off has activated
+            # it. A boost to the minimum SoC started before that never ran,
+            # while its flag stayed up and kept it from starting again: the car
+            # stood below its minimum without charging and no schedule was
+            # asked for. The kick-off calls this method itself.
+            self.__log(f"Called by '{v2g_args}' before the kick-off, abort.")
+            return
 
         # Make sure this function gets called every x minutes to prevent a "frozen" app.
         self.timer_handle_set_next_action = await set_oneshot_timer(
