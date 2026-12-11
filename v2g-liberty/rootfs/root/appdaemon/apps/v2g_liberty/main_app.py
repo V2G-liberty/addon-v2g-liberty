@@ -93,6 +93,14 @@ class V2Gliberty:
     # below this value. It is dependent on the user setting for allowed duration above max soc.
     back_to_max_soc: datetime
     in_boost_to_reach_min_soc: bool
+    # When the boost to the minimum SoC was last sent, or last checked on.
+    # A boost that is not running is sent again by the first set_next_action
+    # at least this long after (long enough for the charger and car to start).
+    # With a charger at rest nothing else calls it, so that is the watchdog:
+    # in practice the boost goes again within a quarter of an hour. Enough
+    # for a battery a few percent under its minimum; no timer of its own.
+    boost_checked_at: datetime = None
+    BOOST_RECHECK_AFTER = timedelta(minutes=5)
 
     # To determine if a new notification for 'unreachable target' should be sent.
     last_soonest_target_date: datetime
@@ -239,8 +247,9 @@ class V2Gliberty:
 
         self.scheduling_timer_handles = []
         self.scheduling_timers_lock = asyncio.Lock()
-        # Up once kick_off_v2g_liberty has run. Before that, a calendar load
-        # must not ask for a schedule: the kick-off does, with the targets.
+        # Up once kick_off_v2g_liberty has activated the driver. Before that,
+        # set_next_action does nothing and a calendar load does not ask for a
+        # schedule: the kick-off does both, with the targets.
         self.has_kicked_off = False
 
         # Set to initial 'empty' values, makes rendering of graph faster.
@@ -253,15 +262,20 @@ class V2Gliberty:
 
     async def kick_off_v2g_liberty(self, v2g_args=None):
         """Show the settings in the UI and kickoff set_next_action"""
-        self.has_kicked_off = True
-
-        charge_mode = await self.hass.get_state("input_select.charge_mode")
-        if charge_mode == "Stop":
-            self.__log("Charge_mode == 'Stop' -> Setting EVSE client to in_active!")
-            await self.evse_client_app.set_inactive()
-        else:
-            self.__log("Charge_mode != 'Stop' -> Setting EVSE client to active!")
-            await self.evse_client_app.set_active()
+        try:
+            charge_mode = await self.hass.get_state("input_select.charge_mode")
+            if charge_mode == "Stop":
+                self.__log("Charge_mode == 'Stop' -> Setting EVSE client to in_active!")
+                await self.evse_client_app.set_inactive()
+            else:
+                self.__log("Charge_mode != 'Stop' -> Setting EVSE client to active!")
+                await self.evse_client_app.set_active()
+        finally:
+            # Only now that the driver is (in)active as the charge mode asks:
+            # until here set_next_action does nothing (see there). Also when
+            # reading the mode or (de)activating fails, so the app still acts
+            # on the next change instead of staying silent.
+            self.has_kicked_off = True
 
         await self.hass.set_state(
             entity_id="sensor.optimisation_mode", state=c.OPTIMISATION_MODE
@@ -293,6 +307,15 @@ class V2Gliberty:
         - Every 15 minutes if none of the above
         """
         self.__log(f"Set next action called from source: {v2g_args}.", level="DEBUG")
+
+        if not self.has_kicked_off:
+            # The driver only takes commands once the kick-off has activated
+            # it. A boost to the minimum SoC started before that never ran,
+            # while its flag stayed up and kept it from starting again: the car
+            # stood below its minimum without charging and no schedule was
+            # asked for. The kick-off calls this method itself.
+            self.__log(f"Called by '{v2g_args}' before the kick-off, abort.")
+            return
 
         # Make sure this function gets called every x minutes to prevent a "frozen" app.
         self.timer_handle_set_next_action = await set_oneshot_timer(
@@ -364,6 +387,7 @@ class V2Gliberty:
                 # The flag goes up before the awaits: a schedule that acquires
                 # the timer lock after this point must see it and stand down.
                 self.in_boost_to_reach_min_soc = True
+                self.boost_checked_at = now
                 await self.__cancel_charging_timers()
                 await self.__start_max_charge_now()
 
@@ -410,6 +434,31 @@ class V2Gliberty:
                     send_to_all=True,
                     ttl=minutes_to_reach_min_soc * 60,
                 )
+                return
+
+            if (
+                soc < c.CAR_MIN_SOC_IN_PERCENT
+                and self.in_boost_to_reach_min_soc
+                and await self.__boost_is_not_running(now)
+            ):
+                # The boost went out but the charger does not charge. The
+                # driver can drop a command without saying so: refused while
+                # inactive, or a 'start' skipped because the state it last
+                # polled still read charging. Its flag keeps the boost from
+                # starting again and the schedule from being asked for, so
+                # without this the car stays below its minimum.
+                self.__log(
+                    f"Boost to the minimum SoC is not running (SoC {soc}%), "
+                    "sending it again.",
+                    level="WARNING",
+                )
+                # 0 W first: the driver skips a setpoint it believes it holds
+                # and a 'start' while its state reads charging, so the boost
+                # alone could be dropped again.
+                await self.__set_charge_power(
+                    {"charge_power": 0, "source": "boost to min SoC not running"}
+                )
+                await self.__start_max_charge_now()
                 return
 
             if soc >= c.CAR_MIN_SOC_IN_PERCENT and self.in_boost_to_reach_min_soc:
@@ -2057,6 +2106,29 @@ class V2Gliberty:
                 "source": "__start_max_charge_now",
             }
         )
+
+    async def __boost_is_not_running(self, now: datetime) -> bool:
+        """Whether the boost to the minimum SoC, sent or checked on at least
+        BOOST_RECHECK_AFTER ago, has the charger standing still while the fuse
+        guard lets it charge. Checks at most once per BOOST_RECHECK_AFTER."""
+        if (
+            self.boost_checked_at is not None
+            and now - self.boost_checked_at < self.BOOST_RECHECK_AFTER
+        ):
+            return False
+        if self.fuse_guard is not None and self.fuse_guard.charge_limit_w <= 0:
+            # No room on the connection: standing still is right, and the fuse
+            # guard re-applies the boost once the room returns.
+            return False
+        # Claimed before the awaits (reading the state can wait on the
+        # charger): a concurrent call must not check, and send, as well.
+        self.boost_checked_at = now
+        if await self.evse_client_app.is_charging():
+            return False
+        # A discharge is the fail-safe's to stop, further on in set_next_action.
+        # Sent again here, the boost would be stopped by it straight away: the
+        # state it reads is the one polled before this boost went out.
+        return not await self.evse_client_app.is_discharging()
 
     ######################################################################
     #              PRIVATE METHODS FOR CALENDAR RESERVATIONS             #

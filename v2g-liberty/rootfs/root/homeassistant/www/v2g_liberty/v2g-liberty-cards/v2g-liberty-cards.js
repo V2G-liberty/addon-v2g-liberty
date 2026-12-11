@@ -15435,6 +15435,11 @@ function $929021681b822bb4$export$1094b4db5e23d27c(hass, definition) {
     // nothing monitors a cumulative register, so there is no live status.
     return 'unmonitored';
     if (stateObj.state === 'unknown' || stateObj.state === 'unavailable') return 'waiting';
+    // Standing still at 0 W is normal: no export at night, in winter or on a
+    // phase without solar panels, no import on a phase that exports all day.
+    // Home Assistant only moves last_changed when the value changes, so such a
+    // sensor would count as stale after a day while it reports fine.
+    if (parseFloat(stateObj.state) === 0) return 'ok';
     const changed = new Date(stateObj.last_changed).getTime();
     if (Number.isFinite(changed) && Date.now() - changed > $929021681b822bb4$export$bd88375431f5337a) return 'stale';
     return 'ok';
