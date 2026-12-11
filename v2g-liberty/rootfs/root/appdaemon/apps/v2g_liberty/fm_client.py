@@ -85,6 +85,11 @@ def _test_file(candidates) -> Path | None:
     return None
 
 
+def reaction_opt_in_on() -> bool:
+    """Whether the reaction opt-in file is present."""
+    return _test_file(TEST_REACTION_OPT_IN_FILES) is not None
+
+
 def reaction_opt_in_fields() -> dict:
     """The flex-model fields of the reaction opt-in while the opt-in file is
     present: ``react`` and the operation modes, a production range and a

@@ -1,0 +1,192 @@
+"""How V2GLibertyGlobals sets off the forecasting automations: with the
+reaction opt-in only, in the background, one run at a time."""
+
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, Mock
+
+import pytest
+
+from apps.v2g_liberty import constants as c
+from apps.v2g_liberty import fm_client
+from apps.v2g_liberty import v2g_globals as globals_module
+from apps.v2g_liberty.forecast_automations import ForecastTarget
+from apps.v2g_liberty.v2g_globals import V2GLibertyGlobals
+
+
+@pytest.fixture
+def instance(monkeypatch):
+    monkeypatch.setattr(c, "FM_MAINS_CONNECTION_ASSET_ID", 178)
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {2: 584, 1: 583})
+    monkeypatch.setattr(
+        c,
+        "SOLAR_PANELS",
+        [
+            {
+                "id": "sp_1",
+                "name": "SolarEdge",
+                "fm_asset_id": 179,
+                "fm_sensor_id": 512,
+            },
+            {"id": "sp_2", "name": "Not provisioned yet"},
+        ],
+    )
+    monkeypatch.setattr(c, "HA_LATITUDE", 52.0)
+    monkeypatch.setattr(c, "HA_LONGITUDE", 5.0)
+    obj = object.__new__(V2GLibertyGlobals)
+    obj._V2GLibertyGlobals__log = Mock()
+    obj._forecast_switch_offs = []
+    obj.fm_client_app = MagicMock()
+    return obj
+
+
+def opt_in(monkeypatch, on: bool):
+    monkeypatch.setattr(fm_client, "reaction_opt_in_on", lambda: on)
+
+
+async def settle():
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_without_the_opt_in_nothing_is_set_up(instance, monkeypatch):
+    opt_in(monkeypatch, False)
+    ensure = AsyncMock()
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+
+    ensure.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_house_and_the_provisioned_panels_are_the_targets(
+    instance, monkeypatch
+):
+    opt_in(monkeypatch, True)
+    ensure = AsyncMock()
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+
+    ensure.assert_awaited_once()
+    client, mains, targets, lat, lon, _ = ensure.await_args.args
+    assert (client, mains, lat, lon) == (instance.fm_client_app.client, 178, 52.0, 5.0)
+    assert targets == [
+        ForecastTarget(178, 583, "Residential Load L1", solar=False),
+        ForecastTarget(178, 584, "Residential Load L2", solar=False),
+        ForecastTarget(179, 512, "SolarEdge", solar=True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_calls_close_together_start_one_run_and_a_late_one_one_more(
+    instance, monkeypatch
+):
+    opt_in(monkeypatch, True)
+    release = asyncio.Event()
+    runs = []
+    at_once = {"now": 0, "most": 0}
+
+    async def slow_ensure(*args):
+        runs.append(args)
+        at_once["now"] += 1
+        at_once["most"] = max(at_once["most"], at_once["now"])
+        await release.wait()
+        at_once["now"] -= 1
+
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", slow_ensure)
+    soon = instance._V2GLibertyGlobals__ensure_forecast_automations_soon
+
+    soon()
+    soon()  # before the first run has started: the same run
+    await settle()
+    assert len(runs) == 1
+
+    soon()  # while it runs: one more round once it ends, not a second run
+    soon()
+    await settle()
+    release.set()
+    await settle()
+
+    assert len(runs) == 2
+    assert at_once["most"] == 1
+    assert instance._forecast_automations_running is False
+
+
+@pytest.mark.asyncio
+async def test_a_removed_panel_has_its_forecast_switched_off(instance, monkeypatch):
+    opt_in(monkeypatch, True)
+    switch_off = AsyncMock()
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+
+    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
+        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
+    )
+    await settle()
+
+    switch_off.assert_awaited_once()
+    assert switch_off.await_args.args[1:4] == (178, 512, "SolarEdge")
+
+
+@pytest.mark.asyncio
+async def test_a_panel_removed_during_a_run_is_switched_off_after_it(
+    instance, monkeypatch
+):
+    # The run may create the panel's automation after the removal; switching
+    # off at the same time would find nothing and leave that one running.
+    opt_in(monkeypatch, True)
+    release = asyncio.Event()
+    order = []
+
+    async def slow_ensure(*args):
+        order.append("ensure")
+        await release.wait()
+
+    async def switch_off(*args):
+        order.append("switch off")
+
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", slow_ensure)
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
+        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
+    )
+    await settle()
+    assert order == ["ensure"]
+
+    release.set()
+    await settle()
+
+    assert order == ["ensure", "switch off"]
+    assert instance._forecast_automations_running is False
+
+
+@pytest.mark.asyncio
+async def test_a_panel_removed_and_added_again_ends_up_switched_on(
+    instance, monkeypatch
+):
+    opt_in(monkeypatch, True)
+    order = []
+
+    async def ensure(*args):
+        order.append("ensure")
+
+    async def switch_off(*args):
+        order.append("switch off")
+
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+
+    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
+        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
+    )
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+
+    # Switching off first, so the ensure switches the panel's one back on.
+    assert order == ["switch off", "ensure"]
