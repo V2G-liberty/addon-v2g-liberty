@@ -413,8 +413,11 @@ class EVtecBiDiProClient(BidirectionalEVSE):
         To be called from the v2g-liberty module.
         """
         if not self._am_i_active:
+            # Before the kick-off and in Stop the app sends nothing, so a
+            # refusal means two parts of it disagree about the charge mode.
             self._log(
-                f"Not setting charge_rate: _am_i_active == False. Requested by '{source}'."
+                f"Not setting charge_rate: _am_i_active == False. Requested by '{source}'.",
+                level="WARNING",
             )
             return
 
@@ -449,8 +452,11 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             self._log("Client not initialised, aborting", level="WARNING")
             return
         self._log("made inactive")
-        await self.stop_charging()
+        # Lowered before the awaits: a set_active that lands during the stop
+        # wins, and a command still on its way is refused instead of landing
+        # behind the stop. The stop itself does not ask for the flag.
         self._am_i_active = False
+        await self.stop_charging()
 
     async def set_active(self):
         """To be called when charge_mode in UI is (switched to) Automatic or Boost."""
@@ -458,9 +464,10 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             self._log("Client not initialised, aborting", level="WARNING")
             return
         self._log("activated")
+        # Raised before the awaits: a set_inactive that lands meanwhile wins.
+        self._am_i_active = True
         # A manual switch back to Automatic is a recovery too.
         await self._recovery_probe.cancel()
-        self._am_i_active = True
         await self._get_car_soc(do_not_use_cache=True)
         await self._get_and_process_registers(self.CHARGER_POLLING_ENTITIES)
         # A fault the charger still reports is no change, so the state's change
