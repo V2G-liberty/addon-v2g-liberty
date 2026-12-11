@@ -1296,22 +1296,35 @@ class TestConcludePvInterval:
 
 
 def _states(mapping):
-    """A get_state side effect for entities that report in W: the state from
-    the mapping, None for an entity that does not exist."""
+    """A get_state side effect. A mapping value is an entity's state, and
+    the entity then reports in W, or its full state as a dict. An entity
+    that is not in the mapping does not exist."""
 
     async def get_state(entity_id, attribute=None, **_):
-        state = mapping.get(entity_id)
-        if attribute == "unit_of_measurement":
-            return "W" if state is not None else None
-        return state
+        full = mapping.get(entity_id)
+        if full is None:
+            return None
+        if not isinstance(full, dict):
+            full = {"state": full, "attributes": {"unit_of_measurement": "W"}}
+        if attribute == "all":
+            return full
+        if attribute is not None:
+            return full["attributes"].get(attribute)
+        return full["state"]
 
     return get_state
 
 
+def _sun(elevation: float) -> dict:
+    """The full state of sun.sun at a solar elevation in degrees."""
+    state = "above_horizon" if elevation > -0.833 else "below_horizon"
+    return {"state": state, "attributes": {"elevation": elevation}}
+
+
 class TestPvGap:
     """A PV entity that does not exist, or gives no value, is a gap rather
-    than 0 W or the last value held; at night an inverter that is there but
-    gives no value is off, and produces nothing."""
+    than 0 W or the last value held; with the sun low an inverter that is
+    there but gives no value is off, and produces nothing."""
 
     T1 = TEST_NOW + timedelta(minutes=5)
 
@@ -1328,12 +1341,14 @@ class TestPvGap:
         return [call.args for call in data_store.insert_pv_interval.call_args_list]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("sun", ["above_horizon", "below_horizon"])
+    @pytest.mark.parametrize("elevation", [30.0, -10.0])
     async def test_a_missing_entity_is_a_gap_day_and_night(
-        self, pv_monitor, data_store, sun
+        self, pv_monitor, data_store, elevation
     ):
         # An entity that no longer existed was posted as 0 W for a month.
-        pv_monitor.hass.get_state = AsyncMock(side_effect=_states({"sun.sun": sun}))
+        pv_monitor.hass.get_state = AsyncMock(
+            side_effect=_states({"sun.sun": _sun(elevation)})
+        )
         await pv_monitor._setup_pv_listeners(TEST_NOW)
 
         await pv_monitor._conclude_pv_interval("ts", self.T1)
@@ -1346,7 +1361,7 @@ class TestPvGap:
     ):
         """Seeded from the current state: it need not change to count."""
         pv_monitor.hass.get_state = AsyncMock(
-            side_effect=_states({"sensor.pv": "1200", "sun.sun": "above_horizon"})
+            side_effect=_states({"sensor.pv": "1200", "sun.sun": _sun(30.0)})
         )
         await pv_monitor._setup_pv_listeners(TEST_NOW)
 
@@ -1357,7 +1372,7 @@ class TestPvGap:
     @pytest.mark.asyncio
     @patch("apps.v2g_liberty.data_monitor.get_local_now")
     async def test_unavailable_by_day_is_a_gap(self, mock_now, pv_monitor, data_store):
-        states = {"sensor.pv": "2000", "sun.sun": "above_horizon"}
+        states = {"sensor.pv": "2000", "sun.sun": _sun(30.0)}
         pv_monitor.hass.get_state = AsyncMock(side_effect=_states(states))
         await pv_monitor._setup_pv_listeners(TEST_NOW)
 
@@ -1375,19 +1390,47 @@ class TestPvGap:
         ]
 
     @pytest.mark.asyncio
-    async def test_unavailable_at_night_is_zero(self, pv_monitor, data_store):
-        """A gap at night would be filled in by interpolation, and a fault
-        could no longer be told apart from the dark."""
+    @pytest.mark.parametrize(
+        "elevation, stored",
+        [
+            (-10.0, 0.0),  # night
+            (2.0, 0.0),  # just after sunrise or before sunset: asleep
+            (3.0, None),  # high enough to produce: a gap
+            (30.0, None),
+        ],
+    )
+    async def test_unavailable_counts_as_off_only_with_the_sun_low(
+        self, pv_monitor, data_store, elevation, stored
+    ):
+        """Many inverters sleep from before sunset until after sunrise. A gap
+        then would be filled in by interpolation, and a fault could no longer
+        be told apart from the dark."""
         pv_monitor.hass.get_state = AsyncMock(
             side_effect=_states(
-                {"sensor.pv": "unavailable", "sun.sun": "below_horizon"}
+                {"sensor.pv": "unavailable", "sun.sun": _sun(elevation)}
             )
         )
         await pv_monitor._setup_pv_listeners(TEST_NOW)
 
         await pv_monitor._conclude_pv_interval("ts", self.T1)
 
-        assert self._stored(data_store) == [("ts", "sp_1", 0.0)]
+        assert self._stored(data_store) == [("ts", "sp_1", stored)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "sun_state, stored", [("below_horizon", 0.0), ("above_horizon", None)]
+    )
+    async def test_without_an_elevation_the_sun_state_decides(
+        self, pv_monitor, data_store, sun_state, stored
+    ):
+        pv_monitor.hass.get_state = AsyncMock(
+            side_effect=_states({"sensor.pv": "unavailable", "sun.sun": sun_state})
+        )
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert self._stored(data_store) == [("ts", "sp_1", stored)]
 
     @pytest.mark.asyncio
     async def test_without_the_sun_entity_every_interval_is_day(

@@ -47,6 +47,11 @@ class DataMonitor:
 
     # CONSTANTS
     EMPTY_STATES = [None, "unknown", "unavailable", ""]
+    # Solar elevation (degrees) below which a PV entity without a value counts
+    # as an inverter that is off, 0 W, rather than as unknown. Many inverters
+    # sleep before sunset and wake after sunrise; this low, the yield is
+    # negligible.
+    PV_OFF_BELOW_ELEVATION = 3.0
 
     # App state priority: lower number = higher priority
     STATE_PRIORITY = {
@@ -911,10 +916,9 @@ class DataMonitor:
         """Conclude PV trackers, persist, and return concluded power per panel.
 
         A panel whose power was unknown for the whole interval gets None, a
-        gap, except at night: an inverter that is there but gives no value
-        once the sun is down is off, and produces nothing. An entity that does
-        not exist stays a gap, day and night. Without HA's sun entity every
-        interval counts as day.
+        gap, except when the sun is low (see _sun_is_low): an inverter that
+        is there but gives no value is then off, and produces nothing. An
+        entity that does not exist stays a gap, day and night.
 
         Returns a dict ``panel_id -> avg_kw`` so the caller can attribute solar
         to phases for the residential-load calculation.
@@ -923,10 +927,10 @@ class DataMonitor:
         if not getattr(self, "_pv_trackers", None):
             return pv_avg_by_panel
 
-        sun_is_down = await self.hass.get_state("sun.sun") == "below_horizon"
+        sun_is_low = await self._sun_is_low()
         for panel_id, tracker in self._pv_trackers.items():
             avg_kw = tracker.conclude(local_now)
-            if avg_kw is None and sun_is_down:
+            if avg_kw is None and sun_is_low:
                 entity_id = getattr(self, "_pv_entities", {}).get(panel_id)
                 if entity_id and await self.hass.get_state(entity_id) is not None:
                     avg_kw = 0.0
@@ -934,6 +938,19 @@ class DataMonitor:
             if self.data_store is not None:
                 self.data_store.insert_pv_interval(timestamp, panel_id, avg_kw)
         return pv_avg_by_panel
+
+    async def _sun_is_low(self) -> bool:
+        """Whether the sun is below PV_OFF_BELOW_ELEVATION, by HA's sun.sun,
+        which knows the user's location (AppDaemon's own sun times use the
+        fixed location in appdaemon.yaml). Without the elevation attribute
+        this falls back to the state; without sun.sun it is never low."""
+        sun = await self.hass.get_state("sun.sun", attribute="all")
+        if not isinstance(sun, dict):
+            return False
+        elevation = (sun.get("attributes") or {}).get("elevation")
+        if isinstance(elevation, (int, float)):
+            return elevation < self.PV_OFF_BELOW_ELEVATION
+        return sun.get("state") == "below_horizon"
 
     # ── Charger power monitoring ───────────────────────────────────────
 
