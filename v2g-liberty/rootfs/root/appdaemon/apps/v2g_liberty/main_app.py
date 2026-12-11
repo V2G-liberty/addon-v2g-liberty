@@ -1532,6 +1532,9 @@ class V2Gliberty:
             # just set the charger to 0 W. Cleared before the awaits, so a
             # set_next_action that slips in between already sees it down.
             self.in_boost_to_reach_min_soc = False
+            # The app stops trying, so "keeps trying" is no longer true. This
+            # also covers Stop: the boost only runs in Automatic.
+            self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
             self.__log("Cancel scheduled charging (timers).")
             await self.__cancel_charging_timers()
             await self.__reset_no_new_schedule()
@@ -1639,6 +1642,7 @@ class V2Gliberty:
         # reactivating this mode when car does not get disconnected.
         # This also is set when car is actually disconnected
         self.in_boost_to_reach_min_soc = False
+        self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
         self.requested_power_w = None
         self.last_sent_power_w = None
 
@@ -2141,6 +2145,11 @@ class V2Gliberty:
         # charger): a concurrent call must not check, and send, as well.
         self.boost_checked_at = now
         if await self.evse_client_app.is_charging():
+            if self.boost_resends >= self.BOOST_RESENDS_BEFORE_TELLING:
+                # It got going after all: "does not start charging" is no
+                # longer true. Only then, not at every check of a running
+                # boost.
+                self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
             self.boost_resends = 0
             return False
         # A discharge is the fail-safe's to stop, further on in set_next_action.
@@ -2152,7 +2161,9 @@ class V2Gliberty:
         """Tell the user the boost to the minimum SoC does not get going.
 
         Replaces the "charging until ..." notification, which is no longer
-        true. Cleared when the minimum is reached or the car is unplugged.
+        true. Cleared when the charger charges after all, and when the boost
+        ends: the minimum reached, Automatic left, the car unplugged or the
+        charger disconnected from the UI.
         """
         self.notifier.clear_notification(tag="battery_too_low")
         await self.notifier.notify_user(
