@@ -10,6 +10,7 @@
 ### Fixed
 
 - 🪲 BUG: A markup or VAT saved empty stopped V2G Liberty at every start (#562)
+- 🪲 BUG: Stop and then Automatic in quick succession could leave the charger not driven (#568)
 
 ## 0.9.1 (unreleased)
 

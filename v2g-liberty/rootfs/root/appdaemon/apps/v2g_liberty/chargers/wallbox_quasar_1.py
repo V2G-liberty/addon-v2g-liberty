@@ -425,8 +425,11 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         """
         # Check for automatic mode should be done by V2G Liberty app
         if not self._am_i_active:
+            # Before the kick-off and in Stop the app sends nothing, so a
+            # refusal means two parts of it disagree about the charge mode.
             self._log(
-                f"Not setting charge_rate: _am_i_active == False. Requested by '{source}'."
+                f"Not setting charge_rate: _am_i_active == False. Requested by '{source}'.",
+                level="WARNING",
             )
             return
 
@@ -465,9 +468,19 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             self._log("Client not initialised, aborting", level="WARNING")
             return
         self._log("made inactive")
-        await self.stop_charging()
-        await self._set_charger_control("give")
+        # Lowered before the awaits: a command still on its way is refused
+        # instead of landing behind the stop. The stop is written out here,
+        # not via stop_charging(), so that after each await a set_active
+        # that landed meanwhile can take over: the rest of this stop must
+        # not land behind its commands.
         self._am_i_active = False
+        await self._set_charger_action("stop", reason="set_inactive")
+        if self._am_i_active:
+            return
+        await self._set_charge_power(charge_power=0, source="set_inactive")
+        if self._am_i_active:
+            return
+        await self._set_charger_control("give")
 
     async def set_active(self):
         """To be called when charge_mode in UI is (switched to) Automatic or Boost"""
@@ -475,10 +488,17 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             self._log("Client not initialised, aborting", level="WARNING")
             return
         self._log("activated")
+        # Raised before the awaits, and checked after each one that is
+        # followed by a write: a set_inactive that lands meanwhile takes
+        # over, and the rest of this must not land behind its stop.
+        self._am_i_active = True
         # A manual switch back to Automatic is a recovery too.
         await self._recovery_probe.cancel()
-        self._am_i_active = True
+        if not self._am_i_active:
+            return
         await self._set_charger_control("take")
+        if not self._am_i_active:
+            return
         await self._get_car_soc(do_not_use_cache=True)
         await self._get_and_process_registers(self.CHARGER_POLLING_ENTITIES)
         # A fault the charger still reports is no change, so the state's change
