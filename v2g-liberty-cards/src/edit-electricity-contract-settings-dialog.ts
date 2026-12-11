@@ -1,5 +1,6 @@
 import { css, CSSResultGroup, html, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators';
+import { HassEntity } from 'home-assistant-js-websocket';
 
 import { callFunction } from './util/appdaemon';
 import {
@@ -13,6 +14,7 @@ import {
   isNewHaDialogAPI,
 } from './util/render';
 import { partial, to } from './util/translate';
+import { numberInputStyles } from './card.styles';
 import { defaultState, DialogBase } from './dialog-base';
 import * as entityIds from './entity-ids';
 
@@ -30,15 +32,28 @@ class EditElectricityContractSettingsDialog extends DialogBase {
   @state() private _octopusImportCode: string;
   @state() private _octopusExportCode: string;
   @state() private _gbDnoRegion: string;
+  @state() private _hasTriedToSave: boolean;
+  @state() private _saveError: string;
 
   public async showDialog(): Promise<void> {
     super.showDialog();
     this._currentPage = 'contract-selection';
+    this._hasTriedToSave = false;
+    this._saveError = null;
     this._electricityContract =
       this.hass.states[entityIds.electricityContract].state;
-    this._energyPriceVat = this.hass.states[entityIds.energyPriceVat].state;
-    this._energyPriceMarkup =
-      this.hass.states[entityIds.energyPriceMarkup].state;
+    // Empty unless the generic contract is the stored one: whoever picks it
+    // enters both values, nothing is filled in for them. 0 is a valid answer.
+    const isGenericStored =
+      this._electricityContract === 'nl_generic' &&
+      this.hass.states[entityIds.electricityContractSettingsInitialised]
+        ?.state === 'on';
+    this._energyPriceVat = isGenericStored
+      ? this.hass.states[entityIds.energyPriceVat].state
+      : '';
+    this._energyPriceMarkup = isGenericStored
+      ? this.hass.states[entityIds.energyPriceMarkup].state
+      : '';
     this._ownConsumptionPriceEntityId = defaultState(
       this.hass.states[entityIds.ownConsumptionPriceEntityId],
       ''
@@ -76,6 +91,9 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         .headerTitle=${_isNew ? header : null}
       >
         ${content}
+        ${this._saveError
+          ? html`<ha-alert alert-type="error">${this._saveError}</ha-alert>`
+          : nothing}
       </ha-dialog>
     `;
   }
@@ -232,7 +250,9 @@ class EditElectricityContractSettingsDialog extends DialogBase {
   }
 
   private _renderNLContractDetails() {
-    const subHeader = tp('nl-sub-header', {
+    // The generic contract gets the bare market price, not an all-in one.
+    const isGeneric = this._electricityContract === 'nl_generic';
+    const subHeader = tp(isGeneric ? 'nl-generic-description' : 'nl-sub-header', {
       contract: to(this._electricityContract),
       country: tp('nl'),
     });
@@ -263,18 +283,43 @@ class EditElectricityContractSettingsDialog extends DialogBase {
   private _renderNLGenericContractDetails() {
     if (this._electricityContract !== 'nl_generic') return nothing;
 
-    const description = tp('nl-generic-description');
     const vatState = this.hass.states[entityIds.energyPriceVat];
     const markupState = this.hass.states[entityIds.energyPriceMarkup];
 
-    const vatChanged = evt => (this._energyPriceVat = evt.target.value);
-    const markupChanged = evt => (this._energyPriceMarkup = evt.target.value);
+    const vatChanged = evt => (this._energyPriceVat = `${evt.target.value}`);
+    const markupChanged = evt =>
+      (this._energyPriceMarkup = `${evt.target.value}`);
 
     return html`
-      <ha-markdown breaks .content=${description}></ha-markdown>
       ${renderInputNumber(this._energyPriceVat, vatState, vatChanged)}
+      ${this._renderPriceComponentError(this._energyPriceVat, vatState, true)}
       ${renderInputNumber(this._energyPriceMarkup, markupState, markupChanged)}
+      ${this._renderPriceComponentError(
+        this._energyPriceMarkup,
+        markupState,
+        false
+      )}
+      <details class="hint">
+        <summary>${tp('nl-generic-markup-hint-summary')}</summary>
+        <p>${tp('nl-generic-markup-hint-body')}</p>
+      </details>
     `;
+  }
+
+  private _renderPriceComponentError(
+    value: string,
+    stateObj: HassEntity,
+    whole: boolean
+  ) {
+    if (!this._hasTriedToSave || isPriceComponentValid(value, stateObj, whole)) {
+      return nothing;
+    }
+    const limits = {
+      min: stateObj.attributes.min,
+      max: stateObj.attributes.max,
+    };
+    const key = whole ? 'nl-generic-error-whole' : 'nl-generic-error-number';
+    return html`<div class="invalid">${tp(key, limits)}</div>`;
   }
 
   private _continue(): void {
@@ -282,17 +327,33 @@ class EditElectricityContractSettingsDialog extends DialogBase {
   }
 
   private _back(): void {
+    this._hasTriedToSave = false;
+    this._saveError = null;
     this._currentPage = 'contract-selection';
   }
 
   private async _save(): Promise<void> {
     const selected = this._electricityContract;
-    // TODO: add validation
+    if (selected === 'nl_generic') {
+      this._hasTriedToSave = true;
+      const isValid =
+        isPriceComponentValid(
+          this._energyPriceVat,
+          this.hass.states[entityIds.energyPriceVat],
+          true
+        ) &&
+        isPriceComponentValid(
+          this._energyPriceMarkup,
+          this.hass.states[entityIds.energyPriceMarkup],
+          false
+        );
+      if (!isValid) return;
+    }
     const nlGenericArgs =
       selected === 'nl_generic'
         ? {
-            vat: this._energyPriceVat,
-            markup: this._energyPriceMarkup,
+            vat: Number(this._energyPriceVat),
+            markup: Number(this._energyPriceMarkup),
           }
         : {};
     const amberArgs =
@@ -317,24 +378,74 @@ class EditElectricityContractSettingsDialog extends DialogBase {
       ...amberArgs,
       ...octopusArgs,
     };
-    const result = await callFunction(
-      this.hass,
-      'save_electricity_contract_settings',
-      args
-    );
-    this.closeDialog();
+    this._saveError = null;
+    try {
+      const result = await callFunction(
+        this.hass,
+        'save_electricity_contract_settings',
+        args
+      );
+      // A refusal stored nothing; say why and keep the dialog open.
+      if (result?.error) {
+        this._saveError = `${result.error}`;
+        return;
+      }
+      this.closeDialog();
+    } catch (e) {
+      this._saveError = `${e}`;
+    }
   }
 
-  static styles = css`
-    .select-name {
-      font-weight: bold;
-    }
+  static styles = [
+    numberInputStyles,
+    css`
+      .select-name {
+        font-weight: bold;
+      }
 
-    .select-options {
-      columns: 2;
-    }
-    ha-dialog {
-      --mdc-dialog-min-width: 350px;
-    }
-  `;
+      .select-options {
+        columns: 2;
+      }
+      ha-dialog {
+        --mdc-dialog-min-width: 350px;
+      }
+      .invalid {
+        color: var(--error-color);
+        font-size: 0.875em;
+      }
+      details.hint {
+        margin-top: 8px;
+        font-size: 0.875em;
+        color: var(--secondary-text-color);
+      }
+      details.hint summary {
+        cursor: pointer;
+        color: var(--primary-color);
+      }
+      details.hint p {
+        margin: 4px 0 0 0;
+        line-height: 1.4;
+      }
+    `,
+  ];
+}
+
+/**
+ * Whether a price component of the generic contract is filled in and within
+ * the limits of its helper. Empty is refused, 0 is fine: whoever picks this
+ * contract enters both values. Number('') is 0, hence the explicit check.
+ */
+function isPriceComponentValid(
+  value: string,
+  stateObj: HassEntity,
+  whole: boolean
+): boolean {
+  if (`${value ?? ''}`.trim() === '') return false;
+  const number = Number(value);
+  return (
+    !isNaN(number) &&
+    number >= Number(stateObj.attributes.min) &&
+    number <= Number(stateObj.attributes.max) &&
+    (!whole || Number.isInteger(number))
+  );
 }

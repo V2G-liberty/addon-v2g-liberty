@@ -415,8 +415,15 @@ export interface HaInputOptions {
 // entity-free dialogs (grid, solar, reset). Listens to value-changed/change/
 // input so the callback fires regardless of which event ha-input emits.
 export function renderHaInput(opts: HaInputOptions): TemplateResult {
+  // A number field gets the class that numberInputStyles (card.styles)
+  // right-aligns. A numeric keyboard marks a number field as well.
+  const isNumber =
+    opts.type === 'number' ||
+    opts.inputmode === 'numeric' ||
+    opts.inputmode === 'decimal';
   return html`
     <ha-input
+      class=${ifDefined(isNumber ? 'number' : undefined)}
       appearance="material"
       type=${opts.type ?? 'text'}
       inputmode=${ifDefined(opts.inputmode)}
@@ -456,10 +463,13 @@ export function renderInputNumber(
     <ha-settings-row>
       ${renderSettingsRowHeading(stateObj.attributes.icon, name)}
       ${renderHaInput({
-        value: Number(value).toString(),
+        // An empty field stays empty: Number('') is 0, a value nobody typed.
+        value: value === '' ? '' : Number(value).toString(),
         onChange: changedCallback,
         type: 'number',
-        inputmode: 'numeric',
+        // A step below 1 needs a decimal separator, which 'numeric' lacks on
+        // phones.
+        inputmode: Number(stateObj.attributes.step) < 1 ? 'decimal' : 'numeric',
         noSpinButtons: true,
         min: stateObj.attributes.min,
         max: stateObj.attributes.max,

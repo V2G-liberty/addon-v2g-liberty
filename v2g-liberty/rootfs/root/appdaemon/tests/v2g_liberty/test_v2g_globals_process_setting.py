@@ -1,11 +1,16 @@
-"""A setting whose Home Assistant entity does not exist (yet).
+"""Processing a setting at start-up must not abort the app.
 
-The add-on copies its package to Home Assistant on every start but does not
-restart it, so the boot right after an update that adds a helper runs without
-that entity. `hass.get_state()` then returns None, and reading from it used to
-abort `kick_off_settings()` -- and with it the whole app: no charger, no
-schedules, no charging. The stored settings are all that is really needed, so
-only what is read FROM the entity is skipped.
+An exception while `kick_off_settings()` processes the settings aborts it, and
+with it the whole app: no charger, no schedules, no charging.
+
+A setting whose Home Assistant entity does not exist (yet): the add-on copies
+its package to Home Assistant on every start but does not restart it, so the
+boot right after an update that adds a helper runs without that entity.
+`hass.get_state()` then returns None. The stored settings are all that is
+really needed, so only what is read FROM the entity is skipped.
+
+A stored number that cannot be converted, such as the "" an older electricity
+contract dialog could store: the factory default replaces it.
 """
 
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -36,6 +41,7 @@ def globals_instance(log_mock):
     instance.v2g_settings = MagicMock()
     instance.v2g_settings.get = Mock(return_value="evtec-bidi-pro-10")
     instance.v2g_settings.store_setting = Mock()
+    instance.notifier = MagicMock()
     # Class-level, so it carries over between tests: start each test clean.
     V2GLibertyGlobals._missing_entities = set()
     return instance
@@ -92,3 +98,60 @@ async def test_known_entity_still_reads_its_attributes(globals_instance, log_moc
     assert await _process(globals_instance) == "evtec-bidi-pro-10"
     assert any("kWh." in str(c.args[0]) for c in log_mock.call_args_list)
     assert not any(c.kwargs.get("level") == "WARNING" for c in log_mock.call_args_list)
+
+
+_VAT = V2GLibertyGlobals.SETTING_ENERGY_PRICE_VAT
+_MARKUP = V2GLibertyGlobals.SETTING_ENERGY_PRICE_MARKUP_PER_KWH
+
+
+def _known_number_entity(instance):
+    instance.hass.get_state = AsyncMock(
+        return_value={"state": "0.0", "attributes": {"friendly_name": "Some number"}}
+    )
+
+
+@pytest.mark.parametrize(
+    "setting, stored",
+    [
+        (_VAT, ""),
+        (_MARKUP, ""),
+        (_MARKUP, "abc"),
+        (_VAT, "inf"),  # int(float("inf")) raises OverflowError, not ValueError
+        (_MARKUP, []),  # TypeError
+    ],
+)
+@pytest.mark.asyncio
+async def test_unconvertible_stored_number_gets_the_factory_default(
+    globals_instance, log_mock, setting, stored
+):
+    """The regression: this used to raise at every start."""
+    _known_number_entity(globals_instance)
+    globals_instance.v2g_settings.get = Mock(return_value=stored)
+    entity_id = f"{setting['entity_type']}.{setting['entity_name']}"
+
+    assert await _process(globals_instance, setting) == 0
+    # Stored in its place, so the next start finds a valid value.
+    globals_instance.v2g_settings.store_setting.assert_called_once_with(entity_id, 0)
+    warnings = [
+        c
+        for c in log_mock.call_args_list
+        if c.kwargs.get("level") == "WARNING" and entity_id in str(c.args[0])
+    ]
+    assert len(warnings) == 1
+    # The user hears it too, under the name they know from the settings.
+    memo = globals_instance.notifier.post_sticky_memo
+    memo.assert_called_once()
+    assert memo.call_args.kwargs["memo_id"] == f"auto_adjusted_setting_{entity_id}"
+    assert "'Some number'" in memo.call_args.kwargs["message"]
+    assert "is now 0." in memo.call_args.kwargs["message"]
+
+
+@pytest.mark.asyncio
+async def test_valid_stored_number_is_kept(globals_instance, log_mock):
+    _known_number_entity(globals_instance)
+    globals_instance.v2g_settings.get = Mock(return_value="21")
+
+    assert await _process(globals_instance, _VAT) == 21
+    globals_instance.v2g_settings.store_setting.assert_not_called()
+    assert not any(c.kwargs.get("level") == "WARNING" for c in log_mock.call_args_list)
+    globals_instance.notifier.post_sticky_memo.assert_not_called()

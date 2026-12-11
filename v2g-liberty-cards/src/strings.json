@@ -13,7 +13,7 @@
     "charger_max_discharging_power": "Max. discharging power",
     "charger_plus_car_roundtrip_efficiency": "Charging efficiency (round-trip)",
     "charger_port": "Port number",
-    "energy_price_markup_per_kwh": "Markup",
+    "energy_price_markup_per_kwh": "Markup excl. VAT",
     "energy_price_vat": "VAT"
   },
   "input_select": {
@@ -525,7 +525,11 @@
       "amber-description": "For the electricity contract **Amber Electric (Australia)** V2G Liberty gets electricity prices via the [Amber Electric Home Assistant integration](https://www.home-assistant.io/integrations/amberelectric). Please make sure this is installed and functioning.\n\nPlease enter the entity_id of the consumption (`sensor.****_general_forecast`) and production (`sensor.****_feed_in_forecast`) entities that are populated by the Amber Electric integration.",
       "octopus-description": "For the electricity contract **Octopus Energy (Great Britain)** V2G Liberty gets electricity prices via the Octopus API.\n\nPlease enter the import / export code that is specific for your contract. E.g. `AGILE-FLEX-22-11-25` / `AGILE-OUTGOING-19-05-13`. If you do not have them, the Octopus help-desk can supply them.",
       "nl-sub-header": "For the electricity contract **%{contract} (%{country})** you get an all included price from our backend.",
-      "nl-generic-description": "While not needed, you can add extra price components.\n\nVAT and markup are used for transforming the raw price data (from the cloud) to net price to be shown in UI:\n(market-price-per-kwh + markup-per-kwh) * (100 + VAT)/100\n\nIf both are 0 the price from the cloud remains unchanged."
+      "nl-generic-description": "For the electricity contract **%{contract} (%{country})** you get the bare market price from our backend. Enter what your contract adds to it, so V2G Liberty works with the price you actually pay.",
+      "nl-generic-markup-hint-summary": "What is the markup?",
+      "nl-generic-markup-hint-body": "Everything you pay per kWh on top of the market price, excluding VAT: your supplier's fee plus the energy tax. Your contract or energy bill lists both, often in euros per kWh. Enter the sum in cents: €0.12154 becomes 12.154. Update it when your rates change: the energy tax changes every year on 1 January.",
+      "nl-generic-error-whole": "Enter a whole number between %{min} and %{max}.",
+      "nl-generic-error-number": "Enter a number between %{min} and %{max}."
     },
     "optimisation": {
       "header": "Optimisation",

@@ -99,12 +99,16 @@ class V2GLibertyGlobals:
         "entity_type": "input_number",
         "value_type": "int",
         "factory_default": 0,
+        "min": 0,
+        "max": 50,
     }
     SETTING_ENERGY_PRICE_MARKUP_PER_KWH = {
         "entity_name": "energy_price_markup_per_kwh",
         "entity_type": "input_number",
         "value_type": "float",
         "factory_default": 0,
+        "min": 0,
+        "max": 200,
     }
 
     # The entity_name's to which the third party integration
@@ -756,10 +760,24 @@ class V2GLibertyGlobals:
     async def __save_electricity_contract_settings(self, event, data, kwargs):
         self.__log("Saving electricity contract settings")
         if data["contract"] == "nl_generic":
-            self.__store_setting("input_number.energy_price_vat", data["vat"])
-            self.__store_setting(
-                "input_number.energy_price_markup_per_kwh", data["markup"]
+            # Both are checked before either is stored: a refusal stores nothing.
+            vat, vat_error = self.__validate_price_component(
+                self.SETTING_ENERGY_PRICE_VAT, data.get("vat"), "VAT"
             )
+            markup, markup_error = self.__validate_price_component(
+                self.SETTING_ENERGY_PRICE_MARKUP_PER_KWH, data.get("markup"), "Markup"
+            )
+            error = vat_error or markup_error
+            if error:
+                self.__log(
+                    f"refused electricity contract settings: {error}", level="WARNING"
+                )
+                self.hass.fire_event(
+                    "save_electricity_contract_settings.result", error=error
+                )
+                return
+            self.__store_setting("input_number.energy_price_vat", vat)
+            self.__store_setting("input_number.energy_price_markup_per_kwh", markup)
         elif data["contract"] == "au_amber_electric":
             self.__store_setting(
                 "input_text.own_consumption_price_entity_id",
@@ -788,6 +806,23 @@ class V2GLibertyGlobals:
             markup_per_kwh=self.energy_price_markup_per_kwh,
         )
         self.__log("Completed saving electricity contract settings")
+
+    @staticmethod
+    def __validate_price_component(setting: dict, raw, label: str):
+        """Refuse, do not clamp, like the car values. Above all an empty value
+        must never be stored: converting it fails at every start. 0 is fine."""
+        low, high = setting["min"], setting["max"]
+        whole = setting["value_type"] == "int"
+        try:
+            # float(True) is 1.0, so a boolean has to be stopped before it.
+            value = math.nan if isinstance(raw, bool) else float(raw)
+        except (TypeError, ValueError):
+            value = math.nan
+        # A NaN fails the range check too, so text and empty land here as well.
+        if not low <= value <= high or (whole and not value.is_integer()):
+            kind = "a whole number" if whole else "a number"
+            return None, f"{label} must be {kind} between {low} and {high}."
+        return (int(value) if whole else value), None
 
     async def __save_schedule_settings(self, event, data, kwargs):
         self.__store_setting("input_text.fm_account_username", data["username"])
@@ -2138,6 +2173,8 @@ class V2GLibertyGlobals:
         - set the setting-entity setting_value to the default that is set in constants
         if not empty:
         - return the setting_value of the setting-entity
+        A stored value that cannot be converted to the setting's type counts as
+        empty: the factory default replaces it.
         """
         entity_name = setting_object["entity_name"]
         entity_type = setting_object["entity_type"]
@@ -2162,6 +2199,43 @@ class V2GLibertyGlobals:
 
         # read the setting from store, write to UI and return it so the constant can be set.
         return_value = ""
+        if stored_setting_value is not None:
+            try:
+                return_value, has_changed = await self.__check_and_convert_value(
+                    setting_object, stored_setting_value
+                )
+            except (TypeError, ValueError, OverflowError):
+                # A number that cannot be converted, such as the "" an older
+                # electricity contract dialog could store. Raising here aborted
+                # kick_off_settings at every start, and with it the whole app.
+                self.__log(
+                    f"stored value '{stored_setting_value}' of '{entity_id}' is not "
+                    f"a valid {setting_object.get('value_type', 'str')}; "
+                    f"replacing it with the factory default.",
+                    level="WARNING",
+                )
+                # Tell the user too: running on a default (a markup of 0, say)
+                # gives a wrong schedule without anything looking wrong.
+                name = setting_entity.get("attributes", {}).get(
+                    "friendly_name", entity_id
+                )
+                self.notifier.post_sticky_memo(
+                    message=(
+                        f"The stored value of '{name}' could not be read and is now "
+                        f"{setting_object['factory_default']}. Please check it in "
+                        f"the V2G Liberty settings."
+                    ),
+                    title="Automatically adjusted setting",
+                    memo_id=f"auto_adjusted_setting_{entity_id}",
+                )
+                stored_setting_value = None
+            else:
+                # Write that to HA for UI and return this value to set in constants
+                await self.__write_setting_to_ha(
+                    setting=setting_object,
+                    setting_value=return_value,
+                    source="settings",
+                )
         if stored_setting_value is None:
             # v2g_setting was empty, populate it with the factory default from settings_object
             factory_default = setting_object["factory_default"]
@@ -2196,17 +2270,6 @@ class V2GLibertyGlobals:
                         f"setting '{entity_id}' has no stored value, "
                         f"no factory_default, no value in UI."
                     )
-        else:
-            # Initial call with relevant v2g_setting.
-            # Write that to HA for UI and return this value to set in constants
-            return_value, has_changed = await self.__check_and_convert_value(
-                setting_object, stored_setting_value
-            )
-            await self.__write_setting_to_ha(
-                setting=setting_object,
-                setting_value=return_value,
-                source="settings",
-            )
         # TODO: notify user of changed setting
         # Just for logging
         # Not an exact match of the constant name but good enough for logging

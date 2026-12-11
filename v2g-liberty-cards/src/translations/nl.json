@@ -261,6 +261,22 @@
         "error": "Vul een waarde tussen %{min} en %{max} in."
       }
     },
+    "electricity-contract": {
+      "au": "Australië",
+      "gb": "Groot-Brittannië",
+      "nl": "Nederland",
+      "header": "Energiecontract",
+      "alert": "Stel je energiecontract in: V2G Liberty heeft dit nodig om te werken.",
+      "selection-header": "Welk energiecontract heb je?",
+      "amber-description": "Bij het energiecontract **Amber Electric (Australië)** haalt V2G Liberty de stroomprijzen op via de [Amber Electric-integratie van Home Assistant](https://www.home-assistant.io/integrations/amberelectric). Zorg dat die geïnstalleerd is en werkt.\n\nVul de entity_id in van de entiteiten voor afname (`sensor.****_general_forecast`) en teruglevering (`sensor.****_feed_in_forecast`) die de Amber Electric-integratie vult.",
+      "octopus-description": "Bij het energiecontract **Octopus Energy (Groot-Brittannië)** haalt V2G Liberty de stroomprijzen op via de API van Octopus.\n\nVul de import- en exportcode van je contract in, bijvoorbeeld `AGILE-FLEX-22-11-25` / `AGILE-OUTGOING-19-05-13`. Heb je ze niet, dan kan de helpdesk van Octopus ze je geven.",
+      "nl-sub-header": "Bij het energiecontract **%{contract} (%{country})** krijg je van onze server een all-in prijs.",
+      "nl-generic-description": "Bij het energiecontract **%{contract} (%{country})** krijg je van onze server de kale marktprijs. Vul in wat jouw contract daarbovenop rekent, zodat V2G Liberty werkt met de prijs die je echt betaalt.",
+      "nl-generic-markup-hint-summary": "Wat is de opslag?",
+      "nl-generic-markup-hint-body": "Alles wat je per kWh bovenop de marktprijs betaalt, exclusief btw: de inkoopvergoeding van je leverancier plus de energiebelasting. Beide staan in je contract of op je energierekening, vaak in euro per kWh. Vul de som in centen in: € 0,12154 wordt 12,154. Pas de opslag aan als je tarieven veranderen: de energiebelasting verandert elk jaar op 1 januari.",
+      "nl-generic-error-whole": "Vul een heel getal tussen %{min} en %{max} in.",
+      "nl-generic-error-number": "Vul een getal tussen %{min} en %{max} in."
+    },
     "charger": {
       "header": "Lader",
       "wallbox-quasar-1": "Wallbox Quasar 1",
@@ -456,13 +472,26 @@
     "allowed_duration_above_max_soc_in_hrs": "Toegestane duur boven de bovengrens",
     "charger_port": "Poortnummer",
     "charger_max_charging_power": "Max. laadvermogen",
-    "charger_max_discharging_power": "Max. ontlaadvermogen"
+    "charger_max_discharging_power": "Max. ontlaadvermogen",
+    "energy_price_markup_per_kwh": "Opslag excl. btw",
+    "energy_price_vat": "Btw"
   },
   "input_text": {
     "charger_host_url": "Hostnaam van de lader",
-    "charger_type": "Type lader"
+    "charger_type": "Type lader",
+    "octopus_export_code": "Exportcode",
+    "octopus_import_code": "Importcode",
+    "own_consumption_price_entity_id": "Entity_id voor afnameprijzen",
+    "own_production_price_entity_id": "Entity_id voor terugleverprijzen"
+  },
+  "input_select": {
+    "electricity_provider": "Energiecontract",
+    "gb_dno_region": "DNO-regio (Groot-Brittannië)"
   },
   "input_boolean": {
     "use_reduced_max_charge_power": "Beperk het maximale vermogen"
+  },
+  "option": {
+    "nl_generic": "Algemeen"
   }
 }
