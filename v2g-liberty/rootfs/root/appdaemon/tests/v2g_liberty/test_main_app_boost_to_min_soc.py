@@ -165,12 +165,16 @@ async def test_a_soc_change_during_activation_starts_no_boost(v2g):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_activation_does_not_silence_the_app(v2g):
+@pytest.mark.parametrize("failing", ["activation", "reading the charge mode"])
+async def test_a_failed_kick_off_does_not_silence_the_app(v2g, failing):
     """The error goes to the log (v2g_app catches it); the app must still act
     on the next change, as before, instead of waiting for a kick-off that
     already happened."""
     v2g.has_kicked_off = False
-    v2g.evse_client_app.set_active = AsyncMock(side_effect=RuntimeError("modbus"))
+    if failing == "activation":
+        v2g.evse_client_app.set_active = AsyncMock(side_effect=RuntimeError("modbus"))
+    else:
+        v2g.hass.get_state = AsyncMock(side_effect=RuntimeError("websocket"))
 
     with pytest.raises(RuntimeError):
         await v2g.kick_off_v2g_liberty(v2g_args="initialise")

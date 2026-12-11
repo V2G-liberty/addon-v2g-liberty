@@ -94,8 +94,11 @@ class V2Gliberty:
     back_to_max_soc: datetime
     in_boost_to_reach_min_soc: bool
     # When the boost to the minimum SoC was last sent, or last checked on.
-    # A boost that is not running this long after is sent again (see
-    # set_next_action): long enough for the charger and car to start.
+    # A boost that is not running is sent again by the first set_next_action
+    # at least this long after (long enough for the charger and car to start).
+    # With a charger at rest nothing else calls it, so that is the watchdog:
+    # in practice the boost goes again within a quarter of an hour. Enough
+    # for a battery a few percent under its minimum; no timer of its own.
     boost_checked_at: datetime = None
     BOOST_RECHECK_AFTER = timedelta(minutes=5)
 
@@ -259,8 +262,8 @@ class V2Gliberty:
 
     async def kick_off_v2g_liberty(self, v2g_args=None):
         """Show the settings in the UI and kickoff set_next_action"""
-        charge_mode = await self.hass.get_state("input_select.charge_mode")
         try:
+            charge_mode = await self.hass.get_state("input_select.charge_mode")
             if charge_mode == "Stop":
                 self.__log("Charge_mode == 'Stop' -> Setting EVSE client to in_active!")
                 await self.evse_client_app.set_inactive()
@@ -270,8 +273,8 @@ class V2Gliberty:
         finally:
             # Only now that the driver is (in)active as the charge mode asks:
             # until here set_next_action does nothing (see there). Also when
-            # that fails, so the app still acts on the next change instead of
-            # staying silent.
+            # reading the mode or (de)activating fails, so the app still acts
+            # on the next change instead of staying silent.
             self.has_kicked_off = True
 
         await self.hass.set_state(
