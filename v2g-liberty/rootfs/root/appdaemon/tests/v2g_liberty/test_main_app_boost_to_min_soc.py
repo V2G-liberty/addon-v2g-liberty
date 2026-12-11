@@ -22,6 +22,10 @@ state that still read charging), and the start-up case was not the first way
 in which the flag ended up standing over a charger at rest. Rather than close
 each way, the app looks: five minutes after the boost, a charger that neither
 charges nor discharges, while the fuse guard leaves room, gets it again.
+
+And when that does not help either, the user is told. The first time it is
+sent again catches a dropped command; a second time means something the app
+cannot fix, and the user had been told the car was charging.
 """
 
 import asyncio
@@ -339,3 +343,162 @@ async def test_zero_first_makes_the_quasar_write_the_boost_again(monkeypatch):
         (action, start),
         (setpoint, BOOST_W),
     ]
+
+
+# ── Telling the user ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+def stalled(at_rest):
+    """at_rest, with the notifier's clear_notification as it is: not async,
+    and a schedule request that brings nothing, for when the boost ends."""
+    at_rest.notifier.clear_notification = MagicMock()
+    at_rest.fm_client_app = MagicMock(fm_busy_getting_schedule=False)
+    at_rest.fm_client_app.get_new_schedule = AsyncMock(return_value=None)
+    return at_rest
+
+
+def _told(v2g):
+    """The tags of the notifications the user got, in order."""
+    return [call.kwargs["tag"] for call in v2g.notifier.notify_user.await_args_list]
+
+
+def _cleared(v2g):
+    """The tags of the notifications that were cleared, in order."""
+    return [
+        call.kwargs["tag"] for call in v2g.notifier.clear_notification.call_args_list
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_user_is_told_when_sending_it_again_does_not_help(stalled):
+    await _look(stalled, 0)
+    await _look(stalled, 5)  # sent again: a dropped command is caught here
+    assert _told(stalled) == ["battery_too_low"]
+
+    await _look(stalled, 10)  # sent again a second time: tell the user
+
+    assert _told(stalled) == ["battery_too_low", "boost_not_running"]
+    # "Charging until ..." is no longer true.
+    assert _cleared(stalled) == ["battery_too_low"]
+    notification = stalled.notifier.notify_user.await_args.kwargs
+    assert "(10%)" in notification["message"] and "17%" in notification["message"]
+    assert notification["send_to_all"] is True
+
+    # Once: it stays while the charger does not charge.
+    for minutes in (15, 20, 25):
+        await _look(stalled, minutes)
+    assert _told(stalled) == ["battery_too_low", "boost_not_running"]
+
+
+@pytest.mark.asyncio
+async def test_a_boost_that_gets_going_when_sent_again_tells_nothing(stalled):
+    await _look(stalled, 0)
+    await _look(stalled, 5)
+    stalled.evse_client_app.is_charging = AsyncMock(return_value=True)
+    for minutes in (10, 15, 20):
+        await _look(stalled, minutes)
+
+    assert _told(stalled) == ["battery_too_low"]
+    # Nothing to clear either: a running boost does not reach the phones.
+    assert _cleared(stalled) == []
+
+
+@pytest.mark.asyncio
+async def test_a_charger_that_charges_after_the_user_was_told_clears_it(stalled):
+    for minutes in (0, 5, 10):
+        await _look(stalled, minutes)
+    assert _told(stalled) == ["battery_too_low", "boost_not_running"]
+
+    stalled.evse_client_app.is_charging = AsyncMock(return_value=True)
+    for minutes in (15, 20, 25):
+        await _look(stalled, minutes)
+
+    # Once, at the first check that finds it charging.
+    assert _cleared(stalled) == ["battery_too_low", "boost_not_running"]
+
+
+@pytest.mark.asyncio
+async def test_a_charge_in_between_starts_the_count_again(stalled):
+    await _look(stalled, 0)
+    await _look(stalled, 5)  # 1
+    stalled.evse_client_app.is_charging = AsyncMock(return_value=True)
+    await _look(stalled, 10)  # charging: back to 0
+    stalled.evse_client_app.is_charging = AsyncMock(return_value=False)
+    await _look(stalled, 15)  # 1
+    assert _told(stalled) == ["battery_too_low"]
+
+    await _look(stalled, 20)  # 2
+    assert _told(stalled) == ["battery_too_low", "boost_not_running"]
+
+
+@pytest.mark.asyncio
+async def test_a_new_boost_starts_the_count_again(stalled):
+    await _look(stalled, 0)
+    await _look(stalled, 5)  # 1
+    stalled.electric_vehicle.soc = 17  # the minimum: this boost ends
+    await _look(stalled, 6)
+    stalled.electric_vehicle.soc = 16  # below it again: a new boost
+    await _look(stalled, 7)
+    await _look(stalled, 12)  # 1 for this boost, not 2
+
+    assert _told(stalled) == ["battery_too_low", "battery_too_low"]
+
+
+@pytest.mark.asyncio
+async def test_no_room_on_the_connection_tells_nothing(stalled):
+    """Standing still is right then; see the test above with the same name."""
+    stalled.fuse_guard = MagicMock(charge_limit_w=0)
+    stalled.fuse_guard.clip = AsyncMock(
+        side_effect=lambda power_w, source="": SimpleNamespace(allowed_w=0)
+    )
+    for minutes in (0, 5, 10, 15, 30):
+        await _look(stalled, minutes)
+
+    assert _told(stalled) == ["battery_too_low"]
+
+
+@pytest.mark.asyncio
+async def test_reaching_the_minimum_clears_it(stalled):
+    for minutes in (0, 5, 10):
+        await _look(stalled, minutes)
+    stalled.electric_vehicle.soc = 17
+    await _look(stalled, 15)
+
+    assert _cleared(stalled) == ["battery_too_low", "boost_not_running"]
+
+
+@pytest.mark.asyncio
+async def test_unplugging_clears_it(stalled):
+    stalled._V2Gliberty__cancel_charging_timers = AsyncMock()
+    stalled._V2Gliberty__clear_all_soc_chart_lines = AsyncMock()
+
+    await stalled._V2Gliberty__handle_car_disconnect()
+
+    assert "boost_not_running" in _cleared(stalled)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("new_mode", ["Stop", "Max boost now", "Max discharge now"])
+async def test_leaving_automatic_clears_it(stalled, new_mode):
+    """The app stops trying, so "keeps trying" is no longer true; for instance
+    when the user answers the notification by pressing Stop."""
+    with (
+        patch.object(stalled, "set_next_action", AsyncMock()),
+        patch.object(stalled, "_V2Gliberty__clear_all_soc_chart_lines", AsyncMock()),
+        patch.object(stalled, "_V2Gliberty__cancel_charging_timers", AsyncMock()),
+        patch.object(stalled, "_V2Gliberty__reset_no_new_schedule", AsyncMock()),
+    ):
+        await stalled._V2Gliberty__handle_charge_mode_change(
+            None, None, {"state": "Automatic"}, {"state": new_mode}, {}
+        )
+
+    assert _cleared(stalled) == ["boost_not_running"]
+
+
+@pytest.mark.asyncio
+async def test_disconnecting_the_charger_from_the_ui_clears_it(stalled):
+    with patch.object(stalled, "_V2Gliberty__reset_no_new_schedule", AsyncMock()):
+        await stalled._V2Gliberty__disconnect_charger()
+
+    assert "boost_not_running" in _cleared(stalled)
