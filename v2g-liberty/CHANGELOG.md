@@ -5,6 +5,7 @@
 ### Added
 
 - 🚀 FEAT: Generic Dutch contract: markup and VAT count in the schedule from 2027 (#561, #562)
+- 🚀 FEAT: A notification when the charger does not charge a car below its minimum SoC (#567)
 
 ### Fixed
 
