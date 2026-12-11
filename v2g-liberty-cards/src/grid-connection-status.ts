@@ -18,12 +18,13 @@ export type SensorStatus =
   | 'waiting' // selected, nothing reported yet
   | 'not_set' // no entity selected
   | 'wrong_type' // unit / device class does not fit the role
-  | 'stale' // reported nothing for a long time
+  | 'stale' // stuck at a value other than 0 for a long time
   | 'unmonitored'; // selected, but nothing watches it (meter readings)
 
 export type SensorRole = 'power' | 'meter_reading';
 
-/** How long without a state change before a power sensor counts as stale. */
+/** How long without a state change before a power sensor that is not at
+ *  0 W counts as stale. */
 export const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -79,6 +80,12 @@ export function statusOf(
   if (stateObj.state === 'unknown' || stateObj.state === 'unavailable') {
     return 'waiting';
   }
+
+  // Standing still at 0 W is normal: no export at night, in winter or on a
+  // phase without solar panels, no import on a phase that exports all day.
+  // Home Assistant only moves last_changed when the value changes, so such a
+  // sensor would count as stale after a day while it reports fine.
+  if (parseFloat(stateObj.state) === 0) return 'ok';
 
   const changed = new Date(stateObj.last_changed).getTime();
   if (Number.isFinite(changed) && Date.now() - changed > STALE_AFTER_MS) {
