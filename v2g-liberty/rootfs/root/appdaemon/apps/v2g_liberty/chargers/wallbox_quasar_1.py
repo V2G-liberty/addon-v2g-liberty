@@ -468,11 +468,18 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             self._log("Client not initialised, aborting", level="WARNING")
             return
         self._log("made inactive")
-        # Lowered before the awaits: a set_active that lands during the stop
-        # wins, and a command still on its way is refused instead of landing
-        # behind the stop. The stop itself does not ask for the flag.
+        # Lowered before the awaits: a command still on its way is refused
+        # instead of landing behind the stop. The stop is written out here,
+        # not via stop_charging(), so that after each await a set_active
+        # that landed meanwhile can take over: the rest of this stop must
+        # not land behind its commands.
         self._am_i_active = False
-        await self.stop_charging()
+        await self._set_charger_action("stop", reason="set_inactive")
+        if self._am_i_active:
+            return
+        await self._set_charge_power(charge_power=0, source="set_inactive")
+        if self._am_i_active:
+            return
         await self._set_charger_control("give")
 
     async def set_active(self):
@@ -481,11 +488,17 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             self._log("Client not initialised, aborting", level="WARNING")
             return
         self._log("activated")
-        # Raised before the awaits: a set_inactive that lands meanwhile wins.
+        # Raised before the awaits, and checked after each one that is
+        # followed by a write: a set_inactive that lands meanwhile takes
+        # over, and the rest of this must not land behind its stop.
         self._am_i_active = True
         # A manual switch back to Automatic is a recovery too.
         await self._recovery_probe.cancel()
+        if not self._am_i_active:
+            return
         await self._set_charger_control("take")
+        if not self._am_i_active:
+            return
         await self._get_car_soc(do_not_use_cache=True)
         await self._get_and_process_registers(self.CHARGER_POLLING_ENTITIES)
         # A fault the charger still reports is no change, so the state's change
