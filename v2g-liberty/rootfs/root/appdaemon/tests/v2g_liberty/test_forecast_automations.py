@@ -68,6 +68,7 @@ class FakeClient:
         self.next_id = 900
         self.fail_on_sensor = None
         self.list_error = None
+        self.lookup_error = None
 
     async def get_automations(self, asset_id, include_child_assets=True):
         if self.list_error:
@@ -97,6 +98,8 @@ class FakeClient:
     async def request(self, uri, method, params=None):
         assert (uri, method) == ("assets/public", "GET")
         assert "generic_asset_type" in params["fields"]
+        if self.lookup_error:
+            raise self.lookup_error
         return self.public, 200
 
 
@@ -196,8 +199,9 @@ async def test_other_kinds_of_automation_do_not_count():
     [
         ((MARKET,), HOME),  # no weather station at all
         ((UTRECHT, ANTWERP), (None, None)),  # no home location in HA
+        ((UTRECHT, ANTWERP), (59.91, 10.75)),  # Oslo: Utrecht is ~900 km away
     ],
-    ids=["no-station", "no-location"],
+    ids=["no-station", "no-location", "too-far"],
 )
 @pytest.mark.asyncio
 async def test_without_a_station_the_panel_forecast_goes_without_irradiance(
@@ -207,6 +211,47 @@ async def test_without_a_station_the_panel_forecast_goes_without_irradiance(
     await ensure(client, [panel(179, 512, "SolarEdge (set 2)")], location)
 
     assert [a["config"] for a in client.created] == [None]
+
+
+@pytest.mark.asyncio
+async def test_all_of_the_netherlands_is_within_reach_of_a_station():
+    client = FakeClient()
+    # Delfzijl, the farthest from Utrecht and Antwerp: ~185 km.
+    await ensure(client, [panel(179, 512, "SolarEdge (set 2)")], (53.33, 6.92))
+
+    assert [a["config"] for a in client.created] == [{"future-regressors": [20]}]
+
+
+@pytest.mark.parametrize(
+    "error, public",
+    [
+        (TimeoutError("no answer"), (UTRECHT, ANTWERP)),
+        (None, None),  # an empty answer is no "no station"
+    ],
+    ids=["request-fails", "empty-answer"],
+)
+@pytest.mark.asyncio
+async def test_a_failed_station_lookup_postpones_the_new_panel_forecasts(error, public):
+    # The regressor cannot be added later, so creating it now without one
+    # would leave the panel without irradiance for good.
+    client = FakeClient(automations=[existing(90, 184, 531, active=False)])
+    client.public = public
+    client.lookup_error = error
+    log = await ensure(
+        client,
+        house(583)
+        + [panel(179, 512, "SolarEdge (set 2)"), panel(184, 531, "SMA (set1)")],
+    )
+
+    # The house goes on; a returning panel needs no lookup to be switched on.
+    assert [a["parameters"]["sensor"] for a in client.created] == [583]
+    assert client.updated == [(184, 90, {"active": True})]
+    assert len(warnings(log)) == 1
+    assert "next run" in warnings(log)[0]
+    log.assert_called_with(
+        "Forecasting automations for 3 sensors: 1 created, "
+        "1 switched back on, 0 already there, 1 postponed."
+    )
 
 
 @pytest.mark.asyncio

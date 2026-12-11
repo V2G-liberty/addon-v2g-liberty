@@ -34,6 +34,7 @@ def instance(monkeypatch):
     monkeypatch.setattr(c, "HA_LONGITUDE", 5.0)
     obj = object.__new__(V2GLibertyGlobals)
     obj._V2GLibertyGlobals__log = Mock()
+    obj._forecast_switch_offs = []
     obj.fm_client_app = MagicMock()
     return obj
 
@@ -128,3 +129,64 @@ async def test_a_removed_panel_has_its_forecast_switched_off(instance, monkeypat
 
     switch_off.assert_awaited_once()
     assert switch_off.await_args.args[1:4] == (178, 512, "SolarEdge")
+
+
+@pytest.mark.asyncio
+async def test_a_panel_removed_during_a_run_is_switched_off_after_it(
+    instance, monkeypatch
+):
+    # The run may create the panel's automation after the removal; switching
+    # off at the same time would find nothing and leave that one running.
+    opt_in(monkeypatch, True)
+    release = asyncio.Event()
+    order = []
+
+    async def slow_ensure(*args):
+        order.append("ensure")
+        await release.wait()
+
+    async def switch_off(*args):
+        order.append("switch off")
+
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", slow_ensure)
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
+        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
+    )
+    await settle()
+    assert order == ["ensure"]
+
+    release.set()
+    await settle()
+
+    assert order == ["ensure", "switch off"]
+    assert instance._forecast_automations_running is False
+
+
+@pytest.mark.asyncio
+async def test_a_panel_removed_and_added_again_ends_up_switched_on(
+    instance, monkeypatch
+):
+    opt_in(monkeypatch, True)
+    order = []
+
+    async def ensure(*args):
+        order.append("ensure")
+
+    async def switch_off(*args):
+        order.append("switch off")
+
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+
+    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
+        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
+    )
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+
+    # Switching off first, so the ensure switches the panel's one back on.
+    assert order == ["switch off", "ensure"]

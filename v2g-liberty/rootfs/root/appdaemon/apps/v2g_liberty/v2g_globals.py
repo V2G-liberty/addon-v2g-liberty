@@ -366,7 +366,8 @@ class V2GLibertyGlobals:
     _grid_prov_in_flight: bool = False
     # Forecasting automations (with the reaction opt-in only): one run at a
     # time, in the background. A request while one runs is remembered and
-    # done once that run ends, so a panel saved meanwhile is not missed.
+    # done once that run ends, so a panel saved or removed meanwhile is not
+    # missed. The panels to switch off are in _forecast_switch_offs.
     _forecast_automations_running: bool = False
     _forecast_automations_wanted: bool = False
 
@@ -376,6 +377,9 @@ class V2GLibertyGlobals:
         self.event_bus = event_bus
         self.__log = get_class_method_logger(module_name="v2g_globals")
         self.v2g_settings = SettingsManager(log=self.__log)
+        # (sensor id, label) of removed panels whose forecasting automation
+        # is still to be switched off.
+        self._forecast_switch_offs: list[tuple[int, str]] = []
 
         # VAT/markup settings for data import (only used for nl_generic provider)
         self.use_vat_and_markup: bool = False
@@ -1685,36 +1689,14 @@ class V2GLibertyGlobals:
 
     def __ensure_forecast_automations_soon(self):
         """Give the house and the panels their forecasting automations in
-        FlexMeasures, in the background, with the reaction opt-in only.
-
-        No await before the run is claimed, so calls close together start
-        one run; a call during a run makes it go round once more.
-        """
+        FlexMeasures, in the background, with the reaction opt-in only."""
         # Late import: fm_client imports this module.
         from .fm_client import reaction_opt_in_on
 
         if not reaction_opt_in_on():
             return
         self._forecast_automations_wanted = True
-        if self._forecast_automations_running:
-            return
-        self._forecast_automations_running = True
-        asyncio.ensure_future(self.__run_forecast_automations())
-
-    async def __run_forecast_automations(self):
-        try:
-            while self._forecast_automations_wanted:
-                self._forecast_automations_wanted = False
-                await ensure_forecast_automations(
-                    self.fm_client_app.client,
-                    c.FM_MAINS_CONNECTION_ASSET_ID,
-                    self.__forecast_targets(),
-                    c.HA_LATITUDE,
-                    c.HA_LONGITUDE,
-                    self.__log,
-                )
-        finally:
-            self._forecast_automations_running = False
+        self.__start_forecast_automations_run()
 
     def __switch_off_forecast_automation_soon(self, panel: dict):
         """Switch off a removed panel's forecasting automation, in the
@@ -1723,15 +1705,49 @@ class V2GLibertyGlobals:
 
         if not reaction_opt_in_on() or panel.get("fm_sensor_id") is None:
             return
-        asyncio.ensure_future(
-            deactivate_forecast_automation(
-                self.fm_client_app.client,
-                c.FM_MAINS_CONNECTION_ASSET_ID,
-                panel["fm_sensor_id"],
-                panel.get("name") or "",
-                self.__log,
-            )
+        self._forecast_switch_offs.append(
+            (panel["fm_sensor_id"], panel.get("name") or "")
         )
+        self.__start_forecast_automations_run()
+
+    def __start_forecast_automations_run(self):
+        """No await before the run is claimed, so calls close together start
+        one run; a call during a run makes it go round once more."""
+        if self._forecast_automations_running:
+            return
+        self._forecast_automations_running = True
+        asyncio.ensure_future(self.__run_forecast_automations())
+
+    async def __run_forecast_automations(self):
+        """Switching off and creating in one run, switching off first.
+
+        In one run, a panel removed while its automation is being created is
+        switched off in the next round, after the creation. Switching off
+        first also means a panel removed and added again ends up switched on.
+        """
+        try:
+            while self._forecast_switch_offs or self._forecast_automations_wanted:
+                while self._forecast_switch_offs:
+                    sensor_id, label = self._forecast_switch_offs.pop(0)
+                    await deactivate_forecast_automation(
+                        self.fm_client_app.client,
+                        c.FM_MAINS_CONNECTION_ASSET_ID,
+                        sensor_id,
+                        label,
+                        self.__log,
+                    )
+                if self._forecast_automations_wanted:
+                    self._forecast_automations_wanted = False
+                    await ensure_forecast_automations(
+                        self.fm_client_app.client,
+                        c.FM_MAINS_CONNECTION_ASSET_ID,
+                        self.__forecast_targets(),
+                        c.HA_LATITUDE,
+                        c.HA_LONGITUDE,
+                        self.__log,
+                    )
+        finally:
+            self._forecast_automations_running = False
 
     async def __on_fm_connection_status(self, state):
         """Self-heal grid provisioning when FlexMeasures becomes reachable.

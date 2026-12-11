@@ -17,8 +17,13 @@ What it never does:
 - touch an automation that already forecasts a sensor (one Seita made by
   hand stays as it is), except to switch a panel's back on when the panel
   returns, since the app switched it off;
+- create a panel's automation while the weather station lookup failed: its
+  regressor cannot be added later, so the panel waits for the next run;
 - let a failure stop anything else: a server without automations, a refusal
   or no connection is logged, and the app carries on.
+
+Switching the reaction opt-in off leaves the automations as they are: they
+keep running on the server.
 """
 
 import math
@@ -33,6 +38,10 @@ WEATHER_STATION_TYPE = "weather station"
 IRRADIANCE_SENSOR_NAME = "irradiance"
 PUBLIC_ASSET_FIELDS = "id|name|generic_asset_type|latitude|longitude|sensors"
 EARTH_RADIUS_KM = 6371.0
+# Beyond this the station's irradiance says too little about the home's.
+# With the stations in Utrecht and Antwerp, 200 km still covers all of the
+# Netherlands (Delfzijl is ~185 km away) and of Belgium's north.
+IRRADIANCE_MAX_DISTANCE_KM = 200.0
 
 
 @dataclass(frozen=True)
@@ -88,7 +97,7 @@ def nearest_irradiance_sensor(
 
     Found by asset type and sensor name, never by id: ids differ per server.
     A station without coordinates or without such a sensor is passed over.
-    There is no maximum distance.
+    The maximum distance is up to the caller.
     """
     best = None
     for asset in public_assets or []:
@@ -151,27 +160,31 @@ async def find_irradiance_sensor(
 ) -> IrradianceSensor | None:
     """Look up the nearest weather station's irradiance sensor among the
     public assets. None without a home location, without a station, or when
-    the lookup fails; the panels' automations then go without a regressor."""
+    the nearest one is too far away; the panels' automations then go without
+    a regressor. A failed lookup raises, so the caller can try again later."""
     if latitude is None or longitude is None:
         log("No home location in Home Assistant: PV forecasts without irradiance.")
         return None
-    try:
-        assets, _ = await client.request(
-            uri="assets/public", method="GET", params={"fields": PUBLIC_ASSET_FIELDS}
-        )
-    except Exception as e:
-        log(f"Looking up a weather station failed: {e}", level="WARNING")
-        return None
-    found = nearest_irradiance_sensor(
-        assets if isinstance(assets, list) else [], latitude, longitude
+    assets, _ = await client.request(
+        uri="assets/public", method="GET", params={"fields": PUBLIC_ASSET_FIELDS}
     )
+    if not isinstance(assets, list):
+        raise TypeError(f"the public assets came as {type(assets).__name__}")
+    found = nearest_irradiance_sensor(assets, latitude, longitude)
     if found is None:
         log("No public weather station with irradiance: PV forecasts without it.")
-    else:
+        return None
+    if found.distance_km > IRRADIANCE_MAX_DISTANCE_KM:
         log(
-            f"Irradiance for the PV forecasts: '{found.station}' "
-            f"(sensor {found.sensor_id}), {found.distance_km:.0f} km away."
+            f"The nearest weather station with irradiance, '{found.station}', is "
+            f"{found.distance_km:.0f} km away, more than "
+            f"{IRRADIANCE_MAX_DISTANCE_KM:.0f} km: PV forecasts without it."
         )
+        return None
+    log(
+        f"Irradiance for the PV forecasts: '{found.station}' "
+        f"(sensor {found.sensor_id}), {found.distance_km:.0f} km away."
+    )
     return found
 
 
@@ -196,12 +209,24 @@ async def ensure_forecast_automations(
         return
 
     irradiance = None
+    lookup_failed = False
     if any(t.solar and t.sensor_id not in by_sensor for t in targets):
-        irradiance = await find_irradiance_sensor(client, latitude, longitude, log)
+        try:
+            irradiance = await find_irradiance_sensor(client, latitude, longitude, log)
+        except Exception as e:
+            lookup_failed = True
+            log(
+                f"Looking up a weather station failed, new PV forecasting "
+                f"automations wait for the next run: {e}",
+                level="WARNING",
+            )
 
-    created = switched_on = failed = 0
+    created = switched_on = failed = postponed = 0
     for target in targets:
         existing = by_sensor.get(target.sensor_id)
+        if existing is None and target.solar and lookup_failed:
+            postponed += 1
+            continue
         try:
             if existing is None:
                 await _create(client, target, irradiance, log)
@@ -223,10 +248,11 @@ async def ensure_forecast_automations(
                 level="WARNING",
             )
     # One line also when nothing changed, so the log shows the check ran.
-    there = len(targets) - created - switched_on - failed
+    there = len(targets) - created - switched_on - failed - postponed
     log(
         f"Forecasting automations for {len(targets)} sensors: {created} created, "
         f"{switched_on} switched back on, {there} already there"
+        f"{f', {postponed} postponed' if postponed else ''}"
         f"{f', {failed} failed' if failed else ''}."
     )
 
@@ -249,6 +275,8 @@ async def _create(client, target: ForecastTarget, irradiance, log: Callable) -> 
         f"cron '{cron_for(target.sensor_id)}'"
         f"{f', irradiance sensor {irradiance.sensor_id}' if config else ''}."
     )
+    # The client logs these too, but on its own logger, which does not
+    # reach the app's log.
     for warning in result.get("warnings") or []:
         log(f"FlexMeasures warns on that automation: {warning}", level="WARNING")
 
