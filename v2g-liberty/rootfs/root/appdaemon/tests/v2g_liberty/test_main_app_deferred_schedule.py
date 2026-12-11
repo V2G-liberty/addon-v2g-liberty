@@ -40,6 +40,7 @@ def v2g(monkeypatch):
     app.unknown_car_ev_id = None
     app.calendar_targets = []
     app.timer_handle_set_next_action = None
+    app.has_kicked_off = True
     app.evse_client_app = AsyncMock()
     app.evse_client_app.is_car_connected = AsyncMock(return_value=True)
     app.evse_client_app.try_get_new_soc_in_process = False

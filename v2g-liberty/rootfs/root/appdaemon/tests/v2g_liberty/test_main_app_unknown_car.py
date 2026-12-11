@@ -47,6 +47,7 @@ def v2g(monkeypatch):
     instance = V2Gliberty(hass=hass, event_bus=MagicMock(), notifier=notifier)
     instance.v2g_settings = FakeSettings()
     instance.unknown_car_ev_id = None
+    instance.has_kicked_off = True
     instance._V2Gliberty__set_charge_mode_in_ui = AsyncMock()
     return instance
 

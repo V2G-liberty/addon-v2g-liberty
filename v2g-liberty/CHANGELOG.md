@@ -14,6 +14,8 @@
 - 🪲 BUG: A grid or solar sensor that appeared after start-up was read as kW (#524)
 - 🪲 BUG: A setpoint that failed to reach the charger was not sent again (#554)
 - 🪲 BUG: After a restart the settings cards sometimes could not reach V2G Liberty (#557)
+- 🪲 BUG: After a restart a car below its minimum SoC was not charged and got no schedule (#564)
+- 🪲 BUG: A boost to the minimum SoC that does not get the car charging is sent again (#564)
 
 ### Removed
 
