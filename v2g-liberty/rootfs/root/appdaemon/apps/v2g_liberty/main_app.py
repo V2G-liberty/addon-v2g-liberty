@@ -93,6 +93,11 @@ class V2Gliberty:
     # below this value. It is dependent on the user setting for allowed duration above max soc.
     back_to_max_soc: datetime
     in_boost_to_reach_min_soc: bool
+    # When the boost to the minimum SoC was last sent, or last checked on.
+    # A boost that is not running this long after is sent again (see
+    # set_next_action): long enough for the charger and car to start.
+    boost_checked_at: datetime = None
+    BOOST_RECHECK_AFTER = timedelta(minutes=5)
 
     # To determine if a new notification for 'unreachable target' should be sent.
     last_soonest_target_date: datetime
@@ -379,6 +384,7 @@ class V2Gliberty:
                 # The flag goes up before the awaits: a schedule that acquires
                 # the timer lock after this point must see it and stand down.
                 self.in_boost_to_reach_min_soc = True
+                self.boost_checked_at = now
                 await self.__cancel_charging_timers()
                 await self.__start_max_charge_now()
 
@@ -425,6 +431,31 @@ class V2Gliberty:
                     send_to_all=True,
                     ttl=minutes_to_reach_min_soc * 60,
                 )
+                return
+
+            if (
+                soc < c.CAR_MIN_SOC_IN_PERCENT
+                and self.in_boost_to_reach_min_soc
+                and await self.__boost_is_not_running(now)
+            ):
+                # The boost went out but the charger does not charge. The
+                # driver can drop a command without saying so: refused while
+                # inactive, or a 'start' skipped because the state it last
+                # polled still read charging. Its flag keeps the boost from
+                # starting again and the schedule from being asked for, so
+                # without this the car stays below its minimum.
+                self.__log(
+                    f"Boost to the minimum SoC is not running (SoC {soc}%), "
+                    "sending it again.",
+                    level="WARNING",
+                )
+                # 0 W first: the driver skips a setpoint it believes it holds
+                # and a 'start' while its state reads charging, so the boost
+                # alone could be dropped again.
+                await self.__set_charge_power(
+                    {"charge_power": 0, "source": "boost to min SoC not running"}
+                )
+                await self.__start_max_charge_now()
                 return
 
             if soc >= c.CAR_MIN_SOC_IN_PERCENT and self.in_boost_to_reach_min_soc:
@@ -2072,6 +2103,29 @@ class V2Gliberty:
                 "source": "__start_max_charge_now",
             }
         )
+
+    async def __boost_is_not_running(self, now: datetime) -> bool:
+        """Whether the boost to the minimum SoC, sent or checked on at least
+        BOOST_RECHECK_AFTER ago, has the charger standing still while the fuse
+        guard lets it charge. Checks at most once per BOOST_RECHECK_AFTER."""
+        if (
+            self.boost_checked_at is not None
+            and now - self.boost_checked_at < self.BOOST_RECHECK_AFTER
+        ):
+            return False
+        if self.fuse_guard is not None and self.fuse_guard.charge_limit_w <= 0:
+            # No room on the connection: standing still is right, and the fuse
+            # guard re-applies the boost once the room returns.
+            return False
+        # Claimed before the awaits (reading the state can wait on the
+        # charger): a concurrent call must not check, and send, as well.
+        self.boost_checked_at = now
+        if await self.evse_client_app.is_charging():
+            return False
+        # A discharge is the fail-safe's to stop, further on in set_next_action.
+        # Sent again here, the boost would be stopped by it straight away: the
+        # state it reads is the one polled before this boost went out.
+        return not await self.evse_client_app.is_discharging()
 
     ######################################################################
     #              PRIVATE METHODS FOR CALENDAR RESERVATIONS             #
