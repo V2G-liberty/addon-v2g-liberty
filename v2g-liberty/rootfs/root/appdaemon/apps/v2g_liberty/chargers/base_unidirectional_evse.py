@@ -197,7 +197,12 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
         return is_connected
 
     async def stop_charging(self):
-        """Stop charging if it is in process and set charge power to 0."""
+        """Stop charging if it is in process and set charge power to 0.
+
+        The drivers' set_inactive writes the same stop out itself, to check
+        between the writes whether a set_active took over: a change to how a
+        stop works belongs there too.
+        """
         if not self._am_i_active:
             self._log(
                 "called while _am_i_active == False. Not blocking call to make stop reliable."
