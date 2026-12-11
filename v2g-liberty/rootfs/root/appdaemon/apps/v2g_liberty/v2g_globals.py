@@ -10,6 +10,11 @@ from zoneinfo import ZoneInfo
 from appdaemon.plugins.hass.hassapi import Hass
 
 from .fm_historical_importer import clear_import_flag, run_historical_import
+from .forecast_automations import (
+    ForecastTarget,
+    deactivate_forecast_automation,
+    ensure_forecast_automations,
+)
 from .notifier_util import Notifier
 from . import constants as c
 from .log_wrapper import get_class_method_logger
@@ -359,6 +364,11 @@ class V2GLibertyGlobals:
     # success/fm_error to the UI before the frontend gives up.
     _FM_PROVISION_TIMEOUT: int = 45
     _grid_prov_in_flight: bool = False
+    # Forecasting automations (with the reaction opt-in only): one run at a
+    # time, in the background. A request while one runs is remembered and
+    # done once that run ends, so a panel saved meanwhile is not missed.
+    _forecast_automations_running: bool = False
+    _forecast_automations_wanted: bool = False
 
     def __init__(self, hass: Hass, notifier: Notifier, event_bus=None):
         self.hass = hass
@@ -383,6 +393,8 @@ class V2GLibertyGlobals:
 
         # For footer of notifications
         c.HA_NAME = config["location_name"]
+        c.HA_LATITUDE = config.get("latitude")
+        c.HA_LONGITUDE = config.get("longitude")
         # The currency is dictated by the energy provider so it is not retrieved from config here.
         self.__log(f"initialize | {c.HA_NAME=}, {c.TZ=}, local_now: {get_local_now()}.")
 
@@ -1326,6 +1338,7 @@ class V2GLibertyGlobals:
 
         self.v2g_settings.store_object("solar_panels", panels)
         self.__initialise_solar_panel_settings()
+        self.__ensure_forecast_automations_soon()
         self.hass.fire_event("save_solar_panel.result", solar_panels=c.SOLAR_PANELS)
 
     async def __provision_solar_panel_assets(self, panel: dict) -> None:
@@ -1454,6 +1467,7 @@ class V2GLibertyGlobals:
 
         self.v2g_settings.store_object("solar_panels", new_panels)
         self.__initialise_solar_panel_settings()
+        self.__switch_off_forecast_automation_soon(deleted)
         self.hass.fire_event("delete_solar_panel.result", solar_panels=c.SOLAR_PANELS)
 
     async def __detect_grid_entities(self, event, data, kwargs):
@@ -1616,6 +1630,9 @@ class V2GLibertyGlobals:
         # The flex-context is built before provisioning at start-up; rebuild it
         # so the next schedule request carries the aggregate sensors.
         await self.__set_fm_optimisation_context()
+        # Only now do the Residential Load sensors exist (the panels' exist
+        # since they were saved), so their forecasts can be set up.
+        self.__ensure_forecast_automations_soon()
 
     async def __provision_grid_assets_best_effort(self):
         """Provision FM grid assets in the background (startup / FM reconnect).
@@ -1644,6 +1661,77 @@ class V2GLibertyGlobals:
         # FlexMeasures meanwhile, is brought in line without a save.
         if c.GRID_CONSUMPTION_ENTITIES:
             await self.__write_charger_phase_to_fm()
+
+    # ── Forecasting automations (reaction opt-in only) ─────────────────
+
+    def __forecast_targets(self) -> list[ForecastTarget]:
+        """The house's Residential Load per phase and every provisioned panel."""
+        targets = [
+            ForecastTarget(
+                c.FM_MAINS_CONNECTION_ASSET_ID,
+                sensor_id,
+                f"Residential Load L{phase}",
+                solar=False,
+            )
+            for phase, sensor_id in sorted(c.FM_RESIDENTIAL_LOAD_SENSOR_IDS.items())
+            if sensor_id
+        ]
+        for panel in c.SOLAR_PANELS:
+            asset_id, sensor_id = panel.get("fm_asset_id"), panel.get("fm_sensor_id")
+            if asset_id and sensor_id:
+                label = panel.get("name") or f"Solar panel {sensor_id}"
+                targets.append(ForecastTarget(asset_id, sensor_id, label, solar=True))
+        return targets
+
+    def __ensure_forecast_automations_soon(self):
+        """Give the house and the panels their forecasting automations in
+        FlexMeasures, in the background, with the reaction opt-in only.
+
+        No await before the run is claimed, so calls close together start
+        one run; a call during a run makes it go round once more.
+        """
+        # Late import: fm_client imports this module.
+        from .fm_client import reaction_opt_in_on
+
+        if not reaction_opt_in_on():
+            return
+        self._forecast_automations_wanted = True
+        if self._forecast_automations_running:
+            return
+        self._forecast_automations_running = True
+        asyncio.ensure_future(self.__run_forecast_automations())
+
+    async def __run_forecast_automations(self):
+        try:
+            while self._forecast_automations_wanted:
+                self._forecast_automations_wanted = False
+                await ensure_forecast_automations(
+                    self.fm_client_app.client,
+                    c.FM_MAINS_CONNECTION_ASSET_ID,
+                    self.__forecast_targets(),
+                    c.HA_LATITUDE,
+                    c.HA_LONGITUDE,
+                    self.__log,
+                )
+        finally:
+            self._forecast_automations_running = False
+
+    def __switch_off_forecast_automation_soon(self, panel: dict):
+        """Switch off a removed panel's forecasting automation, in the
+        background, with the reaction opt-in only."""
+        from .fm_client import reaction_opt_in_on
+
+        if not reaction_opt_in_on() or panel.get("fm_sensor_id") is None:
+            return
+        asyncio.ensure_future(
+            deactivate_forecast_automation(
+                self.fm_client_app.client,
+                c.FM_MAINS_CONNECTION_ASSET_ID,
+                panel["fm_sensor_id"],
+                panel.get("name") or "",
+                self.__log,
+            )
+        )
 
     async def __on_fm_connection_status(self, state):
         """Self-heal grid provisioning when FlexMeasures becomes reachable.

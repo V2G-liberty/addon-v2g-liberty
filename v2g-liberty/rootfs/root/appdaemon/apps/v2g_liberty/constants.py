@@ -17,6 +17,11 @@ TZ = ""
 # FSC: Only used in v2g_liberty module, move there.
 HA_NAME: str = ""
 
+# The home location from Home Assistant's configuration, None when not set.
+# Used to find the nearest weather station for the PV forecasts.
+HA_LATITUDE: float | None = None
+HA_LONGITUDE: float | None = None
+
 ADMIN_MOBILE_NAME: str = ""
 ADMIN_MOBILE_PLATFORM: str = ""
 
