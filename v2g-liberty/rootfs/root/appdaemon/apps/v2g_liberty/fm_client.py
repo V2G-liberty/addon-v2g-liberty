@@ -74,6 +74,9 @@ TEST_REACTION_OPT_IN_FILES = ("/config/fm_reaction_optin", "/data/fm_reaction_op
 # The charger's minimum power in its operation modes: the contract's value;
 # the Quasar's floor is 6 A, about 1380 W.
 REACTION_MIN_POWER_W = 1400
+# For the site capacity: the connection's phases times its amperes per phase
+# at this voltage, as Seita proposed.
+NOMINAL_VOLTAGE_V = 230
 
 
 def _test_file(candidates) -> Path | None:
@@ -130,7 +133,16 @@ def reaction_opt_in_context() -> dict:
     aggregate it writes covers the whole site, not only the car. That is
     what the design asks (the reference is the uncontrolled power the plan
     is balanced against), but it means the opt-in changes the plan as well
-    as the reference."""
+    as the reference.
+
+    With the house goes ``site-power-capacity``: the connection's phases
+    times its amperes per phase at 230 V, 3 x 25 A making "17250 W". Without
+    it the planner does not know the connection's limit at all. With
+    ``relax-capacity-constraints`` it is a limit with a breach price.
+    FlexMeasures plans the connection as a whole, so each phase stays the
+    fuse guard's. Sent with the house because the grid connection is then
+    provisioned, so its phases and amperes are the user's, not the
+    defaults."""
     if _test_file(TEST_REACTION_OPT_IN_FILES) is None:
         return {}
     consumption = [
@@ -148,6 +160,16 @@ def reaction_opt_in_context() -> dict:
     context = {"inflexible-consumption": consumption}
     if production:
         context["inflexible-production"] = production
+    phases, amperes = c.GRID_PHASES, c.GRID_CAPACITY_PER_PHASE
+    # A value FlexMeasures cannot read would refuse the whole request.
+    if (
+        isinstance(phases, int)
+        and isinstance(amperes, (int, float))
+        and phases > 0
+        and amperes > 0
+    ):
+        watts = round(phases * amperes * NOMINAL_VOLTAGE_V)
+        context["site-power-capacity"] = f"{watts} W"
     return context
 
 
@@ -1410,7 +1432,8 @@ class FMClient(AsyncIOEventEmitter):
             self.__log(
                 "flex_context inflexible sensors: consumption "
                 f"{opt_in_context.get('inflexible-consumption', [])}, production "
-                f"{opt_in_context.get('inflexible-production', [])}."
+                f"{opt_in_context.get('inflexible-production', [])}; site capacity "
+                f"{opt_in_context.get('site-power-capacity')}."
             )
         consumption_price = await self._nl_generic_consumption_price(rounded_now)
         if consumption_price is not None:

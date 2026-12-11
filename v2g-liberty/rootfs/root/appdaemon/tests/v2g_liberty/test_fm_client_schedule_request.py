@@ -342,7 +342,11 @@ async def test_the_trigger_sends_none_of_the_opt_in_fields(fm, monkeypatch, tmp_
     for key in ("react", "operation-modes"):
         assert key in device
         assert key not in sent["flex_model"]
-    for key in ("inflexible-consumption", "inflexible-production"):
+    for key in (
+        "inflexible-consumption",
+        "inflexible-production",
+        "site-power-capacity",
+    ):
         assert key not in sent["flex_context"]
 
 
@@ -447,7 +451,13 @@ async def test_without_the_house_the_panels_are_not_sent_either(
     )
     await _get(fm)
     sent = fm.client.trigger_and_get_schedule.await_args.kwargs
-    for key in ("inflexible-consumption", "inflexible-production"):
+    # Nor the site capacity: the connection's phases and amperes may still be
+    # the defaults, not the user's.
+    for key in (
+        "inflexible-consumption",
+        "inflexible-production",
+        "site-power-capacity",
+    ):
         assert key not in sent["flex_context"]
     assert sent["flex_model"]["react"] is True  # the rest of the opt-in goes
 
@@ -576,3 +586,44 @@ async def test_without_prices_nl_generic_keeps_the_sensor(
     sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
     assert sent["consumption-price"] == {"sensor": 14}
     assert "No prices from sensor 14" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "phases, amperes, capacity",
+    [(3, 25, "17250 W"), (1, 40, "9200 W"), (3, 35, "24150 W")],
+)
+async def test_the_opt_in_sends_the_site_capacity_with_the_house(
+    fm, monkeypatch, tmp_path, phases, amperes, capacity
+):
+    """Without it the planner does not know the connection's limit at all:
+    the phases times the amperes per phase at 230 V."""
+    flag = tmp_path / "fm_reaction_optin"
+    flag.touch()
+    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
+    monkeypatch.setattr(c, "GRID_PHASES", phases, raising=False)
+    monkeypatch.setattr(c, "GRID_CAPACITY_PER_PHASE", amperes, raising=False)
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert sent["site-power-capacity"] == capacity
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phases, amperes", [(None, 25), (3, None), (0, 25), (3, 0)])
+async def test_a_capacity_flexmeasures_cannot_read_is_left_out(
+    fm, monkeypatch, tmp_path, phases, amperes
+):
+    """It would refuse the whole request, and the schedule with it."""
+    flag = tmp_path / "fm_reaction_optin"
+    flag.touch()
+    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
+    monkeypatch.setattr(c, "GRID_PHASES", phases, raising=False)
+    monkeypatch.setattr(c, "GRID_CAPACITY_PER_PHASE", amperes, raising=False)
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert "site-power-capacity" not in sent
+    assert sent["inflexible-consumption"] == [{"sensor": 586}]
