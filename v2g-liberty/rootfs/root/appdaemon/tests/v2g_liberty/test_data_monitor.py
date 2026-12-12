@@ -17,6 +17,7 @@ from appdaemon.plugins.hass.hassapi import Hass
 from apps.v2g_liberty import constants as c
 from apps.v2g_liberty.data_monitor import DataMonitor
 from apps.v2g_liberty.event_bus import EventBus
+from apps.v2g_liberty.grid_connection.power_tracker import PowerTracker
 
 # pylint: disable=C0116,W0621
 # Pylint disabled for:
@@ -1321,6 +1322,29 @@ class TestPvListenersFollowSavedPanels:
         listened = [call.args[1] for call in hass.listen_state.call_args_list]
         assert listened == ["sensor.pv_north"]
         assert pv_monitor._pv_entities == {"sp_1": "sensor.pv_north"}
+
+    @pytest.mark.asyncio
+    async def test_a_tracker_added_during_a_conclusion_does_not_break_it(
+        self, pv_monitor
+    ):
+        # With the sun low, a panel without a value makes the conclusion ask
+        # HA whether its entity exists. A re-registration that is underway
+        # can add a tracker in that moment.
+        base = _states({"sensor.pv_south": "unavailable", "sun.sun": _sun(-10.0)})
+        pv_monitor.hass.get_state = AsyncMock(side_effect=base)
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        async def get_state(entity_id, attribute=None, **kwargs):
+            if entity_id == "sensor.pv_south" and attribute is None:
+                pv_monitor._pv_trackers["sp_2"] = PowerTracker()
+            return await base(entity_id, attribute=attribute, **kwargs)
+
+        pv_monitor.hass.get_state = AsyncMock(side_effect=get_state)
+
+        concluded = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert concluded == {"sp_1": 0.0}
 
     @pytest.mark.asyncio
     async def test_removing_the_last_panel_leaves_nothing_listening(

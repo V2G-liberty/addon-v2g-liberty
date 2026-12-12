@@ -913,8 +913,6 @@ class DataMonitor:
             except Exception as e:
                 self.__log(f"Failed to cancel a PV listener: {e}", level="WARNING")
         self._pv_listener_handles = []
-        # New dicts rather than clear(): a conclusion that is going through
-        # the old ones, and waits on HA halfway, carries on over those.
         self._pv_trackers = {}
         self._pv_scales = {}
         self._pv_entities = {}
@@ -962,7 +960,9 @@ class DataMonitor:
             return pv_avg_by_panel
 
         sun_is_low = await self._sun_is_low()
-        for panel_id, tracker in self._pv_trackers.items():
+        # A copy: the loop can wait on HA, and a re-registration of the
+        # panels that is underway may add a tracker in the meantime.
+        for panel_id, tracker in list(self._pv_trackers.items()):
             avg_kw = tracker.conclude(local_now)
             if avg_kw is None and sun_is_low:
                 entity_id = getattr(self, "_pv_entities", {}).get(panel_id)
