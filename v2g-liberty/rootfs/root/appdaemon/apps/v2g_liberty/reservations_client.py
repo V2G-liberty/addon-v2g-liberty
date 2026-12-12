@@ -1,6 +1,8 @@
 """Module to read and process calander data for reservations"""
 
+import asyncio
 import datetime as dt
+import functools
 import re
 
 import caldav
@@ -13,6 +15,11 @@ from .event_bus import EventBus
 from .log_wrapper import get_class_method_logger
 from .timer_utils import set_recurring_timer
 from .v2g_globals import get_local_now
+
+# What the first read of a calendar integration gives when Home Assistant
+# refused it in a way that asking too early explains; see FIRST_POLL_ATTEMPTS.
+_ASKED_TOO_EARLY = object()
+CALENDAR_NOT_READ = "Could not read the calendar"
 
 
 class ReservationsClient(AsyncIOEventEmitter):
@@ -41,6 +48,17 @@ class ReservationsClient(AsyncIOEventEmitter):
     # "shortly after start-up" never ran and the calendar was first read a
     # whole interval later. Done directly, the reservations are known before
     # the kick-off asks for its first schedule.
+    # Right after AppDaemon starts, its copy of Home Assistant's service list
+    # can still be empty. It then sends calendar.get_events without
+    # return_response, and Home Assistant refuses the call with a
+    # service_validation_error. A few seconds later the list is there, so a
+    # first read that is refused that way is tried again a few times before
+    # the kick-off goes ahead without it. The code is checked, not the text:
+    # the text has changed before. A calendar that is refused for another
+    # validation reason costs these few seconds too. Any other failure is
+    # not retried.
+    FIRST_POLL_ATTEMPTS: int = 5
+    FIRST_POLL_RETRY_SECONDS: float = 2.0
     calender_listener_id: str = ""
     event_bus: EventBus = None
     hass: Hass = None
@@ -224,9 +242,13 @@ class ReservationsClient(AsyncIOEventEmitter):
                     start="now",
                     interval=self.POLLING_INTERVAL_SECONDS,
                 )
-                await self.__first_poll(self.__poll_calendar_integration)
-                await self.__set_caldav_connection_status(connected=True)
-                return "Successfully connected"
+                # The read sets the connection status, as the CalDAV read does.
+                first_read = functools.partial(
+                    self.__poll_calendar_integration, first_read=True
+                )
+                if await self.__first_poll(first_read):
+                    return "Successfully connected"
+                return CALENDAR_NOT_READ
             self.__log("No calendar integrations found")
             await self.__set_caldav_connection_status(
                 connected=False, error_message="No calendar integrations found"
@@ -329,7 +351,14 @@ class ReservationsClient(AsyncIOEventEmitter):
         await self.__poll_calendar_integration()
 
     async def __poll_calendar_integration(
-        self, entity=None, attribute=None, old=None, new=None, kwargs=None
+        self,
+        entity=None,
+        attribute=None,
+        old=None,
+        new=None,
+        kwargs=None,
+        *,
+        first_read: bool = False,
     ):
         """For the situation where a calendar integration is used (and not a remoteCaldav online
         calendar). It is expected that this method is called when:
@@ -350,14 +379,26 @@ class ReservationsClient(AsyncIOEventEmitter):
             start_date_time=start,
             end_date_time=end,
         )
+        if first_read and self.__refused_as_invalid(local_events):
+            # No status yet: __first_poll asks again, and sets it if that
+            # does not help.
+            message = local_events["error"].get("message")
+            self.__log(f"Calendar refused the first read: {message}", level="WARNING")
+            return _ASKED_TOO_EARLY
         if local_events is None:
             self.__log("Could not retrieve events, aborting", level="WARNING")
+            await self.__set_caldav_connection_status(
+                connected=False, error_message=CALENDAR_NOT_READ
+            )
             return False
         result = local_events.get("result", {})
         if "response" not in result:
             self.__log(
                 f"Calendar answered without events data (keys: {sorted(result.keys())}).",
                 level="WARNING",
+            )
+            await self.__set_caldav_connection_status(
+                connected=False, error_message=CALENDAR_NOT_READ
             )
             return False
         # Peel off some unneeded layers
@@ -390,15 +431,44 @@ class ReservationsClient(AsyncIOEventEmitter):
                 description=description,
             )
             tmp_v2g_events.append(v2g_event)
+        await self.__set_caldav_connection_status(connected=True)
         await self.__process_v2g_events(tmp_v2g_events)
         return True
 
-    async def __first_poll(self, poll) -> None:
+    @staticmethod
+    def __refused_as_invalid(answer) -> bool:
+        """Whether Home Assistant refused the call with a validation error,
+        as it does when the call goes out without return_response."""
+        if not isinstance(answer, dict):
+            return False
+        error = answer.get("error")
+        return isinstance(error, dict) and error.get("code") == (
+            "service_validation_error"
+        )
+
+    async def __first_poll(self, poll):
         """Read the calendar once, now, so the reservations are known before
         the kick-off asks for the first schedule. Awaited directly: a timer
         would not do here, as AppDaemon drops timers that fire while
-        initialize() is still running."""
-        await poll()
+        initialize() is still running. A read that was asked too early (see
+        FIRST_POLL_ATTEMPTS) is asked again; any other outcome is final, and
+        after that the polling timer has it. Returns the read's outcome."""
+        attempts = self.FIRST_POLL_ATTEMPTS
+        for attempt in range(1, attempts + 1):
+            outcome = await poll()
+            if outcome is not _ASKED_TOO_EARLY:
+                return outcome
+            if attempt < attempts:
+                self.__log(
+                    f"Calendar not read, trying again in "
+                    f"{self.FIRST_POLL_RETRY_SECONDS:g} s "
+                    f"(attempt {attempt} of {attempts})."
+                )
+                await asyncio.sleep(self.FIRST_POLL_RETRY_SECONDS)
+        await self.__set_caldav_connection_status(
+            connected=False, error_message=CALENDAR_NOT_READ
+        )
+        return False
 
     async def __poll_dav_calendar(self, kwargs=None):
         # Get the items in from now to the next week from the calendar

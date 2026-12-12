@@ -13,6 +13,7 @@
 - 🪲 BUG: A missing or unavailable solar or grid sensor gave 0 or an old value, not a gap (#563)
 - 🪲 BUG: Stop and then Automatic in quick succession could leave the charger not driven (#568)
 - 🪲 BUG: A solar panel added or changed while running was only measured after a restart (#570)
+- 🪲 BUG: After a start, the first schedule could miss the reservations in an HA calendar (#572)
 
 ## 0.9.1 (unreleased)
 
