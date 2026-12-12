@@ -121,13 +121,21 @@ _TOO_EARLY = {
         "called with return_response=True",
     },
 }
-# A refusal that asking again does not cure, such as an entity that was
-# removed or renamed.
-_OTHER_REFUSAL = {
+# The same refusal with a text Home Assistant may give it one day; older
+# versions had another text already.
+_TOO_EARLY_OTHER_TEXT = {
     "success": False,
     "error": {
         "code": "service_validation_error",
-        "message": "Validation error: Referenced entities calendar.car are missing",
+        "message": "Validation error: This action returns a response",
+    },
+}
+# A failure that asking again does not cure.
+_OTHER_REFUSAL = {
+    "success": False,
+    "error": {
+        "code": "home_assistant_error",
+        "message": "Error communicating with the calendar",
     },
 }
 _EVENTS = {"result": {"response": {"calendar.car": {"events": []}}}}
@@ -173,15 +181,16 @@ def _statuses(status):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("refusal", [_TOO_EARLY, _TOO_EARLY_OTHER_TEXT])
 async def test_a_first_read_asked_too_early_is_asked_again(
-    mock_log_wrapper, monkeypatch
+    mock_log_wrapper, monkeypatch, refusal
 ):
     """Right after AppDaemon starts, its list of Home Assistant services can
     still be empty, so calendar.get_events goes out without return_response
     and is refused. The first schedule then did not know the reservations
     until the next poll, five minutes later."""
     client, hass, sleep, status, result = await _initialise_with_answers(
-        monkeypatch, [_TOO_EARLY, _EVENTS]
+        monkeypatch, [refusal, _EVENTS]
     )
 
     assert result == "Successfully connected"
@@ -211,7 +220,7 @@ async def test_a_calendar_asked_too_early_every_time_is_left_to_the_timer(
 async def test_a_read_that_asking_again_does_not_cure_is_not_repeated(
     mock_log_wrapper, monkeypatch, answer
 ):
-    # A removed calendar would otherwise wait eight seconds at every start.
+    # Such a calendar would otherwise wait eight seconds at every start.
     _, hass, sleep, status, result = await _initialise_with_answers(
         monkeypatch, [answer]
     )
@@ -250,4 +259,26 @@ async def test_a_later_poll_that_works_sets_the_status_back(
     assert _statuses(status) == [
         (False, "Could not read the calendar"),
         (True, ""),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_later_poll_that_is_refused_as_invalid_reports_it(
+    mock_log_wrapper, monkeypatch
+):
+    # Only the first read can have been asked too early. Later, a calendar
+    # that was renamed while running is refused this way, and that is an
+    # error to show.
+    client, _, _, status, _ = await _initialise_with_answers(
+        monkeypatch, [_EVENTS, _TOO_EARLY]
+    )
+
+    with patch.object(
+        client, "_ReservationsClient__set_caldav_connection_status", status
+    ):
+        assert await client._ReservationsClient__poll_calendar_integration() is False
+
+    assert _statuses(status) == [
+        (True, ""),
+        (False, "Could not read the calendar"),
     ]

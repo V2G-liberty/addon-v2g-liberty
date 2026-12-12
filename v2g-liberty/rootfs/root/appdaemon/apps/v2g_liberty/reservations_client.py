@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+import functools
 import re
 
 import caldav
@@ -15,8 +16,8 @@ from .log_wrapper import get_class_method_logger
 from .timer_utils import set_recurring_timer
 from .v2g_globals import get_local_now
 
-# What a read of a calendar integration gives when Home Assistant refused it
-# for going out without return_response; see FIRST_POLL_ATTEMPTS.
+# What the first read of a calendar integration gives when Home Assistant
+# refused it in a way that asking too early explains; see FIRST_POLL_ATTEMPTS.
 _ASKED_TOO_EARLY = object()
 CALENDAR_NOT_READ = "Could not read the calendar"
 
@@ -49,10 +50,13 @@ class ReservationsClient(AsyncIOEventEmitter):
     # the kick-off asks for its first schedule.
     # Right after AppDaemon starts, its copy of Home Assistant's service list
     # can still be empty. It then sends calendar.get_events without
-    # return_response, and Home Assistant refuses the call. A few seconds
-    # later the list is there, so the first read of a calendar integration
-    # that is refused for this is tried again a few times before the
-    # kick-off goes ahead without it. Any other failure is not retried.
+    # return_response, and Home Assistant refuses the call with a
+    # service_validation_error. A few seconds later the list is there, so a
+    # first read that is refused that way is tried again a few times before
+    # the kick-off goes ahead without it. The code is checked, not the text:
+    # the text has changed before. A calendar that is refused for another
+    # validation reason costs these few seconds too. Any other failure is
+    # not retried.
     FIRST_POLL_ATTEMPTS: int = 5
     FIRST_POLL_RETRY_SECONDS: float = 2.0
     calender_listener_id: str = ""
@@ -239,7 +243,10 @@ class ReservationsClient(AsyncIOEventEmitter):
                     interval=self.POLLING_INTERVAL_SECONDS,
                 )
                 # The read sets the connection status, as the CalDAV read does.
-                if await self.__first_poll(self.__poll_calendar_integration):
+                first_read = functools.partial(
+                    self.__poll_calendar_integration, first_read=True
+                )
+                if await self.__first_poll(first_read):
                     return "Successfully connected"
                 return CALENDAR_NOT_READ
             self.__log("No calendar integrations found")
@@ -344,7 +351,14 @@ class ReservationsClient(AsyncIOEventEmitter):
         await self.__poll_calendar_integration()
 
     async def __poll_calendar_integration(
-        self, entity=None, attribute=None, old=None, new=None, kwargs=None
+        self,
+        entity=None,
+        attribute=None,
+        old=None,
+        new=None,
+        kwargs=None,
+        *,
+        first_read: bool = False,
     ):
         """For the situation where a calendar integration is used (and not a remoteCaldav online
         calendar). It is expected that this method is called when:
@@ -365,14 +379,11 @@ class ReservationsClient(AsyncIOEventEmitter):
             start_date_time=start,
             end_date_time=end,
         )
-        if self.__refused_for_lack_of_response(local_events):
-            # No status: the first read asks again, and a later poll goes
-            # out once AppDaemon knows the action answers.
-            self.__log(
-                "Calendar refused the read: AppDaemon does not know yet that "
-                "the action answers.",
-                level="WARNING",
-            )
+        if first_read and self.__refused_as_invalid(local_events):
+            # No status yet: __first_poll asks again, and sets it if that
+            # does not help.
+            message = local_events["error"].get("message")
+            self.__log(f"Calendar refused the first read: {message}", level="WARNING")
             return _ASKED_TOO_EARLY
         if local_events is None:
             self.__log("Could not retrieve events, aborting", level="WARNING")
@@ -425,15 +436,14 @@ class ReservationsClient(AsyncIOEventEmitter):
         return True
 
     @staticmethod
-    def __refused_for_lack_of_response(answer) -> bool:
-        """Whether Home Assistant refused the call because it went out without
-        return_response, as AppDaemon sends it while its list of services is
-        still empty, right after it starts."""
+    def __refused_as_invalid(answer) -> bool:
+        """Whether Home Assistant refused the call with a validation error,
+        as it does when the call goes out without return_response."""
         if not isinstance(answer, dict):
             return False
-        error = answer.get("error") or {}
-        return error.get("code") == "service_validation_error" and (
-            "return_response" in str(error.get("message", ""))
+        error = answer.get("error")
+        return isinstance(error, dict) and error.get("code") == (
+            "service_validation_error"
         )
 
     async def __first_poll(self, poll):
