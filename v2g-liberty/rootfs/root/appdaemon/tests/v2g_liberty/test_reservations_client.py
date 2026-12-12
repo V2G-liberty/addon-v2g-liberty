@@ -111,3 +111,82 @@ async def test_the_calendar_is_read_during_initialisation_not_on_a_timer(
     hass.run_in.assert_not_called()  # and not left to a timer
     assert recurring.await_args.kwargs["start"] == "now"
     assert recurring.await_args.kwargs["interval"] == client.POLLING_INTERVAL_SECONDS
+
+
+_REFUSED = {
+    "success": False,
+    "error": {
+        "code": "service_validation_error",
+        "message": "The action requires responses and must be called with "
+        "return_response=True",
+    },
+}
+_EVENTS = {"result": {"response": {"calendar.car": {"events": []}}}}
+
+
+async def _initialise_with_answers(monkeypatch, answers):
+    """Run initialise_calendar on a calendar integration that gives these
+    answers in turn; returns the client, its hass and the sleep mock."""
+    from apps.v2g_liberty import constants as c
+
+    monkeypatch.setattr(c, "TZ", timezone(timedelta(hours=1)), raising=False)
+    monkeypatch.setattr(c, "CAR_CALENDAR_SOURCE", "localIntegration", raising=False)
+    monkeypatch.setattr(
+        c, "INTEGRATION_CALENDAR_ENTITY_NAME", "calendar.car", raising=False
+    )
+    hass = AsyncMock()
+    hass.call_service = AsyncMock(side_effect=answers)
+    client = ReservationsClient(hass, event_bus=AsyncMock(spec=EventBus))
+    sleep = AsyncMock()
+
+    with (
+        patch(
+            "apps.v2g_liberty.reservations_client.set_recurring_timer",
+            AsyncMock(return_value="timer-1"),
+        ),
+        patch.object(
+            client, "_ReservationsClient__set_caldav_connection_status", AsyncMock()
+        ),
+        patch("apps.v2g_liberty.reservations_client.asyncio.sleep", sleep),
+    ):
+        result = await client.initialise_calendar()
+    return client, hass, sleep, result
+
+
+@pytest.mark.asyncio
+async def test_a_first_read_refused_at_start_up_is_tried_again(
+    mock_log_wrapper, monkeypatch
+):
+    """Right after AppDaemon starts, its list of Home Assistant services can
+    still be empty, so calendar.get_events goes out without return_response
+    and is refused. The first schedule then did not know the reservations
+    until the next poll, five minutes later."""
+    client, hass, sleep, result = await _initialise_with_answers(
+        monkeypatch, [_REFUSED, _EVENTS]
+    )
+
+    assert result == "Successfully connected"
+    assert hass.call_service.await_count == 2
+    sleep.assert_awaited_once_with(client.FIRST_POLL_RETRY_SECONDS)
+
+
+@pytest.mark.asyncio
+async def test_a_calendar_that_keeps_refusing_is_left_to_the_timer(
+    mock_log_wrapper, monkeypatch
+):
+    attempts = ReservationsClient.FIRST_POLL_ATTEMPTS
+    _, hass, sleep, result = await _initialise_with_answers(
+        monkeypatch, [_REFUSED] * attempts
+    )
+
+    assert result == "Successfully connected"
+    assert hass.call_service.await_count == attempts
+    assert sleep.await_count == attempts - 1
+
+
+@pytest.mark.asyncio
+async def test_a_first_read_that_works_is_not_repeated(mock_log_wrapper, monkeypatch):
+    _, hass, sleep, _ = await _initialise_with_answers(monkeypatch, [_EVENTS])
+
+    assert hass.call_service.await_count == 1
+    sleep.assert_not_awaited()

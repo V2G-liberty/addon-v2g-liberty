@@ -1,5 +1,6 @@
 """Module to read and process calander data for reservations"""
 
+import asyncio
 import datetime as dt
 import re
 
@@ -41,6 +42,13 @@ class ReservationsClient(AsyncIOEventEmitter):
     # "shortly after start-up" never ran and the calendar was first read a
     # whole interval later. Done directly, the reservations are known before
     # the kick-off asks for its first schedule.
+    # Right after AppDaemon starts, its copy of Home Assistant's service list
+    # can still be empty. It then sends calendar.get_events without
+    # return_response, and Home Assistant refuses the call. A few seconds
+    # later the list is there, so the first read of a calendar integration
+    # is tried again a few times before the kick-off goes ahead without it.
+    FIRST_POLL_ATTEMPTS: int = 5
+    FIRST_POLL_RETRY_SECONDS: float = 2.0
     calender_listener_id: str = ""
     event_bus: EventBus = None
     hass: Hass = None
@@ -224,7 +232,10 @@ class ReservationsClient(AsyncIOEventEmitter):
                     start="now",
                     interval=self.POLLING_INTERVAL_SECONDS,
                 )
-                await self.__first_poll(self.__poll_calendar_integration)
+                await self.__first_poll(
+                    self.__poll_calendar_integration,
+                    attempts=self.FIRST_POLL_ATTEMPTS,
+                )
                 await self.__set_caldav_connection_status(connected=True)
                 return "Successfully connected"
             self.__log("No calendar integrations found")
@@ -393,12 +404,22 @@ class ReservationsClient(AsyncIOEventEmitter):
         await self.__process_v2g_events(tmp_v2g_events)
         return True
 
-    async def __first_poll(self, poll) -> None:
+    async def __first_poll(self, poll, attempts: int = 1) -> None:
         """Read the calendar once, now, so the reservations are known before
         the kick-off asks for the first schedule. Awaited directly: a timer
         would not do here, as AppDaemon drops timers that fire while
-        initialize() is still running."""
-        await poll()
+        initialize() is still running. A read that fails is tried again
+        until ``attempts`` is used up; after that the polling timer has it."""
+        for attempt in range(1, attempts + 1):
+            if await poll() is not False:
+                return
+            if attempt < attempts:
+                self.__log(
+                    f"Calendar not read, trying again in "
+                    f"{self.FIRST_POLL_RETRY_SECONDS:g} s "
+                    f"(attempt {attempt} of {attempts})."
+                )
+                await asyncio.sleep(self.FIRST_POLL_RETRY_SECONDS)
 
     async def __poll_dav_calendar(self, kwargs=None):
         # Get the items in from now to the next week from the calendar
