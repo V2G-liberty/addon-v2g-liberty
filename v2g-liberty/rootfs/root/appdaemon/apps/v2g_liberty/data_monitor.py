@@ -177,6 +177,9 @@ class DataMonitor:
         self.event_bus.add_event_listener(
             "grid_settings_changed", self._on_grid_settings_changed
         )
+        self.event_bus.add_event_listener(
+            "solar_panels_changed", self._on_solar_panels_changed
+        )
 
         # Reservation logging
         if self.reservations_client is not None:
@@ -874,6 +877,10 @@ class DataMonitor:
             self._pv_scales = {}
         if not hasattr(self, "_pv_entities"):
             self._pv_entities = {}
+        # Kept so they can be cancelled and registered again when a panel is
+        # saved or removed (see _on_solar_panels_changed).
+        if not hasattr(self, "_pv_listener_handles"):
+            self._pv_listener_handles = []
 
         for panel in c.SOLAR_PANELS:
             panel_id = panel.get("id")
@@ -884,9 +891,10 @@ class DataMonitor:
             tracker = PowerTracker()
             self._pv_trackers[panel_id] = tracker
             self._pv_entities[panel_id] = entity_id
-            await self.hass.listen_state(
+            handle = await self.hass.listen_state(
                 self._handle_pv_power_change, entity_id, panel_id=panel_id
             )
+            self._pv_listener_handles.append(handle)
             # A first value from the current state. The listener only fires
             # on a change, and a value that holds, such as 0 W through the
             # night, would otherwise count as unknown until it changes.
@@ -896,6 +904,32 @@ class DataMonitor:
                 tracker.update(power * scale, local_now)
 
         self.__log(f"PV monitoring started: {len(self._pv_trackers)} panel(s).")
+
+    async def _teardown_pv_listeners(self):
+        """Cancel the registered PV listeners and forget the panels."""
+        for handle in getattr(self, "_pv_listener_handles", []):
+            try:
+                await self.hass.cancel_listen_state(handle)
+            except Exception as e:
+                self.__log(f"Failed to cancel a PV listener: {e}", level="WARNING")
+        self._pv_listener_handles = []
+        # New dicts rather than clear(): a conclusion that is going through
+        # the old ones, and waits on HA halfway, carries on over those.
+        self._pv_trackers = {}
+        self._pv_scales = {}
+        self._pv_entities = {}
+
+    async def _on_solar_panels_changed(self, *args, **kwargs):
+        """Register the PV listeners again after a panel was saved or removed.
+
+        The listeners are registered at start-up only. Without this, a panel
+        added while running has no tracker until a restart, and the house
+        load of its phases is unknown until then; a removed panel would keep
+        being recorded.
+        """
+        self.__log("Solar panels changed, re-registering PV listeners.")
+        await self._teardown_pv_listeners()
+        await self._setup_pv_listeners(get_local_now())
 
     async def _handle_pv_power_change(self, entity, attribute, old, new, kwargs):
         """Called when a solar panel's power entity changes state."""

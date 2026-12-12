@@ -537,6 +537,76 @@ class TestSaveSolarPanelUpdate:
         )
 
 
+class TestSolarPanelsChangedSignal:
+    """data_monitor registers its PV listeners again on this signal; without
+    it a panel saved while running is only picked up after a restart."""
+
+    @pytest.fixture
+    def event_bus_mock(self, globals_instance):
+        globals_instance.event_bus = Mock()
+        return globals_instance.event_bus
+
+    @pytest.mark.asyncio
+    async def test_a_saved_panel_signals_with_the_new_list_in_place(
+        self, globals_instance, event_bus_mock
+    ):
+        c.GRID_PHASES = 1
+        seen = []
+        event_bus_mock.emit_event.side_effect = lambda *_: seen.append(
+            [p["id"] for p in c.SOLAR_PANELS]
+        )
+
+        await globals_instance._V2GLibertyGlobals__save_solar_panel(
+            "event", _valid_panel_payload(), {}
+        )
+
+        event_bus_mock.emit_event.assert_called_once_with("solar_panels_changed")
+        assert seen == [["sp_1"]]
+
+    @pytest.mark.asyncio
+    async def test_a_removed_panel_signals(
+        self, globals_instance, settings_manager_mock, event_bus_mock
+    ):
+        settings_manager_mock.store_object(
+            "solar_panels",
+            [{"id": "sp_1", "name": "A", "phases": 1, "power_entity_id": "sensor.a"}],
+        )
+
+        await globals_instance._V2GLibertyGlobals__delete_solar_panel(
+            "event", {"id": "sp_1"}, {}
+        )
+
+        event_bus_mock.emit_event.assert_called_once_with("solar_panels_changed")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("refusal", ["invalid", "fm_not_connected"])
+    async def test_a_refused_save_does_not_signal(
+        self, globals_instance, fm_client_mock, event_bus_mock, refusal
+    ):
+        c.GRID_PHASES = 1
+        payload = _valid_panel_payload()
+        if refusal == "invalid":
+            payload["name"] = ""
+        else:
+            fm_client_mock.client = None
+
+        await globals_instance._V2GLibertyGlobals__save_solar_panel(
+            "event", payload, {}
+        )
+
+        event_bus_mock.emit_event.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_refused_delete_does_not_signal(
+        self, globals_instance, event_bus_mock
+    ):
+        await globals_instance._V2GLibertyGlobals__delete_solar_panel(
+            "event", {"id": "sp_99"}, {}
+        )
+
+        event_bus_mock.emit_event.assert_not_called()
+
+
 # ── Taak 15: delete_solar_panel ───────────────────────────────────────
 
 
