@@ -960,12 +960,14 @@ class DataMonitor:
             return pv_avg_by_panel
 
         sun_is_low = await self._sun_is_low()
-        # A copy: the loop can wait on HA, and a re-registration of the
-        # panels that is underway may add a tracker in the meantime.
-        for panel_id, tracker in list(self._pv_trackers.items()):
+        # Copies: the loop can wait on HA, and a re-registration of the
+        # panels may replace or fill these in the meantime.
+        trackers = list(self._pv_trackers.items())
+        entities = dict(getattr(self, "_pv_entities", {}))
+        for panel_id, tracker in trackers:
             avg_kw = tracker.conclude(local_now)
             if avg_kw is None and sun_is_low:
-                entity_id = getattr(self, "_pv_entities", {}).get(panel_id)
+                entity_id = entities.get(panel_id)
                 if entity_id and await self.hass.get_state(entity_id) is not None:
                     avg_kw = 0.0
             pv_avg_by_panel[panel_id] = avg_kw

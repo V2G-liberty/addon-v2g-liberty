@@ -1347,6 +1347,37 @@ class TestPvListenersFollowSavedPanels:
         assert concluded == {"sp_1": 0.0}
 
     @pytest.mark.asyncio
+    async def test_a_teardown_during_a_conclusion_keeps_the_night_at_0(
+        self, pv_monitor
+    ):
+        # A panel concluded after the teardown still finds its entity, so
+        # with the sun low it counts as off rather than as a gap.
+        base = _states(
+            {
+                "sensor.pv_south": "unavailable",
+                "sensor.pv_north": "unavailable",
+                "sun.sun": _sun(-10.0),
+            }
+        )
+        pv_monitor.hass.get_state = AsyncMock(side_effect=base)
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        async def get_state(entity_id, attribute=None, **kwargs):
+            if entity_id == "sensor.pv_south" and attribute is None:
+                pv_monitor._pv_entities = {}
+            return await base(entity_id, attribute=attribute, **kwargs)
+
+        pv_monitor.hass.get_state = AsyncMock(side_effect=get_state)
+
+        concluded = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert concluded == {"sp_1": 0.0, "sp_2": 0.0}
+
+    @pytest.mark.asyncio
     async def test_removing_the_last_panel_leaves_nothing_listening(
         self, pv_monitor, hass
     ):
