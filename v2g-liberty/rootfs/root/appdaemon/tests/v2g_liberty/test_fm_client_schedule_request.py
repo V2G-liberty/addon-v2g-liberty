@@ -591,13 +591,20 @@ async def test_without_prices_nl_generic_keeps_the_sensor(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "phases, amperes, capacity",
-    [(3, 25, "17250 W"), (1, 40, "9200 W"), (3, 35, "24150 W")],
+    [
+        (3, 25, "17250 W"),
+        (1, 40, "9200 W"),
+        (3, 35, "24150 W"),
+        (3.0, 25, "17250 W"),
+        (3, 25.5, "17595 W"),
+    ],
 )
 async def test_the_opt_in_sends_the_site_capacity_with_the_house(
     fm, monkeypatch, tmp_path, phases, amperes, capacity
 ):
     """Without it the planner does not know the connection's limit at all:
-    the phases times the amperes per phase at 230 V."""
+    the phases times the amperes per phase at 230 V. Whatever saving the grid
+    connection accepts is sent, so 3.0 phases count as 3."""
     flag = tmp_path / "fm_reaction_optin"
     flag.touch()
     monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
@@ -611,11 +618,15 @@ async def test_the_opt_in_sends_the_site_capacity_with_the_house(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phases, amperes", [(None, 25), (3, None), (0, 25), (3, 0)])
+@pytest.mark.parametrize(
+    "phases, amperes",
+    [(None, 25), (3, None), (0, 25), (3, 0), (2, 25), (True, 25)],
+)
 async def test_a_capacity_flexmeasures_cannot_read_is_left_out(
     fm, monkeypatch, tmp_path, phases, amperes
 ):
-    """It would refuse the whole request, and the schedule with it."""
+    """It would refuse the whole request, and the schedule with it. Only 1 or
+    3 phases, as when the grid connection is saved; True is not 1 phase."""
     flag = tmp_path / "fm_reaction_optin"
     flag.touch()
     monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))

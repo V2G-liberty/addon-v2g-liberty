@@ -161,11 +161,13 @@ def reaction_opt_in_context() -> dict:
     if production:
         context["inflexible-production"] = production
     phases, amperes = c.GRID_PHASES, c.GRID_CAPACITY_PER_PHASE
-    # A value FlexMeasures cannot read would refuse the whole request.
+    # A value FlexMeasures cannot read would refuse the whole request. The
+    # same checks as when the grid connection is saved, so that what is
+    # stored is also sent.
     if (
-        isinstance(phases, int)
+        phases in (1, 3)
+        and not isinstance(phases, bool)
         and isinstance(amperes, (int, float))
-        and phases > 0
         and amperes > 0
     ):
         watts = round(phases * amperes * NOMINAL_VOLTAGE_V)
