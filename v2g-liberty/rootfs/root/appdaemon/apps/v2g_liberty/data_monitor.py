@@ -47,6 +47,11 @@ class DataMonitor:
 
     # CONSTANTS
     EMPTY_STATES = [None, "unknown", "unavailable", ""]
+    # Solar elevation (degrees) below which a PV entity without a value counts
+    # as an inverter that is off, 0 W, rather than as unknown. Many inverters
+    # sleep before sunset and wake after sunrise; this low, the yield is
+    # negligible.
+    PV_OFF_BELOW_ELEVATION = 3.0
 
     # App state priority: lower number = higher priority
     STATE_PRIORITY = {
@@ -107,6 +112,8 @@ class DataMonitor:
     _grid_production_trackers: dict[int, PowerTracker]
     # PV monitoring: PowerTracker per configured solar panel, keyed on panel id
     _pv_trackers: dict[str, PowerTracker]
+    # The power entity each PV tracker listens to, keyed on panel id
+    _pv_entities: dict[str, str]
     # Scale factors to convert each entity's reported value to kW. Looked
     # up at setup from the entity's unit_of_measurement (W → 0.001, kW →
     # 1.0, MW → 1000). Used in the corresponding handler before passing
@@ -187,6 +194,7 @@ class DataMonitor:
         # PV monitoring listeners
         self._pv_trackers = {}
         self._pv_scales = {}
+        self._pv_entities = {}
         await self._setup_pv_listeners(local_now)
 
         # Meter energy baseline — restore from the DB so the first interval
@@ -402,6 +410,17 @@ class DataMonitor:
 
     # ── Grid monitoring ─────────────────────────────────────────────────
 
+    @classmethod
+    def _as_number(cls, state) -> float | None:
+        """The state as a number; None when it is none (unavailable, unknown,
+        empty or text)."""
+        if state in cls.EMPTY_STATES:
+            return None
+        try:
+            return float(state)
+        except (TypeError, ValueError):
+            return None
+
     async def _get_power_scale(self, entity_id: str) -> float | None:
         """Return the multiplier that converts the entity's reported value to kW.
 
@@ -470,9 +489,8 @@ class DataMonitor:
 
         for i, entity_id in enumerate(c.GRID_CONSUMPTION_ENTITIES, start=1):
             self._grid_consumption_scales[i] = await self._get_power_scale(entity_id)
-            tracker = PowerTracker()
-            tracker.reset(local_now)
-            self._grid_consumption_trackers[i] = tracker
+            # Unknown until the seed below or the first change.
+            self._grid_consumption_trackers[i] = PowerTracker()
             handle = await self.hass.listen_state(
                 self._handle_grid_consumption_change, entity_id, phase=i
             )
@@ -480,9 +498,7 @@ class DataMonitor:
 
         for i, entity_id in enumerate(c.GRID_PRODUCTION_ENTITIES, start=1):
             self._grid_production_scales[i] = await self._get_power_scale(entity_id)
-            tracker = PowerTracker()
-            tracker.reset(local_now)
-            self._grid_production_trackers[i] = tracker
+            self._grid_production_trackers[i] = PowerTracker()
             handle = await self.hass.listen_state(
                 self._handle_grid_production_change, entity_id, phase=i
             )
@@ -520,12 +536,8 @@ class DataMonitor:
             if phase > len(entities) or phase not in trackers:
                 continue
             entity_id = entities[phase - 1]
-            state = await self.hass.get_state(entity_id)
-            if state in self.EMPTY_STATES:
-                continue
-            try:
-                power = float(state)
-            except (TypeError, ValueError):
+            power = self._as_number(await self.hass.get_state(entity_id))
+            if power is None:
                 continue
             scale = await self._resolve_scale(scales, phase, entity_id)
             trackers[phase].update(power * scale, local_now)
@@ -568,45 +580,38 @@ class DataMonitor:
         self, entity, attribute, old, new, kwargs
     ):
         """Called when a grid consumption entity changes state."""
-        if new in self.EMPTY_STATES:
-            return
-        try:
-            power = float(new)
-        except (TypeError, ValueError):
-            return
         phase = kwargs.get("phase", 1)
         tracker = self._grid_consumption_trackers.get(phase)
-        if tracker:
-            scale = await self._resolve_scale(
-                self._grid_consumption_scales, phase, entity
-            )
-            power_kw = power * scale
-            await self._warn_if_negative_grid_power(
-                "consumption", phase, entity, power_kw
-            )
-            tracker.update(power_kw, get_local_now())
-            self._emit_grid_power_sample(phase)
+        if not tracker:
+            return
+        power = self._as_number(new)
+        if power is None:
+            # Unknown until the next value, rather than the last one held.
+            # No sample: the fuse guard notices the silence itself.
+            tracker.update(None, get_local_now())
+            return
+        scale = await self._resolve_scale(self._grid_consumption_scales, phase, entity)
+        power_kw = power * scale
+        await self._warn_if_negative_grid_power("consumption", phase, entity, power_kw)
+        tracker.update(power_kw, get_local_now())
+        self._emit_grid_power_sample(phase)
 
     async def _handle_grid_production_change(self, entity, attribute, old, new, kwargs):
         """Called when a grid production entity changes state."""
-        if new in self.EMPTY_STATES:
-            return
-        try:
-            power = float(new)
-        except (TypeError, ValueError):
-            return
         phase = kwargs.get("phase", 1)
         tracker = self._grid_production_trackers.get(phase)
-        if tracker:
-            scale = await self._resolve_scale(
-                self._grid_production_scales, phase, entity
-            )
-            power_kw = power * scale
-            await self._warn_if_negative_grid_power(
-                "production", phase, entity, power_kw
-            )
-            tracker.update(power_kw, get_local_now())
-            self._emit_grid_power_sample(phase)
+        if not tracker:
+            return
+        power = self._as_number(new)
+        if power is None:
+            # As for consumption: unknown until the next value, no sample.
+            tracker.update(None, get_local_now())
+            return
+        scale = await self._resolve_scale(self._grid_production_scales, phase, entity)
+        power_kw = power * scale
+        await self._warn_if_negative_grid_power("production", phase, entity, power_kw)
+        tracker.update(power_kw, get_local_now())
+        self._emit_grid_power_sample(phase)
 
     def _emit_grid_power_sample(self, phase: int):
         """Publish the signed net power on a phase (W, import positive) after
@@ -674,7 +679,8 @@ class DataMonitor:
         consumption - production + solar - charger, with solar and charger
         attributed to phases. When an attribution is unknown for a source that
         actually had power this interval, residential is left None for every
-        phase -- we cannot know which phase to charge it to.
+        phase -- we cannot know which phase to charge it to. A phase whose
+        consumption, production or solar is unknown gets None as well.
         """
         if not getattr(self, "_grid_consumption_trackers", None):
             return
@@ -693,7 +699,8 @@ class DataMonitor:
             else:
                 residential = self._residential_load(
                     cons_avg,
-                    prod_avg,
+                    # No production entity on this phase: nothing fed back.
+                    prod_avg if prod_tracker else 0.0,
                     pv_by_phase.get(phase, 0.0),
                     charger_by_phase.get(phase, 0.0),
                 )
@@ -707,18 +714,19 @@ class DataMonitor:
     def _residential_load(
         consumption_kw: float | None,
         production_kw: float | None,
-        pv_kw: float,
+        pv_kw: float | None,
         charger_kw: float,
     ) -> float | None:
         """Net household load on one phase (energy balance).
 
         residential = consumption - production + solar - charger, where charger
-        is signed (+charging / -discharging). Returns None when consumption is
-        unknown for the phase.
+        is signed (+charging / -discharging). Returns None when consumption,
+        production or solar is unknown for the phase: counting it as 0 would
+        give a load that looks right and is not.
         """
-        if consumption_kw is None:
+        if consumption_kw is None or production_kw is None or pv_kw is None:
             return None
-        return round(consumption_kw - (production_kw or 0.0) + pv_kw - charger_kw, 3)
+        return round(consumption_kw - production_kw + pv_kw - charger_kw, 3)
 
     def _charger_by_phase(self, charger_power_kw: float | None):
         """Distribute the signed charger power (kW) over the phase(s) it is on.
@@ -749,32 +757,33 @@ class DataMonitor:
     def _pv_by_phase(self, pv_avg_by_panel: dict):
         """Distribute concluded per-panel PV power (kW) over the phase(s).
 
-        Returns ``(pv_by_phase, unknown_active)``. ``unknown_active`` is True
+        Returns ``(pv_by_phase, unknown_active)``. A phase with a panel whose
+        power is unknown this interval maps to None. ``unknown_active`` is True
         only on a 3-phase grid when a 1-phase panel's phase is not known and it
-        actually produced this interval.
+        produced, or may have produced, this interval.
         """
-        pv_by_phase: dict[int, float] = {}
+        pv_by_phase: dict[int, float | None] = {}
         unknown_active = False
 
         for panel in c.SOLAR_PANELS:
             power = pv_avg_by_panel.get(panel.get("id"))
-            if power is None:
-                continue
 
             if c.GRID_PHASES == 1:
-                pv_by_phase[1] = pv_by_phase.get(1, 0.0) + power
+                phases = [1]
+            elif panel.get("phases") == 3:
+                phases = [1, 2, 3]
+            elif panel.get("connected_to_phase") in (1, 2, 3):
+                phases = [panel["connected_to_phase"]]
+            else:
+                if power != 0:
+                    unknown_active = True
                 continue
 
-            if panel.get("phases") == 3:
-                per_phase = power / 3
-                for p in (1, 2, 3):
-                    pv_by_phase[p] = pv_by_phase.get(p, 0.0) + per_phase
-            else:
-                connected = panel.get("connected_to_phase")
-                if connected in (1, 2, 3):
-                    pv_by_phase[connected] = pv_by_phase.get(connected, 0.0) + power
-                elif power != 0:
-                    unknown_active = True
+            for p in phases:
+                if power is None or pv_by_phase.get(p, 0.0) is None:
+                    pv_by_phase[p] = None
+                else:
+                    pv_by_phase[p] = pv_by_phase.get(p, 0.0) + power / len(phases)
 
         return pv_by_phase, unknown_active
 
@@ -863,6 +872,8 @@ class DataMonitor:
         # Defensive init — see _setup_grid_listeners.
         if not hasattr(self, "_pv_scales"):
             self._pv_scales = {}
+        if not hasattr(self, "_pv_entities"):
+            self._pv_entities = {}
 
         for panel in c.SOLAR_PANELS:
             panel_id = panel.get("id")
@@ -871,30 +882,43 @@ class DataMonitor:
                 continue
             self._pv_scales[panel_id] = await self._get_power_scale(entity_id)
             tracker = PowerTracker()
-            tracker.reset(local_now)
             self._pv_trackers[panel_id] = tracker
+            self._pv_entities[panel_id] = entity_id
             await self.hass.listen_state(
                 self._handle_pv_power_change, entity_id, panel_id=panel_id
             )
+            # A first value from the current state. The listener only fires
+            # on a change, and a value that holds, such as 0 W through the
+            # night, would otherwise count as unknown until it changes.
+            power = self._as_number(await self.hass.get_state(entity_id))
+            if power is not None:
+                scale = await self._resolve_scale(self._pv_scales, panel_id, entity_id)
+                tracker.update(power * scale, local_now)
 
         self.__log(f"PV monitoring started: {len(self._pv_trackers)} panel(s).")
 
     async def _handle_pv_power_change(self, entity, attribute, old, new, kwargs):
         """Called when a solar panel's power entity changes state."""
-        if new in self.EMPTY_STATES:
-            return
-        try:
-            power = float(new)
-        except (TypeError, ValueError):
-            return
         panel_id = kwargs.get("panel_id")
         tracker = self._pv_trackers.get(panel_id)
-        if tracker:
-            scale = await self._resolve_scale(self._pv_scales, panel_id, entity)
-            tracker.update(power * scale, get_local_now())
+        if not tracker:
+            return
+        power = self._as_number(new)
+        if power is None:
+            # Unknown until the next value, rather than the last one held;
+            # what that means at night is decided in _conclude_pv_interval.
+            tracker.update(None, get_local_now())
+            return
+        scale = await self._resolve_scale(self._pv_scales, panel_id, entity)
+        tracker.update(power * scale, get_local_now())
 
-    def _conclude_pv_interval(self, timestamp: str, local_now: datetime) -> dict:
+    async def _conclude_pv_interval(self, timestamp: str, local_now: datetime) -> dict:
         """Conclude PV trackers, persist, and return concluded power per panel.
+
+        A panel whose power was unknown for the whole interval gets None, a
+        gap, except when the sun is low (see _sun_is_low): an inverter that
+        is there but gives no value is then off, and produces nothing. An
+        entity that does not exist stays a gap, day and night.
 
         Returns a dict ``panel_id -> avg_kw`` so the caller can attribute solar
         to phases for the residential-load calculation.
@@ -903,12 +927,30 @@ class DataMonitor:
         if not getattr(self, "_pv_trackers", None):
             return pv_avg_by_panel
 
+        sun_is_low = await self._sun_is_low()
         for panel_id, tracker in self._pv_trackers.items():
             avg_kw = tracker.conclude(local_now)
+            if avg_kw is None and sun_is_low:
+                entity_id = getattr(self, "_pv_entities", {}).get(panel_id)
+                if entity_id and await self.hass.get_state(entity_id) is not None:
+                    avg_kw = 0.0
             pv_avg_by_panel[panel_id] = avg_kw
             if self.data_store is not None:
                 self.data_store.insert_pv_interval(timestamp, panel_id, avg_kw)
         return pv_avg_by_panel
+
+    async def _sun_is_low(self) -> bool:
+        """Whether the sun is below PV_OFF_BELOW_ELEVATION, by HA's sun.sun,
+        which knows the user's location (AppDaemon's own sun times use the
+        fixed location in appdaemon.yaml). Without the elevation attribute
+        this falls back to the state; without sun.sun it is never low."""
+        sun = await self.hass.get_state("sun.sun", attribute="all")
+        if not isinstance(sun, dict):
+            return False
+        elevation = (sun.get("attributes") or {}).get("elevation")
+        if isinstance(elevation, (int, float)):
+            return elevation < self.PV_OFF_BELOW_ELEVATION
+        return sun.get("state") == "below_horizon"
 
     # ── Charger power monitoring ───────────────────────────────────────
 
@@ -981,7 +1023,7 @@ class DataMonitor:
             # (net household) load derived in the grid conclusion.
             if timestamp is not None:
                 local_now = get_local_now()
-                pv_avg_by_panel = self._conclude_pv_interval(timestamp, local_now)
+                pv_avg_by_panel = await self._conclude_pv_interval(timestamp, local_now)
                 self._conclude_grid_interval(
                     timestamp, local_now, average_power_kw, pv_avg_by_panel
                 )

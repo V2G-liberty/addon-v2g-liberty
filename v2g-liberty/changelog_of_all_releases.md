@@ -13,6 +13,7 @@ That file also contains possible changes that the next release might include.
 ### Fixed
 
 - 🪲 BUG: A markup or VAT saved empty stopped V2G Liberty at every start (#562)
+- 🪲 BUG: A missing or unavailable solar or grid sensor gave 0 or an old value, not a gap (#563)
 - 🪲 BUG: Stop and then Automatic in quick succession could leave the charger not driven (#568)
 
 ## 0.9.1 (unreleased)

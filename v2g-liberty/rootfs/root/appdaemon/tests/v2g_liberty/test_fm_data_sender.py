@@ -983,6 +983,28 @@ class TestSendPvData:
         assert data_store._last_sent["pv"] == _ts(10, 5)
 
     @pytest.mark.asyncio
+    async def test_unknown_power_and_missing_row_are_gaps(
+        self, sender, data_store, fm_client
+    ):
+        """A panel without a value is posted as a gap (None), never as 0."""
+        c.SOLAR_PANELS = [_PV_PANEL_1, _PV_PANEL_2]
+        data_store._last_sent["pv"] = _ts(9, 55)
+        data_store.get_pv_intervals_since.return_value = [
+            _make_pv_row(_ts(10, 0), "sp_1", None),
+            _make_pv_row(_ts(10, 0), "sp_2", 3.1),
+            _make_pv_row(_ts(10, 5), "sp_1", 2.7),
+            # no row for sp_2 at 10:05
+        ]
+
+        await sender._send_pv_data()
+
+        values = {
+            call.kwargs["sensor_id"]: call.kwargs["values"]
+            for call in fm_client.post_sensor_data.call_args_list
+        }
+        assert values == {601: [None, 2.7], 602: [3.1, None]}
+
+    @pytest.mark.asyncio
     async def test_failure_does_not_advance_last_sent(
         self, sender, data_store, fm_client
     ):
