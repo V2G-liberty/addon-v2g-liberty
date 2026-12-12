@@ -1,0 +1,367 @@
+"""Tests for the forecasting automations V2G Liberty creates in FlexMeasures."""
+
+from unittest.mock import Mock
+
+import pytest
+from flexmeasures_client.exceptions import InsufficientServerVersionError
+
+from apps.v2g_liberty.forecast_automations import (
+    AUTOMATION_NAME_MAX,
+    ForecastTarget,
+    automation_name,
+    cron_for,
+    deactivate_forecast_automation,
+    ensure_forecast_automations,
+    forecast_sensor_of,
+    nearest_irradiance_sensor,
+)
+
+MAINS = 178
+HOME = (52.37, 4.89)  # a home in the north of the Netherlands
+
+UTRECHT = {
+    "id": 10,
+    "name": "Weather station Utrecht",
+    "generic_asset_type": {"id": 13, "name": "weather station"},
+    "latitude": 52.0867,
+    "longitude": 5.088,
+    "sensors": [{"id": 19, "name": "temperature"}, {"id": 20, "name": "irradiance"}],
+}
+ANTWERP = {
+    "id": 372,
+    "name": "Weather station Antwerp",
+    "generic_asset_type": {"id": 13, "name": "weather station"},
+    "latitude": 51.260197,
+    "longitude": 4.402771,
+    "sensors": [{"id": 1168, "name": "irradiance"}],
+}
+MARKET = {
+    "id": 27,
+    "name": "NL electricity market",
+    "generic_asset_type": {"id": 14, "name": "market zone"},
+    "latitude": 52.1,
+    "longitude": 5.6,
+    "sensors": [{"id": 55, "name": "irradiance"}],
+}
+
+
+def house(*sensor_ids):
+    return [
+        ForecastTarget(MAINS, sid, f"Residential Load L{i}", solar=False)
+        for i, sid in enumerate(sensor_ids, start=1)
+    ]
+
+
+def panel(asset_id, sensor_id, name):
+    return ForecastTarget(asset_id, sensor_id, name, solar=True)
+
+
+class FakeClient:
+    """The automation calls of the FlexMeasures client, on a dict of
+    automations by id. ``details`` gives what get_automation returns."""
+
+    def __init__(self, automations=(), public=(UTRECHT, ANTWERP, MARKET)):
+        self.automations = {a["id"]: dict(a) for a in automations}
+        self.public = list(public)
+        self.created = []
+        self.updated = []
+        self.next_id = 900
+        self.fail_on_sensor = None
+        self.list_error = None
+        self.lookup_error = None
+
+    async def get_automations(self, asset_id, include_child_assets=True):
+        if self.list_error:
+            raise self.list_error
+        assert asset_id == MAINS and include_child_assets
+        return [
+            {k: a[k] for k in ("id", "asset", "type", "name", "active")}
+            for a in self.automations.values()
+        ]
+
+    async def get_automation(self, asset_id, automation_id):
+        a = self.automations[automation_id]
+        assert a["asset"] == asset_id
+        return {**a, "parameters": a.get("parameters", {})}
+
+    async def add_automation(self, **kwargs):
+        if kwargs["parameters"]["sensor"] == self.fail_on_sensor:
+            raise ValueError("Request failed with status code 422: refused.")
+        self.created.append(kwargs)
+        self.next_id += 1
+        return {"id": self.next_id}
+
+    async def update_automation(self, asset_id, automation_id, **kwargs):
+        self.updated.append((asset_id, automation_id, kwargs))
+        return {}
+
+    async def request(self, uri, method, params=None):
+        assert (uri, method) == ("assets/public", "GET")
+        assert "generic_asset_type" in params["fields"]
+        if self.lookup_error:
+            raise self.lookup_error
+        return self.public, 200
+
+
+def existing(automation_id, asset, sensor, active=True, kind="forecasting"):
+    return {
+        "id": automation_id,
+        "asset": asset,
+        "type": kind,
+        "name": f"automation {automation_id}",
+        "active": active,
+        "parameters": {"sensor": sensor},
+    }
+
+
+async def ensure(client, targets, location=HOME):
+    log = Mock()
+    await ensure_forecast_automations(client, MAINS, targets, *location, log)
+    return log
+
+
+def warnings(log):
+    return [c.args[0] for c in log.call_args_list if c.kwargs.get("level") == "WARNING"]
+
+
+@pytest.mark.asyncio
+async def test_each_sensor_gets_an_hourly_forecast_the_panels_with_irradiance():
+    client = FakeClient()
+    await ensure(client, house(583, 584, 585) + [panel(179, 512, "SolarEdge (set 2)")])
+
+    by_sensor = {a["parameters"]["sensor"]: a for a in client.created}
+    assert sorted(by_sensor) == [512, 583, 584, 585]
+    assert by_sensor[583] == {
+        "asset_id": MAINS,
+        "name": "Residential Load L1 forecast",
+        "cron": "43 * * * *",
+        "automation_type": "forecasting",
+        "parameters": {"sensor": 583},
+        "config": None,
+    }
+    assert by_sensor[512]["asset_id"] == 179
+    assert by_sensor[512]["name"] == "SolarEdge (set 2) forecast"
+    # Utrecht is nearer to this home than Antwerp.
+    assert by_sensor[512]["config"] == {"future-regressors": [20]}
+
+
+@pytest.mark.asyncio
+async def test_a_sensor_that_already_has_one_is_left_alone():
+    client = FakeClient(
+        automations=[
+            existing(86, MAINS, 583),
+            existing(87, MAINS, 584, active=False),
+            existing(90, 184, 531),
+        ]
+    )
+    log = await ensure(client, house(583, 584) + [panel(184, 531, "SMA (set1)")])
+
+    assert client.created == []
+    # A paused one on the house is someone's choice, not the app's.
+    assert client.updated == []
+    # The log still shows that the check ran.
+    log.assert_called_with(
+        "Forecasting automations for 3 sensors: 0 created, "
+        "0 switched back on, 3 already there."
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_panel_that_returns_gets_its_paused_forecast_back():
+    client = FakeClient(automations=[existing(90, 184, 531, active=False)])
+    await ensure(client, [panel(184, 531, "SMA (set1)")])
+
+    assert client.created == []
+    assert client.updated == [(184, 90, {"active": True})]
+
+
+@pytest.mark.asyncio
+async def test_a_panel_with_an_active_forecast_besides_a_paused_one_is_left_alone():
+    client = FakeClient(
+        automations=[existing(90, 184, 531), existing(95, 184, 531, active=False)]
+    )
+    await ensure(client, [panel(184, 531, "SMA (set1)")])
+
+    assert client.created == []
+    assert client.updated == []
+
+
+@pytest.mark.asyncio
+async def test_other_kinds_of_automation_do_not_count():
+    client = FakeClient(automations=[existing(5, MAINS, 583, kind="reporting")])
+    await ensure(client, house(583))
+
+    assert [a["parameters"]["sensor"] for a in client.created] == [583]
+
+
+@pytest.mark.parametrize(
+    "public, location",
+    [
+        ((MARKET,), HOME),  # no weather station at all
+        ((UTRECHT, ANTWERP), (None, None)),  # no home location in HA
+        ((UTRECHT, ANTWERP), (59.91, 10.75)),  # Oslo: Utrecht is ~900 km away
+    ],
+    ids=["no-station", "no-location", "too-far"],
+)
+@pytest.mark.asyncio
+async def test_without_a_station_the_panel_forecast_goes_without_irradiance(
+    public, location
+):
+    client = FakeClient(public=public)
+    await ensure(client, [panel(179, 512, "SolarEdge (set 2)")], location)
+
+    assert [a["config"] for a in client.created] == [None]
+
+
+@pytest.mark.asyncio
+async def test_all_of_the_netherlands_is_within_reach_of_a_station():
+    client = FakeClient()
+    # Delfzijl, the farthest from Utrecht and Antwerp: ~185 km.
+    await ensure(client, [panel(179, 512, "SolarEdge (set 2)")], (53.33, 6.92))
+
+    assert [a["config"] for a in client.created] == [{"future-regressors": [20]}]
+
+
+@pytest.mark.parametrize(
+    "error, public",
+    [
+        (TimeoutError("no answer"), (UTRECHT, ANTWERP)),
+        (None, None),  # an empty answer is no "no station"
+    ],
+    ids=["request-fails", "empty-answer"],
+)
+@pytest.mark.asyncio
+async def test_a_failed_station_lookup_postpones_the_new_panel_forecasts(error, public):
+    # The regressor cannot be added later, so creating it now without one
+    # would leave the panel without irradiance for good.
+    client = FakeClient(automations=[existing(90, 184, 531, active=False)])
+    client.public = public
+    client.lookup_error = error
+    log = await ensure(
+        client,
+        house(583)
+        + [panel(179, 512, "SolarEdge (set 2)"), panel(184, 531, "SMA (set1)")],
+    )
+
+    # The house goes on; a returning panel needs no lookup to be switched on.
+    assert [a["parameters"]["sensor"] for a in client.created] == [583]
+    assert client.updated == [(184, 90, {"active": True})]
+    assert len(warnings(log)) == 1
+    assert "next run" in warnings(log)[0]
+    log.assert_called_with(
+        "Forecasting automations for 3 sensors: 1 created, "
+        "1 switched back on, 0 already there, 1 postponed."
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_stations_are_only_looked_up_for_a_panel_without_a_forecast():
+    client = FakeClient(automations=[existing(89, 179, 512)])
+    client.request = Mock(side_effect=AssertionError("no lookup expected"))
+    await ensure(client, house(583) + [panel(179, 512, "SolarEdge (set 2)")])
+
+    assert [a["parameters"]["sensor"] for a in client.created] == [583]
+
+
+@pytest.mark.asyncio
+async def test_a_server_without_automations_is_no_failure():
+    client = FakeClient()
+    client.list_error = InsufficientServerVersionError("server of 1.1.0 or above")
+    log = await ensure(client, house(583))
+
+    assert client.created == []
+    assert warnings(log) == []
+
+
+@pytest.mark.asyncio
+async def test_one_refusal_does_not_stop_the_others():
+    client = FakeClient()
+    client.fail_on_sensor = 584
+    log = await ensure(client, house(583, 584, 585))
+
+    assert [a["parameters"]["sensor"] for a in client.created] == [583, 585]
+    assert len(warnings(log)) == 1
+    assert "Residential Load L2" in warnings(log)[0]
+    log.assert_called_with(
+        "Forecasting automations for 3 sensors: 2 created, "
+        "0 switched back on, 0 already there, 1 failed."
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failing_read_creates_nothing():
+    # Creating without knowing what exists could double Seita's automations.
+    client = FakeClient()
+    client.list_error = ValueError("Request failed with status code 500")
+    log = await ensure(client, house(583))
+
+    assert client.created == []
+    assert len(warnings(log)) == 1
+
+
+@pytest.mark.asyncio
+async def test_nothing_happens_before_the_grid_connection_is_provisioned():
+    client = FakeClient()
+    await ensure_forecast_automations(client, None, house(583), *HOME, Mock())
+
+    assert client.created == []
+
+
+@pytest.mark.asyncio
+async def test_a_removed_panel_has_its_forecast_switched_off():
+    client = FakeClient(automations=[existing(89, 179, 512), existing(86, MAINS, 583)])
+    await deactivate_forecast_automation(
+        client, MAINS, 512, "SolarEdge (set 2)", Mock()
+    )
+
+    assert client.updated == [(179, 89, {"active": False})]
+
+
+@pytest.mark.asyncio
+async def test_switching_off_without_an_automation_does_nothing():
+    client = FakeClient(automations=[existing(89, 179, 512, active=False)])
+    log = Mock()
+    await deactivate_forecast_automation(client, MAINS, 512, "SolarEdge (set 2)", log)
+    client.list_error = ValueError("Request failed with status code 500")
+    await deactivate_forecast_automation(client, MAINS, 512, "SolarEdge (set 2)", log)
+
+    assert client.updated == []
+    assert len(warnings(log)) == 1
+
+
+def test_the_nearest_station_wins_by_distance():
+    # A home in Zeeuws-Vlaanderen is nearer to Antwerp than to Utrecht.
+    found = nearest_irradiance_sensor([UTRECHT, ANTWERP, MARKET], 51.30, 3.80)
+
+    assert (found.sensor_id, found.station) == (1168, "Weather station Antwerp")
+    assert 40 < found.distance_km < 45
+
+
+def test_a_station_without_coordinates_or_irradiance_is_passed_over():
+    no_coordinates = {**ANTWERP, "latitude": None}
+    no_irradiance = {**UTRECHT, "sensors": [{"id": 19, "name": "temperature"}]}
+
+    assert nearest_irradiance_sensor([no_coordinates, no_irradiance], *HOME) is None
+
+
+@pytest.mark.parametrize(
+    "details, sensor",
+    [
+        ({"parameters": {"sensor": 583}}, 583),
+        ({"parameters": {"sensor": {"id": 583}}}, 583),
+        ({"parameters": {}, "output-sensors": [583]}, 583),
+        ({"parameters": {}, "output-sensors": [{"id": 583}]}, 583),
+        ({"parameters": {}, "output-sensors": [583, 584]}, None),
+        ({}, None),
+    ],
+)
+def test_the_forecast_sensor_is_read_from_the_details(details, sensor):
+    assert forecast_sensor_of(details) == sensor
+
+
+def test_names_and_minutes():
+    assert automation_name("SMA (set1)") == "SMA (set1) forecast"
+    assert len(automation_name("x" * 100)) == AUTOMATION_NAME_MAX
+    assert cron_for(583) == "43 * * * *"
+    assert cron_for(584) == "44 * * * *"
+    assert cron_for(60) == "0 * * * *"

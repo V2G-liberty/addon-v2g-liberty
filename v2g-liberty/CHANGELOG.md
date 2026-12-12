@@ -5,11 +5,13 @@
 ### Added
 
 - 🚀 FEAT: Generic Dutch contract: markup and VAT count in the schedule from 2027 (#561, #562)
+- 🚀 FEAT: A notification when the charger does not charge a car below its minimum SoC (#567)
 
 ### Fixed
 
 - 🪲 BUG: A markup or VAT saved empty stopped V2G Liberty at every start (#562)
 - 🪲 BUG: A missing or unavailable solar or grid sensor gave 0 or an old value, not a gap (#563)
+- 🪲 BUG: Stop and then Automatic in quick succession could leave the charger not driven (#568)
 
 ## 0.9.1 (unreleased)
 
