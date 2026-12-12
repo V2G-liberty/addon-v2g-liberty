@@ -903,6 +903,12 @@ class V2GLibertyGlobals:
         c.SOLAR_PANELS = panels
         self.__log(f"Solar panels: {len(panels)} configured")
 
+    def __signal_solar_panels_changed(self):
+        """Let data_monitor register its PV listeners on the saved panels,
+        without an app restart."""
+        if self.event_bus is not None:
+            self.event_bus.emit_event("solar_panels_changed")
+
     def __initialise_grid_connection_settings(self):
         """Load grid connection settings from JSON and set constants."""
         self.__log("called")
@@ -1342,6 +1348,7 @@ class V2GLibertyGlobals:
 
         self.v2g_settings.store_object("solar_panels", panels)
         self.__initialise_solar_panel_settings()
+        self.__signal_solar_panels_changed()
         self.__ensure_forecast_automations_soon()
         self.hass.fire_event("save_solar_panel.result", solar_panels=c.SOLAR_PANELS)
 
@@ -1471,6 +1478,7 @@ class V2GLibertyGlobals:
 
         self.v2g_settings.store_object("solar_panels", new_panels)
         self.__initialise_solar_panel_settings()
+        self.__signal_solar_panels_changed()
         self.__switch_off_forecast_automation_soon(deleted)
         self.hass.fire_event("delete_solar_panel.result", solar_panels=c.SOLAR_PANELS)
 

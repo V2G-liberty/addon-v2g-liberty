@@ -255,6 +255,14 @@ class EventBus(AsyncIOEventEmitter):
           `c.GRID_*` constants directly, so no arguments are passed.
         - **Emitted by** v2g_globals
 
+    - `solar_panels_changed`:
+        - **Description**: Emitted after a solar panel was saved (added or
+          changed) or removed. Used by data_monitor to cancel its PV
+          listeners and register them on the panels as they are now, without
+          an app restart. Listeners read `c.SOLAR_PANELS` directly, so no
+          arguments are passed.
+        - **Emitted by** v2g_globals
+
     """
 
     def __init__(self, hass: Hass):

@@ -17,6 +17,7 @@ from appdaemon.plugins.hass.hassapi import Hass
 from apps.v2g_liberty import constants as c
 from apps.v2g_liberty.data_monitor import DataMonitor
 from apps.v2g_liberty.event_bus import EventBus
+from apps.v2g_liberty.grid_connection.power_tracker import PowerTracker
 
 # pylint: disable=C0116,W0621
 # Pylint disabled for:
@@ -1217,6 +1218,196 @@ class TestPvMonitoringSetup:
         await monitor._setup_pv_listeners(TEST_NOW)
 
         assert monitor._pv_scales["sp_1"] == pytest.approx(0.001)
+
+
+class TestPvListenersFollowSavedPanels:
+    """A panel saved or removed while running is picked up without a
+    restart, as the grid sensors are."""
+
+    T1 = TEST_NOW + timedelta(minutes=5)
+
+    @pytest.fixture
+    def pv_monitor(self, monitor):
+        monitor._pv_trackers = {}
+        monitor._pv_scales = {}
+        monitor._pv_entities = {}
+        monitor._pv_listener_handles = []
+        monitor.hass.get_state = AsyncMock(
+            side_effect=_states(
+                {
+                    "sensor.pv_south": "1000",
+                    "sensor.pv_north": "2000",
+                    "sun.sun": _sun(30.0),
+                }
+            )
+        )
+        return monitor
+
+    @pytest.mark.asyncio
+    async def test_initialise_listens_for_the_signal(
+        self, monitor, event_bus, data_store
+    ):
+        data_store.get_last_meter_totals = MagicMock(return_value=(None, None))
+
+        await monitor.initialize()
+
+        event_bus.add_event_listener.assert_any_call(
+            "solar_panels_changed", monitor._on_solar_panels_changed
+        )
+
+    @pytest.mark.asyncio
+    async def test_setup_keeps_one_handle_per_panel(self, pv_monitor, hass):
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        hass.listen_state.side_effect = ["h1", "h2"]
+
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        assert pv_monitor._pv_listener_handles == ["h1", "h2"]
+
+    @pytest.mark.asyncio
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_a_panel_added_while_running_is_recorded(
+        self, mock_now, pv_monitor, data_store
+    ):
+        # It had no tracker until a restart, so the house load of its
+        # phase was unknown until then.
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        mock_now.return_value = TEST_NOW
+        await pv_monitor._on_solar_panels_changed()
+        concluded = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert concluded == {"sp_1": 1.0, "sp_2": 2.0}
+
+    @pytest.mark.asyncio
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_a_removed_panel_is_no_longer_recorded(
+        self, mock_now, pv_monitor, hass, data_store
+    ):
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        hass.listen_state.side_effect = ["h1", "h2", "h3"]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        c.SOLAR_PANELS = [_panel("sp_2", "sensor.pv_north")]
+        mock_now.return_value = TEST_NOW
+        await pv_monitor._on_solar_panels_changed()
+        await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        cancelled = [call.args[0] for call in hass.cancel_listen_state.call_args_list]
+        assert cancelled == ["h1", "h2"]
+        assert pv_monitor._pv_listener_handles == ["h3"]
+        stored = [call.args for call in data_store.insert_pv_interval.call_args_list]
+        assert stored == [("ts", "sp_2", 2.0)]
+
+    @pytest.mark.asyncio
+    async def test_a_changed_power_entity_is_listened_to(self, pv_monitor, hass):
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_north")]
+        hass.listen_state.reset_mock()
+        await pv_monitor._on_solar_panels_changed()
+
+        listened = [call.args[1] for call in hass.listen_state.call_args_list]
+        assert listened == ["sensor.pv_north"]
+        assert pv_monitor._pv_entities == {"sp_1": "sensor.pv_north"}
+
+    @pytest.mark.asyncio
+    async def test_a_tracker_added_during_a_conclusion_does_not_break_it(
+        self, pv_monitor
+    ):
+        # With the sun low, a panel without a value makes the conclusion ask
+        # HA whether its entity exists. A re-registration that is underway
+        # can add a tracker in that moment.
+        base = _states({"sensor.pv_south": "unavailable", "sun.sun": _sun(-10.0)})
+        pv_monitor.hass.get_state = AsyncMock(side_effect=base)
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        async def get_state(entity_id, attribute=None, **kwargs):
+            if entity_id == "sensor.pv_south" and attribute is None:
+                pv_monitor._pv_trackers["sp_2"] = PowerTracker()
+            return await base(entity_id, attribute=attribute, **kwargs)
+
+        pv_monitor.hass.get_state = AsyncMock(side_effect=get_state)
+
+        concluded = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert concluded == {"sp_1": 0.0}
+
+    @pytest.mark.asyncio
+    async def test_a_teardown_during_a_conclusion_keeps_the_night_at_0(
+        self, pv_monitor
+    ):
+        # A panel concluded after the teardown still finds its entity, so
+        # with the sun low it counts as off rather than as a gap.
+        base = _states(
+            {
+                "sensor.pv_south": "unavailable",
+                "sensor.pv_north": "unavailable",
+                "sun.sun": _sun(-10.0),
+            }
+        )
+        pv_monitor.hass.get_state = AsyncMock(side_effect=base)
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        async def get_state(entity_id, attribute=None, **kwargs):
+            if entity_id == "sensor.pv_south" and attribute is None:
+                pv_monitor._pv_entities = {}
+            return await base(entity_id, attribute=attribute, **kwargs)
+
+        pv_monitor.hass.get_state = AsyncMock(side_effect=get_state)
+
+        concluded = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert concluded == {"sp_1": 0.0, "sp_2": 0.0}
+
+    @pytest.mark.asyncio
+    async def test_removing_the_last_panel_leaves_nothing_listening(
+        self, pv_monitor, hass
+    ):
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
+        hass.listen_state.side_effect = ["h1"]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        c.SOLAR_PANELS = []
+        await pv_monitor._on_solar_panels_changed()
+
+        hass.cancel_listen_state.assert_called_once_with("h1")
+        assert pv_monitor._pv_trackers == {}
+        assert pv_monitor._pv_listener_handles == []
+
+    @pytest.mark.asyncio
+    async def test_a_listener_that_cannot_be_cancelled_does_not_stop_the_rest(
+        self, pv_monitor, hass
+    ):
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        hass.listen_state.side_effect = ["h1", "h2", "h3", "h4"]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+        hass.cancel_listen_state.side_effect = [Exception("gone"), None]
+
+        await pv_monitor._on_solar_panels_changed()
+
+        assert hass.cancel_listen_state.call_count == 2
+        assert pv_monitor._pv_listener_handles == ["h3", "h4"]
 
 
 class TestPvPowerHandler:
