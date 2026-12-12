@@ -18,6 +18,10 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: A solar panel added or changed while running was only measured after a restart (#570)
 - 🪲 BUG: After a start, the first schedule could miss the reservations in an HA calendar (#572)
 
+### Changed
+
+- ⬆️ Bump card-mod to 3.4.6, and version its URL so browsers load the update (#573)
+
 ## 0.9.1 (unreleased)
 
 ### Added
