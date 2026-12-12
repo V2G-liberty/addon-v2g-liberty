@@ -113,12 +113,21 @@ async def test_the_calendar_is_read_during_initialisation_not_on_a_timer(
     assert recurring.await_args.kwargs["interval"] == client.POLLING_INTERVAL_SECONDS
 
 
-_REFUSED = {
+_TOO_EARLY = {
     "success": False,
     "error": {
         "code": "service_validation_error",
-        "message": "The action requires responses and must be called with "
-        "return_response=True",
+        "message": "Validation error: The action requires responses and must be "
+        "called with return_response=True",
+    },
+}
+# A refusal that asking again does not cure, such as an entity that was
+# removed or renamed.
+_OTHER_REFUSAL = {
+    "success": False,
+    "error": {
+        "code": "service_validation_error",
+        "message": "Validation error: Referenced entities calendar.car are missing",
     },
 }
 _EVENTS = {"result": {"response": {"calendar.car": {"events": []}}}}
@@ -126,7 +135,8 @@ _EVENTS = {"result": {"response": {"calendar.car": {"events": []}}}}
 
 async def _initialise_with_answers(monkeypatch, answers):
     """Run initialise_calendar on a calendar integration that gives these
-    answers in turn; returns the client, its hass and the sleep mock."""
+    answers in turn. Returns the client, its hass, the sleep mock, the
+    connection-status mock and the result."""
     from apps.v2g_liberty import constants as c
 
     monkeypatch.setattr(c, "TZ", timezone(timedelta(hours=1)), raising=False)
@@ -138,6 +148,7 @@ async def _initialise_with_answers(monkeypatch, answers):
     hass.call_service = AsyncMock(side_effect=answers)
     client = ReservationsClient(hass, event_bus=AsyncMock(spec=EventBus))
     sleep = AsyncMock()
+    status = AsyncMock()
 
     with (
         patch(
@@ -145,48 +156,98 @@ async def _initialise_with_answers(monkeypatch, answers):
             AsyncMock(return_value="timer-1"),
         ),
         patch.object(
-            client, "_ReservationsClient__set_caldav_connection_status", AsyncMock()
+            client, "_ReservationsClient__set_caldav_connection_status", status
         ),
         patch("apps.v2g_liberty.reservations_client.asyncio.sleep", sleep),
     ):
         result = await client.initialise_calendar()
-    return client, hass, sleep, result
+    return client, hass, sleep, status, result
+
+
+def _statuses(status):
+    """The connection statuses set, in order, as (connected, error_message)."""
+    return [
+        (call.kwargs["connected"], call.kwargs.get("error_message", ""))
+        for call in status.await_args_list
+    ]
 
 
 @pytest.mark.asyncio
-async def test_a_first_read_refused_at_start_up_is_tried_again(
+async def test_a_first_read_asked_too_early_is_asked_again(
     mock_log_wrapper, monkeypatch
 ):
     """Right after AppDaemon starts, its list of Home Assistant services can
     still be empty, so calendar.get_events goes out without return_response
     and is refused. The first schedule then did not know the reservations
     until the next poll, five minutes later."""
-    client, hass, sleep, result = await _initialise_with_answers(
-        monkeypatch, [_REFUSED, _EVENTS]
+    client, hass, sleep, status, result = await _initialise_with_answers(
+        monkeypatch, [_TOO_EARLY, _EVENTS]
     )
 
     assert result == "Successfully connected"
     assert hass.call_service.await_count == 2
     sleep.assert_awaited_once_with(client.FIRST_POLL_RETRY_SECONDS)
+    # No error status flashes up while it is asked again.
+    assert _statuses(status) == [(True, "")]
 
 
 @pytest.mark.asyncio
-async def test_a_calendar_that_keeps_refusing_is_left_to_the_timer(
+async def test_a_calendar_asked_too_early_every_time_is_left_to_the_timer(
     mock_log_wrapper, monkeypatch
 ):
     attempts = ReservationsClient.FIRST_POLL_ATTEMPTS
-    _, hass, sleep, result = await _initialise_with_answers(
-        monkeypatch, [_REFUSED] * attempts
+    _, hass, sleep, status, result = await _initialise_with_answers(
+        monkeypatch, [_TOO_EARLY] * attempts
     )
 
-    assert result == "Successfully connected"
+    assert result == "Could not read the calendar"
     assert hass.call_service.await_count == attempts
     assert sleep.await_count == attempts - 1
+    assert _statuses(status) == [(False, "Could not read the calendar")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [_OTHER_REFUSAL, None])
+async def test_a_read_that_asking_again_does_not_cure_is_not_repeated(
+    mock_log_wrapper, monkeypatch, answer
+):
+    # A removed calendar would otherwise wait eight seconds at every start.
+    _, hass, sleep, status, result = await _initialise_with_answers(
+        monkeypatch, [answer]
+    )
+
+    assert result == "Could not read the calendar"
+    assert hass.call_service.await_count == 1
+    sleep.assert_not_awaited()
+    assert _statuses(status) == [(False, "Could not read the calendar")]
 
 
 @pytest.mark.asyncio
 async def test_a_first_read_that_works_is_not_repeated(mock_log_wrapper, monkeypatch):
-    _, hass, sleep, _ = await _initialise_with_answers(monkeypatch, [_EVENTS])
+    _, hass, sleep, status, result = await _initialise_with_answers(
+        monkeypatch, [_EVENTS]
+    )
 
+    assert result == "Successfully connected"
     assert hass.call_service.await_count == 1
     sleep.assert_not_awaited()
+    assert _statuses(status) == [(True, "")]
+
+
+@pytest.mark.asyncio
+async def test_a_later_poll_that_works_sets_the_status_back(
+    mock_log_wrapper, monkeypatch
+):
+    client, _, _, status, _ = await _initialise_with_answers(
+        monkeypatch, [_OTHER_REFUSAL, _EVENTS]
+    )
+
+    with patch.object(
+        client, "_ReservationsClient__set_caldav_connection_status", status
+    ):
+        assert await client._ReservationsClient__poll_calendar_integration() is True
+
+    assert _statuses(status) == [
+        (False, "Could not read the calendar"),
+        (True, ""),
+    ]
