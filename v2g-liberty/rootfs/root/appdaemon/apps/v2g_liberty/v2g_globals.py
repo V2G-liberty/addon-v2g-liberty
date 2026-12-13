@@ -370,6 +370,10 @@ class V2GLibertyGlobals:
     # missed. The panels to switch off are in _forecast_switch_offs.
     _forecast_automations_running: bool = False
     _forecast_automations_wanted: bool = False
+    # Settings key of the ids of the forecasting automations the app switched
+    # off itself (a removed panel's). Only those are switched back on; one
+    # paused on the server by someone else stays paused.
+    _FORECAST_SWITCHED_OFF_KEY = "forecast_automations_switched_off"
 
     def __init__(self, hass: Hass, notifier: Notifier, event_bus=None):
         self.hass = hass
@@ -1734,6 +1738,7 @@ class V2GLibertyGlobals:
         first also means a panel removed and added again ends up switched on.
         """
         try:
+            switched_off = self.__forecast_switched_off()
             while self._forecast_switch_offs or self._forecast_automations_wanted:
                 while self._forecast_switch_offs:
                     sensor_id, label = self._forecast_switch_offs.pop(0)
@@ -1743,7 +1748,9 @@ class V2GLibertyGlobals:
                         sensor_id,
                         label,
                         self.__log,
+                        switched_off=switched_off,
                     )
+                    self.__store_forecast_switched_off(switched_off)
                 if self._forecast_automations_wanted:
                     self._forecast_automations_wanted = False
                     await ensure_forecast_automations(
@@ -1753,9 +1760,27 @@ class V2GLibertyGlobals:
                         c.HA_LATITUDE,
                         c.HA_LONGITUDE,
                         self.__log,
+                        switched_off=switched_off,
                     )
+                    self.__store_forecast_switched_off(switched_off)
         finally:
             self._forecast_automations_running = False
+
+    def __forecast_switched_off(self) -> set[int]:
+        """The ids of the forecasting automations the app switched off."""
+        stored = self.v2g_settings.get_object(self._FORECAST_SWITCHED_OFF_KEY)
+        if not isinstance(stored, list):
+            return set()
+        return {i for i in stored if isinstance(i, int)}
+
+    def __store_forecast_switched_off(self, switched_off: set[int]):
+        """Keep the ids in the settings, so a restart between switching off
+        and on does not turn the app's own switch-off into a pause it leaves
+        alone. Written only when they changed."""
+        ids = sorted(switched_off)
+        stored = self.v2g_settings.get_object(self._FORECAST_SWITCHED_OFF_KEY, [])
+        if ids != stored:
+            self.v2g_settings.store_object(self._FORECAST_SWITCHED_OFF_KEY, ids)
 
     async def __on_fm_connection_status(self, state):
         """Self-heal grid provisioning when FlexMeasures becomes reachable.

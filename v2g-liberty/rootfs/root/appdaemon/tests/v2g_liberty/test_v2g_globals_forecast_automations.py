@@ -13,6 +13,25 @@ from apps.v2g_liberty.forecast_automations import ForecastTarget
 from apps.v2g_liberty.v2g_globals import V2GLibertyGlobals
 
 
+class FakeSettings:
+    """The object storage of the SettingsManager, without the file."""
+
+    def __init__(self):
+        self.objects = {}
+        self.writes = 0
+
+    def get_object(self, key, default=None):
+        value = self.objects.get(key)
+        return value if isinstance(value, (dict, list)) else default
+
+    def store_object(self, key, data):
+        self.objects[key] = data
+        self.writes += 1
+
+
+SWITCHED_OFF_KEY = "forecast_automations_switched_off"
+
+
 @pytest.fixture
 def instance(monkeypatch):
     monkeypatch.setattr(c, "FM_MAINS_CONNECTION_ASSET_ID", 178)
@@ -36,6 +55,7 @@ def instance(monkeypatch):
     obj._V2GLibertyGlobals__log = Mock()
     obj._forecast_switch_offs = []
     obj.fm_client_app = MagicMock()
+    obj.v2g_settings = FakeSettings()
     return obj
 
 
@@ -90,7 +110,7 @@ async def test_calls_close_together_start_one_run_and_a_late_one_one_more(
     runs = []
     at_once = {"now": 0, "most": 0}
 
-    async def slow_ensure(*args):
+    async def slow_ensure(*args, **kwargs):
         runs.append(args)
         at_once["now"] += 1
         at_once["most"] = max(at_once["most"], at_once["now"])
@@ -141,11 +161,11 @@ async def test_a_panel_removed_during_a_run_is_switched_off_after_it(
     release = asyncio.Event()
     order = []
 
-    async def slow_ensure(*args):
+    async def slow_ensure(*args, **kwargs):
         order.append("ensure")
         await release.wait()
 
-    async def switch_off(*args):
+    async def switch_off(*args, **kwargs):
         order.append("switch off")
 
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", slow_ensure)
@@ -173,10 +193,10 @@ async def test_a_panel_removed_and_added_again_ends_up_switched_on(
     opt_in(monkeypatch, True)
     order = []
 
-    async def ensure(*args):
+    async def ensure(*args, **kwargs):
         order.append("ensure")
 
-    async def switch_off(*args):
+    async def switch_off(*args, **kwargs):
         order.append("switch off")
 
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
@@ -190,3 +210,64 @@ async def test_a_panel_removed_and_added_again_ends_up_switched_on(
 
     # Switching off first, so the ensure switches the panel's one back on.
     assert order == ["switch off", "ensure"]
+
+
+@pytest.mark.asyncio
+async def test_the_automations_the_app_switched_off_are_kept_in_the_settings(
+    instance, monkeypatch
+):
+    # A restart between removing a panel and adding it again must not turn
+    # the app's own switch-off into a pause it leaves alone.
+    opt_in(monkeypatch, True)
+    instance.v2g_settings.objects[SWITCHED_OFF_KEY] = [77]
+    seen = []
+
+    async def switch_off(*args, switched_off):
+        switched_off.add(89)
+
+    async def ensure(*args, switched_off):
+        seen.append(set(switched_off))
+        switched_off.discard(77)
+
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+
+    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
+        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
+    )
+    await settle()
+    assert instance.v2g_settings.objects[SWITCHED_OFF_KEY] == [77, 89]
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+    assert seen == [{77, 89}]
+    assert instance.v2g_settings.objects[SWITCHED_OFF_KEY] == [89]
+
+
+@pytest.mark.asyncio
+async def test_the_settings_are_only_written_when_the_ids_change(instance, monkeypatch):
+    opt_in(monkeypatch, True)
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", AsyncMock())
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+
+    assert instance.v2g_settings.writes == 0
+
+
+@pytest.mark.parametrize("stored", [None, {"89": True}, [89, "90", None]])
+@pytest.mark.asyncio
+async def test_a_missing_or_odd_stored_value_reads_as_the_ids_it_holds(
+    instance, monkeypatch, stored
+):
+    opt_in(monkeypatch, True)
+    if stored is not None:
+        instance.v2g_settings.objects[SWITCHED_OFF_KEY] = stored
+    ensure = AsyncMock()
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+
+    expected = {89} if isinstance(stored, list) else set()
+    assert ensure.await_args.kwargs["switched_off"] == expected
