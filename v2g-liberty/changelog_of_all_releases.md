@@ -17,6 +17,7 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: Stop and then Automatic in quick succession could leave the charger not driven (#568)
 - 🪲 BUG: A solar panel added or changed while running was only measured after a restart (#570)
 - 🪲 BUG: After a start, the first schedule could miss the reservations in an HA calendar (#572)
+- 🪲 BUG: A calendar item with an apostrophe or & asked for a new schedule every 5 minutes (#575)
 
 ### Changed
 
