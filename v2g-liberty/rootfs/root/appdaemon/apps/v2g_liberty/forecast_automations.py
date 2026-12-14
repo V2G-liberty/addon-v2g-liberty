@@ -221,9 +221,11 @@ async def ensure_forecast_automations(
     except Exception as e:
         log(f"Reading the forecasting automations failed: {e}", level="WARNING")
         return
-    # Read from the server just now, so an id not among them is of one that
-    # was deleted: it can never be switched on again. A removed panel's stays,
-    # as its asset and automation remain.
+    # Keep only the ids among the automations just read. One not among them
+    # was deleted, or its sensor has an active automation besides it (which
+    # wins, and forecasts the sensor already), or its sensor cannot be read:
+    # in each case there is nothing for the app to switch on. A removed
+    # panel's stays, as its asset and automation remain.
     switched_off.intersection_update(a["id"] for a in by_sensor.values())
 
     irradiance = None
