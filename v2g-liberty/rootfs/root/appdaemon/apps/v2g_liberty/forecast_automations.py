@@ -15,8 +15,12 @@ panel is saved; a removed panel's automation is set inactive, not deleted.
 
 What it never does:
 - touch an automation that already forecasts a sensor (one Seita made by
-  hand stays as it is), except to switch a panel's back on when the panel
-  returns, since the app switched it off;
+  hand stays as it is, paused or not), except to switch one back on that the
+  app switched off itself. The caller keeps those ids, so a pause by the
+  server's operator stays a pause. Pausing (``active: false``) is therefore
+  how the operator stops a forecast for an installation. Deleting does not
+  stop it: a sensor without an automation gets a new one at the next run,
+  since deleted cannot be told from never made;
 - create a panel's automation while the weather station lookup failed: its
   regressor cannot be added later, so the panel waits for the next run;
 - let a failure stop anything else: a server without automations, a refusal
@@ -195,8 +199,18 @@ async def ensure_forecast_automations(
     latitude: float | None,
     longitude: float | None,
     log: Callable,
+    *,
+    switched_off: set[int],
 ) -> None:
-    """Give every target sensor a forecasting automation. Never raises."""
+    """Give every target sensor a forecasting automation. Never raises.
+
+    ``switched_off`` holds the ids of the automations the app switched off
+    itself; only those are switched back on, and leave the set when they are.
+    An inactive one that is not in it was paused by someone else and stays
+    as it is. One that is active again leaves the set too: someone switched
+    it on, so a later pause is theirs, not the app's. So does one that no
+    longer exists.
+    """
     if client is None or mains_asset_id is None or not targets:
         return
     try:
@@ -207,6 +221,12 @@ async def ensure_forecast_automations(
     except Exception as e:
         log(f"Reading the forecasting automations failed: {e}", level="WARNING")
         return
+    # Keep only the ids among the automations just read. One not among them
+    # was deleted, or its sensor has an active automation besides it (which
+    # wins, and forecasts the sensor already), or its sensor cannot be read:
+    # in each case there is nothing for the app to switch on. A removed
+    # panel's stays, as its asset and automation remain.
+    switched_off.intersection_update(a["id"] for a in by_sensor.values())
 
     irradiance = None
     lookup_failed = False
@@ -221,7 +241,7 @@ async def ensure_forecast_automations(
                 level="WARNING",
             )
 
-    created = switched_on = failed = postponed = 0
+    created = switched_on = paused = failed = postponed = 0
     for target in targets:
         existing = by_sensor.get(target.sensor_id)
         if existing is None and target.solar and lookup_failed:
@@ -231,14 +251,23 @@ async def ensure_forecast_automations(
             if existing is None:
                 await _create(client, target, irradiance, log)
                 created += 1
-            elif target.solar and not existing.get("active"):
+            elif existing.get("active"):
+                switched_off.discard(existing["id"])
+            elif existing["id"] in switched_off:
                 await client.update_automation(
                     existing["asset"], existing["id"], active=True
                 )
+                switched_off.discard(existing["id"])
                 switched_on += 1
                 log(
                     f"Switched the forecasting automation {existing['id']} of "
                     f"'{target.label}' back on."
+                )
+            else:
+                paused += 1
+                log(
+                    f"The forecasting automation {existing['id']} of "
+                    f"'{target.label}' is paused on the server; left as it is."
                 )
         except Exception as e:
             failed += 1
@@ -248,10 +277,11 @@ async def ensure_forecast_automations(
                 level="WARNING",
             )
     # One line also when nothing changed, so the log shows the check ran.
-    there = len(targets) - created - switched_on - failed - postponed
+    there = len(targets) - created - switched_on - paused - failed - postponed
     log(
         f"Forecasting automations for {len(targets)} sensors: {created} created, "
         f"{switched_on} switched back on, {there} already there"
+        f"{f', {paused} paused on the server' if paused else ''}"
         f"{f', {postponed} postponed' if postponed else ''}"
         f"{f', {failed} failed' if failed else ''}."
     )
@@ -282,10 +312,17 @@ async def _create(client, target: ForecastTarget, irradiance, log: Callable) -> 
 
 
 async def deactivate_forecast_automation(
-    client, mains_asset_id: int, sensor_id: int, label: str, log: Callable
+    client,
+    mains_asset_id: int,
+    sensor_id: int,
+    label: str,
+    log: Callable,
+    *,
+    switched_off: set[int],
 ) -> None:
-    """Switch off the forecasting automation of a removed panel's sensor.
-    Never raises."""
+    """Switch off the forecasting automation of a removed panel's sensor and
+    add its id to ``switched_off``. One that is already inactive is not the
+    app's to switch on later, so it is left out. Never raises."""
     if client is None or mains_asset_id is None or sensor_id is None:
         return
     try:
@@ -293,6 +330,7 @@ async def deactivate_forecast_automation(
         if existing is None or not existing.get("active"):
             return
         await client.update_automation(existing["asset"], existing["id"], active=False)
+        switched_off.add(existing["id"])
         log(f"Switched off the forecasting automation {existing['id']} of '{label}'.")
     except InsufficientServerVersionError:
         return

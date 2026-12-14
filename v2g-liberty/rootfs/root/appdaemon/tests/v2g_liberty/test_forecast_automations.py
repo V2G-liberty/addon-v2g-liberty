@@ -114,10 +114,21 @@ def existing(automation_id, asset, sensor, active=True, kind="forecasting"):
     }
 
 
-async def ensure(client, targets, location=HOME):
+async def ensure(client, targets, location=HOME, switched_off=None):
     log = Mock()
-    await ensure_forecast_automations(client, MAINS, targets, *location, log)
+    await ensure_forecast_automations(
+        client,
+        MAINS,
+        targets,
+        *location,
+        log,
+        switched_off=set() if switched_off is None else switched_off,
+    )
     return log
+
+
+def infos(log):
+    return [c.args[0] for c in log.call_args_list if "level" not in c.kwargs]
 
 
 def warnings(log):
@@ -159,20 +170,104 @@ async def test_a_sensor_that_already_has_one_is_left_alone():
     assert client.created == []
     # A paused one on the house is someone's choice, not the app's.
     assert client.updated == []
+    assert (
+        "The forecasting automation 87 of 'Residential Load L2' is paused "
+        "on the server; left as it is." in infos(log)
+    )
     # The log still shows that the check ran.
     log.assert_called_with(
         "Forecasting automations for 3 sensors: 0 created, "
-        "0 switched back on, 3 already there."
+        "0 switched back on, 2 already there, 1 paused on the server."
     )
 
 
 @pytest.mark.asyncio
-async def test_a_panel_that_returns_gets_its_paused_forecast_back():
+async def test_a_panel_that_returns_gets_the_forecast_the_app_switched_off_back():
     client = FakeClient(automations=[existing(90, 184, 531, active=False)])
-    await ensure(client, [panel(184, 531, "SMA (set1)")])
+    switched_off = {90}
+    await ensure(client, [panel(184, 531, "SMA (set1)")], switched_off=switched_off)
 
     assert client.created == []
     assert client.updated == [(184, 90, {"active": True})]
+    # Switched on, so a later pause is no longer the app's own.
+    assert switched_off == set()
+
+
+@pytest.mark.asyncio
+async def test_a_panel_forecast_paused_by_someone_else_stays_paused():
+    # Seita pauses an automation to stop it; switching it on at every start
+    # would leave them only deleting it, which the app then undoes too.
+    # 90 is the app's own, of a removed panel: it does not make 89 the app's.
+    client = FakeClient(
+        automations=[
+            existing(89, 179, 512, active=False),
+            existing(90, 184, 531, active=False),
+        ]
+    )
+    switched_off = {90}
+    log = await ensure(
+        client, [panel(179, 512, "SolarEdge (set 2)")], switched_off=switched_off
+    )
+
+    assert client.created == []
+    assert client.updated == []
+    assert switched_off == {90}
+    log.assert_called_with(
+        "Forecasting automations for 1 sensors: 0 created, "
+        "0 switched back on, 0 already there, 1 paused on the server."
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_forecast_someone_switched_on_again_is_no_longer_the_apps():
+    # Otherwise their later pause would be undone as if it were the app's.
+    client = FakeClient(automations=[existing(90, 184, 531)])
+    switched_off = {90}
+    await ensure(client, [panel(184, 531, "SMA (set1)")], switched_off=switched_off)
+
+    assert client.updated == []
+    assert switched_off == set()
+
+
+@pytest.mark.asyncio
+async def test_the_ids_of_deleted_automations_are_forgotten():
+    # A removed panel's automation is still on the server, so it stays
+    # remembered for when the panel returns; 55 was deleted there.
+    client = FakeClient(
+        automations=[existing(86, MAINS, 583), existing(90, 184, 531, active=False)]
+    )
+    switched_off = {55, 90}
+    await ensure(client, house(583), switched_off=switched_off)
+
+    assert client.updated == []
+    assert switched_off == {90}
+
+
+@pytest.mark.asyncio
+async def test_a_failing_read_forgets_nothing():
+    client = FakeClient()
+    client.list_error = ValueError("Request failed with status code 500")
+    switched_off = {55}
+    await ensure(client, house(583), switched_off=switched_off)
+
+    assert switched_off == {55}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_switch_on_is_tried_again_next_run():
+    client = FakeClient(automations=[existing(90, 184, 531, active=False)])
+
+    async def refuse(*args, **kwargs):
+        raise ValueError("Request failed with status code 503")
+
+    client.update_automation = refuse
+    switched_off = {90}
+    log = await ensure(
+        client, [panel(184, 531, "SMA (set1)")], switched_off=switched_off
+    )
+
+    assert switched_off == {90}
+    assert len(warnings(log)) == 1
 
 
 @pytest.mark.asyncio
@@ -241,6 +336,7 @@ async def test_a_failed_station_lookup_postpones_the_new_panel_forecasts(error, 
         client,
         house(583)
         + [panel(179, 512, "SolarEdge (set 2)"), panel(184, 531, "SMA (set1)")],
+        switched_off={90},
     )
 
     # The house goes on; a returning panel needs no lookup to be switched on.
@@ -302,7 +398,9 @@ async def test_a_failing_read_creates_nothing():
 @pytest.mark.asyncio
 async def test_nothing_happens_before_the_grid_connection_is_provisioned():
     client = FakeClient()
-    await ensure_forecast_automations(client, None, house(583), *HOME, Mock())
+    await ensure_forecast_automations(
+        client, None, house(583), *HOME, Mock(), switched_off=set()
+    )
 
     assert client.created == []
 
@@ -310,22 +408,51 @@ async def test_nothing_happens_before_the_grid_connection_is_provisioned():
 @pytest.mark.asyncio
 async def test_a_removed_panel_has_its_forecast_switched_off():
     client = FakeClient(automations=[existing(89, 179, 512), existing(86, MAINS, 583)])
+    switched_off = {90}
     await deactivate_forecast_automation(
-        client, MAINS, 512, "SolarEdge (set 2)", Mock()
+        client, MAINS, 512, "SolarEdge (set 2)", Mock(), switched_off=switched_off
     )
 
     assert client.updated == [(179, 89, {"active": False})]
+    # Remembered, so the app switches it on again when the panel returns.
+    assert switched_off == {89, 90}
 
 
 @pytest.mark.asyncio
 async def test_switching_off_without_an_automation_does_nothing():
+    # Already inactive: paused by someone else, so not the app's to switch
+    # on when the panel returns.
     client = FakeClient(automations=[existing(89, 179, 512, active=False)])
     log = Mock()
-    await deactivate_forecast_automation(client, MAINS, 512, "SolarEdge (set 2)", log)
+    switched_off = set()
+    await deactivate_forecast_automation(
+        client, MAINS, 512, "SolarEdge (set 2)", log, switched_off=switched_off
+    )
     client.list_error = ValueError("Request failed with status code 500")
-    await deactivate_forecast_automation(client, MAINS, 512, "SolarEdge (set 2)", log)
+    await deactivate_forecast_automation(
+        client, MAINS, 512, "SolarEdge (set 2)", log, switched_off=switched_off
+    )
 
     assert client.updated == []
+    assert switched_off == set()
+    assert len(warnings(log)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_refused_switch_off_is_not_remembered():
+    client = FakeClient(automations=[existing(89, 179, 512)])
+
+    async def refuse(*args, **kwargs):
+        raise ValueError("Request failed with status code 503")
+
+    client.update_automation = refuse
+    log = Mock()
+    switched_off = set()
+    await deactivate_forecast_automation(
+        client, MAINS, 512, "SolarEdge (set 2)", log, switched_off=switched_off
+    )
+
+    assert switched_off == set()
     assert len(warnings(log)) == 1
 
 
