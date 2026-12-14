@@ -617,8 +617,12 @@ class ReservationsClient(AsyncIOEventEmitter):
         return True
 
     async def __set_events_in_main_app(self, v2g_args: str = ""):
+        # Send copies. The listeners then get events of their own: what they
+        # change in them cannot make the next poll's comparison see a change
+        # that is not in the calendar.
+        v2g_events = [dict(v2g_event) for v2g_event in self.v2g_events]
         try:
-            self.emit("calendar_change", v2g_events=self.v2g_events, v2g_args=v2g_args)
+            self.emit("calendar_change", v2g_events=v2g_events, v2g_args=v2g_args)
             await self.wait_for_complete()
         except Exception as e:
             self.__log(f"Problem calendar_change event. Exception: {e}.")
