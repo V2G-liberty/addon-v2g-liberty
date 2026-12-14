@@ -2211,7 +2211,7 @@ class V2Gliberty:
             v2g_event=v2g_event,
         )
         self.__log(
-            f"__ask_user_dismiss_event_or_not is set to run at {run_at.isoformat}."
+            f"__ask_user_dismiss_event_or_not is set to run at {run_at.isoformat()}."
         )
 
     async def __handle_first_reservation_end(self, v2g_args: str = ""):
@@ -2319,11 +2319,18 @@ class V2Gliberty:
         for n in range(7):
             calendar_date = start + timedelta(days=n)
             events_in_day = []
-            for v2g_ui_event in v2g_events:
-                if v2g_ui_event["start"].date() == calendar_date.date():
-                    # HTML Escape text before writing to UI
-                    v2g_ui_event["summary"] = he(v2g_ui_event["summary"])
-                    v2g_ui_event["description"] = he(v2g_ui_event["description"])
+            for v2g_event in v2g_events:
+                if v2g_event["start"].date() == calendar_date.date():
+                    # HTML-escape the text in a copy for the UI. The events
+                    # are the reservations client's own, and it compares them
+                    # with its next poll: escaped in place, a text with & ' "
+                    # < or > differs every poll, and every poll then asks for
+                    # a new schedule.
+                    v2g_ui_event = {
+                        **v2g_event,
+                        "summary": he(v2g_event["summary"]),
+                        "description": he(v2g_event["description"]),
+                    }
                     events_in_day.append(v2g_ui_event)
             if len(events_in_day) > 0:
                 day = {"day": calendar_date, "events": events_in_day}
