@@ -17,7 +17,10 @@ What it never does:
 - touch an automation that already forecasts a sensor (one Seita made by
   hand stays as it is, paused or not), except to switch one back on that the
   app switched off itself. The caller keeps those ids, so a pause by the
-  server's operator stays a pause;
+  server's operator stays a pause. Pausing (``active: false``) is therefore
+  how the operator stops a forecast for an installation. Deleting does not
+  stop it: a sensor without an automation gets a new one at the next run,
+  since deleted cannot be told from never made;
 - create a panel's automation while the weather station lookup failed: its
   regressor cannot be added later, so the panel waits for the next run;
 - let a failure stop anything else: a server without automations, a refusal
@@ -205,7 +208,8 @@ async def ensure_forecast_automations(
     itself; only those are switched back on, and leave the set when they are.
     An inactive one that is not in it was paused by someone else and stays
     as it is. One that is active again leaves the set too: someone switched
-    it on, so a later pause is theirs, not the app's.
+    it on, so a later pause is theirs, not the app's. So does one that no
+    longer exists.
     """
     if client is None or mains_asset_id is None or not targets:
         return
@@ -217,6 +221,10 @@ async def ensure_forecast_automations(
     except Exception as e:
         log(f"Reading the forecasting automations failed: {e}", level="WARNING")
         return
+    # Read from the server just now, so an id not among them is of one that
+    # was deleted: it can never be switched on again. A removed panel's stays,
+    # as its asset and automation remain.
+    switched_off.intersection_update(a["id"] for a in by_sensor.values())
 
     irradiance = None
     lookup_failed = False

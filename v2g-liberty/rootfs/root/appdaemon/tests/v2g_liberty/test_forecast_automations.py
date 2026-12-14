@@ -184,20 +184,26 @@ async def test_a_sensor_that_already_has_one_is_left_alone():
 @pytest.mark.asyncio
 async def test_a_panel_that_returns_gets_the_forecast_the_app_switched_off_back():
     client = FakeClient(automations=[existing(90, 184, 531, active=False)])
-    switched_off = {90, 77}
+    switched_off = {90}
     await ensure(client, [panel(184, 531, "SMA (set1)")], switched_off=switched_off)
 
     assert client.created == []
     assert client.updated == [(184, 90, {"active": True})]
     # Switched on, so a later pause is no longer the app's own.
-    assert switched_off == {77}
+    assert switched_off == set()
 
 
 @pytest.mark.asyncio
 async def test_a_panel_forecast_paused_by_someone_else_stays_paused():
     # Seita pauses an automation to stop it; switching it on at every start
     # would leave them only deleting it, which the app then undoes too.
-    client = FakeClient(automations=[existing(89, 179, 512, active=False)])
+    # 90 is the app's own, of a removed panel: it does not make 89 the app's.
+    client = FakeClient(
+        automations=[
+            existing(89, 179, 512, active=False),
+            existing(90, 184, 531, active=False),
+        ]
+    )
     switched_off = {90}
     log = await ensure(
         client, [panel(179, 512, "SolarEdge (set 2)")], switched_off=switched_off
@@ -221,6 +227,30 @@ async def test_a_forecast_someone_switched_on_again_is_no_longer_the_apps():
 
     assert client.updated == []
     assert switched_off == set()
+
+
+@pytest.mark.asyncio
+async def test_the_ids_of_deleted_automations_are_forgotten():
+    # A removed panel's automation is still on the server, so it stays
+    # remembered for when the panel returns; 55 was deleted there.
+    client = FakeClient(
+        automations=[existing(86, MAINS, 583), existing(90, 184, 531, active=False)]
+    )
+    switched_off = {55, 90}
+    await ensure(client, house(583), switched_off=switched_off)
+
+    assert client.updated == []
+    assert switched_off == {90}
+
+
+@pytest.mark.asyncio
+async def test_a_failing_read_forgets_nothing():
+    client = FakeClient()
+    client.list_error = ValueError("Request failed with status code 500")
+    switched_off = {55}
+    await ensure(client, house(583), switched_off=switched_off)
+
+    assert switched_off == {55}
 
 
 @pytest.mark.asyncio
