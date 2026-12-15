@@ -20,6 +20,7 @@
 ### Changed
 
 - ⬆️ Bump card-mod to 3.4.6, and version its URL so browsers load the update (#573)
+- ⬆️ Bump flexmeasures-client to 0.11.0 (#577)
 
 ## 0.9.1 (unreleased)
 
