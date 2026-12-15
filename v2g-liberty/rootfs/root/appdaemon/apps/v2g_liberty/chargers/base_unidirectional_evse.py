@@ -113,6 +113,13 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     # that moved. Left in the drivers it would be state nobody there touches.
     _is_power_deviating: bool = False
 
+    # The last action the driver sent: "start", "stop", or None before the
+    # first. A 'start' is skipped only after a 'start', while the charger
+    # reads (dis)charging. The state alone is not enough: after the driver's
+    # own 'stop' it still reads charging for a few seconds, and a 'start'
+    # skipped then leaves the charger paused while the app believes it runs.
+    _last_charger_action: str | None = None
+
     @abstractmethod
     async def _get_and_process_registers(
         self, entities: list, force_emit: bool = False

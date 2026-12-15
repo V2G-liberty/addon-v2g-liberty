@@ -745,13 +745,21 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             if not await self.is_car_connected():
                 self._log("Not performing charger action 'start': No car connected.")
                 return
-            if await self._is_charging_or_discharging():
-                self._log("Not performing charger action 'start': Already charging.")
+            # As in the Quasar driver: skipped only after a 'start', and the
+            # last action read after this await, so a 'stop' sent while the
+            # state was being read counts.
+            is_running = await self._is_charging_or_discharging()
+            if is_running and self._last_charger_action == "start":
+                self._log("Not performing charger action 'start': already started.")
                 return
+            # Recorded before the write's await: the record follows the order
+            # in which the writes go out.
+            self._last_charger_action = "start"
             await self._modbus_write_mbr(
                 self._MBR_SUSPEND_MODE, 1, source=f"set_charger_action: start {reason}"
             )
         elif action == "stop":
+            self._last_charger_action = "stop"
             at = self._clock()
             if await self._modbus_write_mbr(
                 self._MBR_SET_CHARGE_POWER,
