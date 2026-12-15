@@ -453,10 +453,10 @@ class V2Gliberty:
             ):
                 # The boost went out but the charger does not charge. The
                 # driver can drop a command without saying so: refused while
-                # inactive, or a 'start' skipped because the state it last
-                # polled still read charging. Its flag keeps the boost from
-                # starting again and the schedule from being asked for, so
-                # without this the car stays below its minimum.
+                # inactive, or a 'start' skipped after an earlier one because
+                # the state it last polled still read charging. Its flag keeps
+                # the boost from starting again and the schedule from being
+                # asked for, so without this the car stays below its minimum.
                 # Counted and read before the awaits: this call tells on its own count.
                 self.boost_resends += 1
                 resends = self.boost_resends
@@ -466,8 +466,8 @@ class V2Gliberty:
                     level="WARNING",
                 )
                 # 0 W first: the driver skips a setpoint it believes it holds
-                # and a 'start' while its state reads charging, so the boost
-                # alone could be dropped again.
+                # and a 'start' after a 'start' while its state reads
+                # charging; the 0 W puts a 'stop' in between.
                 await self.__set_charge_power(
                     {"charge_power": 0, "source": "boost to min SoC not running"}
                 )

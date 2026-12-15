@@ -15,6 +15,7 @@
 - 🪲 BUG: A solar panel added or changed while running was only measured after a restart (#570)
 - 🪲 BUG: After a start, the first schedule could miss the reservations in an HA calendar (#572)
 - 🪲 BUG: A calendar item with an apostrophe or & asked for a new schedule every 5 minutes (#575)
+- 🪲 BUG: Charging to the minimum SoC could fail to start, e.g. after saving a setting (#578)
 
 ### Changed
 

@@ -745,14 +745,23 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             if not await self.is_car_connected():
                 self._log("Not performing charger action 'start': No car connected.")
                 return
-            if await self._is_charging_or_discharging():
-                self._log("Not performing charger action 'start': Already charging.")
+            # A schedule repeats its 'start' every few minutes; skipping it
+            # while one already runs keeps the writes to the Quasar down. The
+            # last action is read after this await, so a 'stop' sent while
+            # the state was being read counts.
+            is_running = await self._is_charging_or_discharging()
+            if is_running and self._last_charger_action == "start":
+                self._log("Not performing charger action 'start': already started.")
                 return
+            # Recorded before the write's await: the record follows the order
+            # in which the writes go out.
+            self._last_charger_action = "start"
             action_value = self.ACTIONS["start_charging"]
 
         elif action == "stop":
             # Stop needs to be very reliable, so we always perform this action, even if currently
             # not charging.
+            self._last_charger_action = "stop"
             action_value = self.ACTIONS["stop_charging"]
 
         else:
