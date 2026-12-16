@@ -85,6 +85,22 @@ async def test_a_failed_detection_writes_nothing(globals_instance):
 
 
 @pytest.mark.asyncio
+async def test_the_detection_stays_within_one_phase_of_the_connection(
+    globals_instance, monkeypatch
+):
+    """The detection commands the charger outside the fuse guard: a 7400 W
+    charger on 3 x 25 A is tested at 70 % of one phase, not at 7400 W."""
+    monkeypatch.setattr(c, "CHARGER_MAX_CHARGE_POWER", 7400)
+    monkeypatch.setattr(c, "GRID_CAPACITY_PER_PHASE", 25)
+    detector = MagicMock()
+    detector.run = AsyncMock(return_value={"success": False, "error": "no change"})
+    with patch(_DETECTOR, return_value=detector) as detector_class:
+        await globals_instance._V2GLibertyGlobals__detect_charger_phase("event", {}, {})
+
+    assert detector_class.call_args.kwargs["charge_power_w"] == 4025
+
+
+@pytest.mark.asyncio
 async def test_an_older_bare_phase_number_is_written_as_a_list(globals_instance):
     """Settings from before multi-phase chargers hold a bare number."""
     c.CHARGER_CONNECTED_TO_PHASE = 3

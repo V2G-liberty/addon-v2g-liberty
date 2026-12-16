@@ -4,7 +4,10 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from apps.v2g_liberty.grid_connection import charger_phase_detector
-from apps.v2g_liberty.grid_connection.charger_phase_detector import ChargerPhaseDetector
+from apps.v2g_liberty.grid_connection.charger_phase_detector import (
+    ChargerPhaseDetector,
+    detection_power_w,
+)
 from apps.v2g_liberty import constants as c
 
 
@@ -364,3 +367,110 @@ class TestSingleFlight:
         await detector.run()
 
         assert ChargerPhaseDetector._is_running is False
+
+
+class TestDetectionPower:
+    """The detector commands the charger outside the fuse guard, so the test
+    power is bounded the way the guard bounds a charger it cannot see the
+    house for: at most 70 % of one phase."""
+
+    def test_one_phase_of_25_a_bounds_a_7400_w_charger(self):
+        assert detection_power_w(7400, 25) == 4025
+
+    def test_one_phase_of_25_a_bounds_a_4800_w_charger(self):
+        assert detection_power_w(4800, 25) == 4025
+
+    def test_a_maximum_under_the_bound_is_kept(self):
+        assert detection_power_w(4800, 35) == 4800
+
+    @pytest.mark.parametrize("capacity", [0, None])
+    def test_without_a_known_capacity_the_maximum_counts(self, capacity):
+        assert detection_power_w(7400, capacity) == 7400
+
+    @pytest.mark.asyncio
+    async def test_the_detector_commands_its_power_in_both_directions(
+        self, hass_mock, evse_mock, log_mock, grid_entities
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 7400
+        detector = ChargerPhaseDetector(
+            hass=hass_mock,
+            evse_client=evse_mock,
+            log=log_mock,
+            grid_entities=grid_entities,
+            charge_power_w=4025,
+        )
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                {"l1": "4500", "l2": "320", "l3": "195"},
+                {"l1": "-3400", "l2": "290", "l3": "210"},
+            ]
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is True
+        commanded = [
+            call.kwargs["charge_power"]
+            for call in evse_mock.start_charge_with_power.await_args_list
+        ]
+        assert commanded == [4025, -4025]
+
+
+class TestDischargePower:
+    """The discharge test never exceeds the configured maximum discharge power,
+    and its thresholds follow the power it actually discharges at."""
+
+    @pytest.fixture
+    def detector_4025(self, hass_mock, evse_mock, log_mock, grid_entities):
+        return ChargerPhaseDetector(
+            hass=hass_mock,
+            evse_client=evse_mock,
+            log=log_mock,
+            grid_entities=grid_entities,
+            charge_power_w=4025,
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_lower_discharge_maximum_bounds_the_discharge_test(
+        self, detector_4025, hass_mock, evse_mock
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 1380
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                {"l1": "4500", "l2": "320", "l3": "195"},
+                # 1300 W less on L1: clear for 1380 W, not for 4025 W.
+                {"l1": "-800", "l2": "290", "l3": "210"},
+            ]
+        )
+
+        result = await detector_4025.run()
+
+        commanded = [
+            call.kwargs["charge_power"]
+            for call in evse_mock.start_charge_with_power.await_args_list
+        ]
+        assert commanded == [4025, -1380]
+        assert result["success"] is True
+        assert result["connected_to_phase"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_three_phase_discharge_is_judged_by_its_own_power(
+        self, detector_4025, hass_mock
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 1380
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                # About 1340 W more on each phase for the 4025 W charge test.
+                {"l1": "1842", "l2": "1642", "l3": "1542"},
+                # 460 W less on each phase for the 1380 W discharge test.
+                {"l1": "40", "l2": "-160", "l3": "-260"},
+            ]
+        )
+
+        result = await detector_4025.run()
+
+        assert result["success"] is True
+        assert result["connected_to_phase"] == [1, 2, 3]

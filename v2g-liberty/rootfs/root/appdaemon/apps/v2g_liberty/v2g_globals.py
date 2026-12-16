@@ -18,7 +18,10 @@ from .forecast_automations import (
 from .notifier_util import Notifier
 from . import constants as c
 from .log_wrapper import get_class_method_logger
-from .grid_connection.charger_phase_detector import ChargerPhaseDetector
+from .grid_connection.charger_phase_detector import (
+    ChargerPhaseDetector,
+    detection_power_w,
+)
 from .grid_connection.fuse_guard import shared_power_sensors
 from .grid_connection.grid_entity_detector import detect_grid_entities
 from .grid_connection.meter_register_detector import detect_meter_registers
@@ -1919,7 +1922,9 @@ class V2GLibertyGlobals:
             evse_client=self.evse_client_app,
             log=self.__log,
             grid_entities=c.GRID_CONSUMPTION_ENTITIES,
-            charge_power_w=c.CHARGER_MAX_CHARGE_POWER,
+            charge_power_w=detection_power_w(
+                c.CHARGER_MAX_CHARGE_POWER, c.GRID_CAPACITY_PER_PHASE
+            ),
         )
         result = await detector.run()
 
