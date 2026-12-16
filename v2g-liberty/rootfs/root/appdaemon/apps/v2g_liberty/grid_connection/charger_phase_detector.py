@@ -39,7 +39,11 @@ from .. import constants as c
 from .fuse_guard import BLIND_SHARE, NOMINAL_VOLTAGE_V
 
 # Factor from a power sensor's unit_of_measurement to W. An unknown unit is
-# taken as W.
+# taken as W, with a WARNING. That is the safe guess here: a kW sensor read
+# as W shows changes too small to clear, so the detection fails, whereas a W
+# sensor read as kW would let a thousandfold noise pick a phase. The data
+# monitor takes an unknown unit as kW, the safe guess for the fuse guard,
+# which would rather limit the charger on a phantom overload than miss one.
 _UNIT_TO_W = {"W": 1.0, "kW": 1000.0, "MW": 1_000_000.0}
 CHARGE = 1
 DISCHARGE = -1
@@ -164,7 +168,7 @@ class ChargerPhaseDetector:
             baseline = await self._read_net_power()
             if baseline is None:
                 return self._failure(
-                    "Could not read grid consumption sensors. "
+                    "Could not read the grid power sensors. "
                     "Please check that your grid connection is configured "
                     "and the sensors are available in Home Assistant."
                 )
@@ -319,6 +323,11 @@ class ChargerPhaseDetector:
             unit = await self._hass.get_state(
                 entity_id, attribute="unit_of_measurement"
             )
+            if unit not in _UNIT_TO_W:
+                self._log(
+                    f"Grid entity {entity_id} reports unit '{unit}', assuming W.",
+                    level="WARNING",
+                )
             self._unit_factor[entity_id] = _UNIT_TO_W.get(unit, 1.0)
         return value * self._unit_factor[entity_id]
 

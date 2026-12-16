@@ -282,7 +282,7 @@ class TestFailureCases:
         result = await detector.run()
 
         assert result["success"] is False
-        assert "Could not read" in result["error"]
+        assert "Could not read the grid power sensors" in result["error"]
 
 
 class TestChargerSafety:
@@ -546,6 +546,34 @@ class TestNetPowerInTheTestsDirection:
 
         assert result["success"] is True
         assert result["connected_to_phase"] == 1
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_unit_is_read_as_w_with_a_warning(
+        self, detector, hass_mock, log_mock, consumption_entities
+    ):
+        """A sensor without a known unit is read as W, and the log says so
+        once per sensor, so a user can spot a misconfigured sensor."""
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                {"l1": "1900", "l2": "320", "l3": "195"},
+                {"l1": "0", "p1": "860", "l2": "290", "l3": "210"},
+            ],
+            units={consumption_entities[0]: None},
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is True
+        assert result["connected_to_phase"] == 1
+        warnings = [
+            call.args[0]
+            for call in log_mock.call_args_list
+            if "assuming W" in call.args[0]
+        ]
+        assert warnings == [
+            f"Grid entity {consumption_entities[0]} reports unit 'None', assuming W."
+        ]
 
     @pytest.mark.asyncio
     async def test_a_three_phase_charger_must_lower_every_phase_when_discharging(
