@@ -16,9 +16,10 @@ re-detection it would reason with the very phase that is in question. So the
 test power is bounded here, the way the guard bounds a charger it cannot see
 the house for: the configured maximum charge power, at most ``BLIND_SHARE`` of
 one phase (see ``detection_power_w``). One phase, because a single-phase
-charger is the case that can overload one. The change on the meter stays
-clear, and the house keeps the rest of the phase for the up to two minutes a
-test takes.
+charger is the case that can overload one. The discharge test uses the same
+power, at most the configured maximum discharge power. The thresholds follow
+the power of each test, so the change on the meter stays clear, and the house
+keeps the rest of the phase for the up to two minutes a test takes.
 
 Results are stored via the provided save callback and reported via HA events.
 """
@@ -31,7 +32,7 @@ from .fuse_guard import BLIND_SHARE, NOMINAL_VOLTAGE_V
 
 
 def detection_power_w(max_charge_power_w: int, capacity_per_phase_a: int) -> int:
-    """The power for the charge and discharge tests.
+    """The power for the charge test; the discharge test uses at most this.
 
     The configured maximum charge power, at most ``BLIND_SHARE`` of one phase
     of the grid connection. Without a known capacity: the configured maximum.
@@ -47,7 +48,7 @@ class ChargerPhaseDetector:
 
     _POLL_INTERVAL = 5  # seconds between polls
     _TEST_TIMEOUT = 120  # max seconds per charge/discharge test
-    _MIN_DELTA_FACTOR = 0.5  # delta must be >= 50% of charge power
+    _MIN_DELTA_FACTOR = 0.5  # delta must be >= 50% of the test power
 
     # A detection pauses the charge mode, commands power and restores the mode
     # afterwards. A second, concurrent run would read "Stop" as the mode to
@@ -142,7 +143,7 @@ class ChargerPhaseDetector:
             await self._evse.start_charge_with_power(
                 charge_power=self._charge_power, source="phase_detection"
             )
-            charge_delta = await self._poll_until_clear(baseline)
+            charge_delta = await self._poll_until_clear(baseline, self._charge_power)
             await self._evse.stop_charging()
 
             if charge_delta is None:
@@ -153,13 +154,17 @@ class ChargerPhaseDetector:
 
             # Step 3: Discharge test (bidi only, poll until clear or timeout)
             discharge_delta = None
+            discharge_power = min(self._charge_power, c.CHARGER_MAX_DISCHARGE_POWER)
             is_bidi = c.CHARGER_MAX_DISCHARGE_POWER > 0
             if is_bidi:
                 self._fire_progress("discharge_test")
+                self._log(f"Discharge test at {discharge_power} W")
                 await self._evse.start_charge_with_power(
-                    charge_power=-self._charge_power, source="phase_detection"
+                    charge_power=-discharge_power, source="phase_detection"
                 )
-                discharge_delta = await self._poll_until_clear(baseline)
+                discharge_delta = await self._poll_until_clear(
+                    baseline, discharge_power
+                )
                 await self._evse.stop_charging()
 
                 if discharge_delta is None:
@@ -169,7 +174,9 @@ class ChargerPhaseDetector:
                     )
 
             # Step 4: Determine result
-            result = self._determine_phase(charge_delta, discharge_delta)
+            result = self._determine_phase(
+                charge_delta, discharge_delta, discharge_power
+            )
             return result
 
         except Exception as e:
@@ -199,17 +206,17 @@ class ChargerPhaseDetector:
                 ChargerPhaseDetector._is_running = False
 
     async def _poll_until_clear(
-        self, baseline: dict[int, float]
+        self, baseline: dict[int, float], power: int
     ) -> dict[int, float] | None:
         """Poll grid entities until a clear delta is detected or timeout.
 
         Returns the delta per phase if a clear result is found, or None on timeout.
         A "clear result" means at least one phase has a delta >= 50% of the
-        expected charge power (single phase) or all phases have a delta >= 50%
-        of the expected per-phase power (3-phase charger).
+        test power (single phase) or all phases have a delta >= 50% of the
+        per-phase share of it (3-phase charger).
         """
-        min_delta = self._charge_power * self._MIN_DELTA_FACTOR
-        min_delta_3p = (self._charge_power / 3) * self._MIN_DELTA_FACTOR
+        min_delta = power * self._MIN_DELTA_FACTOR
+        min_delta_3p = (power / 3) * self._MIN_DELTA_FACTOR
         elapsed = 0
 
         while elapsed < self._TEST_TIMEOUT:
@@ -270,6 +277,7 @@ class ChargerPhaseDetector:
         self,
         charge_delta: dict[int, float],
         discharge_delta: dict[int, float] | None,
+        discharge_power: int,
     ) -> dict:
         """Determine which phase(s) the charger is connected to.
 
@@ -277,10 +285,12 @@ class ChargerPhaseDetector:
         - Sort phases by abs(charge_delta), descending
         - Check if the top phase has delta >= 50% of charge power
         - Check if all 3 phases have similar delta (3-phase charger)
-        - For bidi: verify discharge test is consistent
+        - For bidi: verify discharge test is consistent, against the
+          discharge test's own power
         """
         min_delta = self._charge_power * self._MIN_DELTA_FACTOR
         expected_per_phase_3p = self._charge_power / 3
+        discharge_per_phase_3p = discharge_power / 3
 
         self._log(
             f"Charge deltas: {charge_delta}, "
@@ -299,7 +309,7 @@ class ChargerPhaseDetector:
                 # Verify discharge is also on all phases
                 all_discharge = all(
                     abs(discharge_delta[p])
-                    >= expected_per_phase_3p * self._MIN_DELTA_FACTOR
+                    >= discharge_per_phase_3p * self._MIN_DELTA_FACTOR
                     for p in discharge_delta
                 )
                 if not all_discharge:

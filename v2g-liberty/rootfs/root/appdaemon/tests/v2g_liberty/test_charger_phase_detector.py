@@ -391,6 +391,7 @@ class TestDetectionPower:
     async def test_the_detector_commands_its_power_in_both_directions(
         self, hass_mock, evse_mock, log_mock, grid_entities
     ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 7400
         detector = ChargerPhaseDetector(
             hass=hass_mock,
             evse_client=evse_mock,
@@ -414,3 +415,62 @@ class TestDetectionPower:
             for call in evse_mock.start_charge_with_power.await_args_list
         ]
         assert commanded == [4025, -4025]
+
+
+class TestDischargePower:
+    """The discharge test never exceeds the configured maximum discharge power,
+    and its thresholds follow the power it actually discharges at."""
+
+    @pytest.fixture
+    def detector_4025(self, hass_mock, evse_mock, log_mock, grid_entities):
+        return ChargerPhaseDetector(
+            hass=hass_mock,
+            evse_client=evse_mock,
+            log=log_mock,
+            grid_entities=grid_entities,
+            charge_power_w=4025,
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_lower_discharge_maximum_bounds_the_discharge_test(
+        self, detector_4025, hass_mock, evse_mock
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 1380
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                {"l1": "4500", "l2": "320", "l3": "195"},
+                # 1300 W less on L1: clear for 1380 W, not for 4025 W.
+                {"l1": "-800", "l2": "290", "l3": "210"},
+            ]
+        )
+
+        result = await detector_4025.run()
+
+        commanded = [
+            call.kwargs["charge_power"]
+            for call in evse_mock.start_charge_with_power.await_args_list
+        ]
+        assert commanded == [4025, -1380]
+        assert result["success"] is True
+        assert result["connected_to_phase"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_three_phase_discharge_is_judged_by_its_own_power(
+        self, detector_4025, hass_mock
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 1380
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                # About 1340 W more on each phase for the 4025 W charge test.
+                {"l1": "1842", "l2": "1642", "l3": "1542"},
+                # 460 W less on each phase for the 1380 W discharge test.
+                {"l1": "40", "l2": "-160", "l3": "-260"},
+            ]
+        )
+
+        result = await detector_4025.run()
+
+        assert result["success"] is True
+        assert result["connected_to_phase"] == [1, 2, 3]
