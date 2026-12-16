@@ -35,27 +35,30 @@ def _set_discharge_power():
     c.CHARGER_MAX_DISCHARGE_POWER = original
 
 
-def make_grid_state_mock(readings: list[dict]) -> Mock:
+def make_grid_state_mock(readings: list[dict], units: dict | None = None) -> Mock:
     """Create a get_state mock that returns values from a readings list.
 
-    Each dict in readings represents one measurement cycle (3 get_state calls,
-    one per entity). The dict is consumed after all 3 entities have been read.
-
-    Keys: "l1", "l2", "l3" → matched by entity_id substring.
+    Each dict in readings is one measurement cycle: "l1".."l3" the grid
+    consumption per phase, "p1".."p3" the production (absent: "0"), as a
+    meter reports them: both 0 or more. A cycle ends after its six value
+    reads. Reads of the unit (``attribute=``) return ``units`` per entity,
+    "W" by default, and the charge mode reads "Automatic"; neither counts.
     """
+    empty = {"l1": "0", "l2": "0", "l3": "0"}
     it = iter(readings)
-    state = {"current": next(it, {"l1": "0", "l2": "0", "l3": "0"}), "count": 0}
+    state = {"current": next(it, empty), "count": 0}
+    units = units or {}
 
-    async def fake_get_state(entity_id):
-        if "l1" in entity_id:
-            val = state["current"]["l1"]
-        elif "l2" in entity_id:
-            val = state["current"]["l2"]
-        else:
-            val = state["current"]["l3"]
+    async def fake_get_state(entity_id, attribute=None):
+        if attribute == "unit_of_measurement":
+            return units.get(entity_id, "W")
+        if entity_id == "input_select.charge_mode":
+            return "Automatic"
+        kind = "p" if "_prod_" in entity_id else "l"
+        val = state["current"].get(f"{kind}{entity_id[-1]}", "0")
         state["count"] += 1
-        if state["count"] >= 3:
-            state["current"] = next(it, {"l1": "0", "l2": "0", "l3": "0"})
+        if state["count"] >= 6:
+            state["current"] = next(it, empty)
             state["count"] = 0
         return val
 
@@ -86,7 +89,7 @@ def log_mock():
 
 
 @pytest.fixture
-def grid_entities():
+def consumption_entities():
     return [
         "sensor.grid_cons_l1",
         "sensor.grid_cons_l2",
@@ -95,14 +98,34 @@ def grid_entities():
 
 
 @pytest.fixture
-def detector(hass_mock, evse_mock, log_mock, grid_entities):
-    return ChargerPhaseDetector(
-        hass=hass_mock,
-        evse_client=evse_mock,
-        log=log_mock,
-        grid_entities=grid_entities,
-        charge_power_w=1380,
-    )
+def production_entities():
+    return [
+        "sensor.grid_prod_l1",
+        "sensor.grid_prod_l2",
+        "sensor.grid_prod_l3",
+    ]
+
+
+@pytest.fixture
+def make_detector(
+    hass_mock, evse_mock, log_mock, consumption_entities, production_entities
+):
+    def make(charge_power_w=1380):
+        return ChargerPhaseDetector(
+            hass=hass_mock,
+            evse_client=evse_mock,
+            log=log_mock,
+            consumption_entities=consumption_entities,
+            production_entities=production_entities,
+            charge_power_w=charge_power_w,
+        )
+
+    return make
+
+
+@pytest.fixture
+def detector(make_detector):
+    return make_detector()
 
 
 class TestPreconditions:
@@ -123,7 +146,8 @@ class TestPreconditions:
             hass=hass_mock,
             evse_client=evse_mock,
             log=log_mock,
-            grid_entities=["sensor.l1"],
+            consumption_entities=["sensor.l1"],
+            production_entities=["sensor.p1"],
             charge_power_w=1380,
         )
 
@@ -144,7 +168,7 @@ class TestSinglePhaseDetection:
                 # Charge test: L1 jumps, detected on first poll
                 {"l1": "1900", "l2": "320", "l3": "195"},
                 # Discharge test: L1 drops, detected on first poll
-                {"l1": "-860", "l2": "290", "l3": "210"},
+                {"l1": "0", "p1": "860", "l2": "290", "l3": "210"},
             ]
         )
 
@@ -238,7 +262,7 @@ class TestFailureCases:
                 # Charge test: L1 jumps
                 {"l1": "1900", "l2": "310", "l3": "195"},
                 # Discharge test: L2 drops (inconsistent!)
-                {"l1": "510", "l2": "-1100", "l3": "210"},
+                {"l1": "510", "l2": "0", "p2": "1100", "l3": "210"},
             ]
         )
 
@@ -339,7 +363,7 @@ class TestSingleFlight:
             [
                 {"l1": "500", "l2": "300", "l3": "200"},
                 {"l1": "1900", "l2": "320", "l3": "195"},
-                {"l1": "-860", "l2": "290", "l3": "210"},
+                {"l1": "0", "p1": "860", "l2": "290", "l3": "210"},
             ]
         )
 
@@ -389,21 +413,15 @@ class TestDetectionPower:
 
     @pytest.mark.asyncio
     async def test_the_detector_commands_its_power_in_both_directions(
-        self, hass_mock, evse_mock, log_mock, grid_entities
+        self, make_detector, hass_mock, evse_mock
     ):
         c.CHARGER_MAX_DISCHARGE_POWER = 7400
-        detector = ChargerPhaseDetector(
-            hass=hass_mock,
-            evse_client=evse_mock,
-            log=log_mock,
-            grid_entities=grid_entities,
-            charge_power_w=4025,
-        )
+        detector = make_detector(4025)
         hass_mock.get_state = make_grid_state_mock(
             [
                 {"l1": "500", "l2": "300", "l3": "200"},
                 {"l1": "4500", "l2": "320", "l3": "195"},
-                {"l1": "-3400", "l2": "290", "l3": "210"},
+                {"l1": "0", "p1": "3400", "l2": "290", "l3": "210"},
             ]
         )
 
@@ -422,14 +440,8 @@ class TestDischargePower:
     and its thresholds follow the power it actually discharges at."""
 
     @pytest.fixture
-    def detector_4025(self, hass_mock, evse_mock, log_mock, grid_entities):
-        return ChargerPhaseDetector(
-            hass=hass_mock,
-            evse_client=evse_mock,
-            log=log_mock,
-            grid_entities=grid_entities,
-            charge_power_w=4025,
-        )
+    def detector_4025(self, make_detector):
+        return make_detector(4025)
 
     @pytest.mark.asyncio
     async def test_a_lower_discharge_maximum_bounds_the_discharge_test(
@@ -441,7 +453,7 @@ class TestDischargePower:
                 {"l1": "500", "l2": "300", "l3": "200"},
                 {"l1": "4500", "l2": "320", "l3": "195"},
                 # 1300 W less on L1: clear for 1380 W, not for 4025 W.
-                {"l1": "-800", "l2": "290", "l3": "210"},
+                {"l1": "0", "p1": "800", "l2": "290", "l3": "210"},
             ]
         )
 
@@ -466,7 +478,7 @@ class TestDischargePower:
                 # About 1340 W more on each phase for the 4025 W charge test.
                 {"l1": "1842", "l2": "1642", "l3": "1542"},
                 # 460 W less on each phase for the 1380 W discharge test.
-                {"l1": "40", "l2": "-160", "l3": "-260"},
+                {"l1": "40", "l2": "0", "p2": "160", "l3": "0", "p3": "260"},
             ]
         )
 
@@ -474,3 +486,138 @@ class TestDischargePower:
 
         assert result["success"] is True
         assert result["connected_to_phase"] == [1, 2, 3]
+
+
+class TestNetPowerInTheTestsDirection:
+    """The detection reads the net power per phase (consumption minus
+    production, in W) and counts a change only in the direction of the test:
+    up while charging, down while discharging."""
+
+    @pytest.mark.asyncio
+    async def test_the_charge_test_still_on_the_meter_does_not_confirm_a_discharge(
+        self, detector, hass_mock
+    ):
+        """A meter updates every few seconds and a charger takes time to turn
+        around, so the discharge test can read the charge test for a while.
+        A charger that never discharges must not pass the check."""
+        charging = {"l1": "1900", "l2": "320", "l3": "195"}
+        hass_mock.get_state = make_grid_state_mock(
+            [{"l1": "500", "l2": "300", "l3": "200"}] + [charging] * 60
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is False
+        assert "Discharge test timed out" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_a_discharge_shows_on_the_production_sensor(
+        self, detector, hass_mock
+    ):
+        """Discharging 1380 W against 300 W of house: consumption drops to 0
+        (300 W less), production rises to 1080 W."""
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "300", "l2": "300", "l3": "200"},
+                {"l1": "1680", "l2": "310", "l3": "195"},
+                {"l1": "0", "p1": "1080", "l2": "290", "l3": "210"},
+            ]
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is True
+        assert result["connected_to_phase"] == 1
+
+    @pytest.mark.asyncio
+    async def test_sensors_in_kw_are_read_in_w(
+        self, detector, hass_mock, consumption_entities, production_entities
+    ):
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "0.5", "l2": "0.3", "l3": "0.2"},
+                {"l1": "1.9", "l2": "0.32", "l3": "0.195"},
+                {"l1": "0", "p1": "0.86", "l2": "0.29", "l3": "0.21"},
+            ],
+            units={e: "kW" for e in consumption_entities + production_entities},
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is True
+        assert result["connected_to_phase"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_three_phase_charger_must_lower_every_phase_when_discharging(
+        self, detector, hass_mock
+    ):
+        """The charge test rises on all phases; a discharge test that lowers
+        only L1 while L2 and L3 rise does not confirm a 3-phase charger."""
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                {"l1": "960", "l2": "760", "l3": "660"},
+                {"l1": "0", "p1": "200", "l2": "600", "l3": "500"},
+            ]
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is False
+        assert "inconsistent" in result["error"].lower()
+
+    @pytest.mark.asyncio
+    async def test_a_kettle_on_another_phase_does_not_pass_for_the_discharge(
+        self, detector, hass_mock
+    ):
+        """During the discharge test on L1 a kettle switches on on L2: L2
+        rises more than L1 drops. The drop counts, not the largest change."""
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                {"l1": "1900", "l2": "320", "l3": "195"},
+                {"l1": "0", "p1": "360", "l2": "2300", "l3": "210"},
+            ]
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is True
+        assert result["connected_to_phase"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_load_switching_off_elsewhere_does_not_pass_for_the_charge(
+        self, detector, hass_mock
+    ):
+        """During the charge test on L3 a heater on L1 switches off: L1 drops
+        more than L3 rises. The rise counts, not the largest change."""
+        c.CHARGER_MAX_DISCHARGE_POWER = 0
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "2300", "l2": "300", "l3": "200"},
+                {"l1": "300", "l2": "310", "l3": "1600"},
+            ]
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is True
+        assert result["connected_to_phase"] == 3
+
+    @pytest.mark.asyncio
+    async def test_production_sensors_are_required(
+        self, hass_mock, evse_mock, log_mock, consumption_entities
+    ):
+        detector = ChargerPhaseDetector(
+            hass=hass_mock,
+            evse_client=evse_mock,
+            log=log_mock,
+            consumption_entities=consumption_entities,
+            production_entities=["sensor.grid_prod_l1"],
+            charge_power_w=1380,
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is False
+        assert "production" in result["error"]

@@ -1,14 +1,22 @@
 """Automatic detection of which grid phase(s) the charger is connected to.
 
 Runs a short charge (and optionally discharge) test while observing which
-grid consumption entities respond, to determine the charger's phase.
+phase of the grid connection responds, to determine the charger's phase.
 
 The algorithm:
-1. Baseline: snapshot of grid consumption (instant, single get_state read)
+1. Baseline: snapshot of the net power per phase (instant, get_state reads)
 2. Charge test: charge at the test power, poll every 5 sec until a clear
    result is found or max 2 min timeout. Charger may take time to ramp up.
 3. Discharge test (bidi only): same approach as charge test
 4. Determine result: the phase(s) closest to the expected power change win
+
+What counts is the net power per phase, consumption minus production, in W,
+and a change only counts in the direction of the test: up while charging,
+down while discharging. A meter's consumption sensor reads 0 while its phase
+exports, so a discharge shows on the production sensor; and the first reading
+of the discharge test can still show the charge test (a meter updates every
+few seconds, a charger takes time to stop and turn), which must not pass for
+a discharge. Sensors in kW or MW are converted to W.
 
 The detector commands the charger directly, not through the fuse guard:
 while the phase is unknown the guard has nothing to go on, and on a
@@ -29,6 +37,12 @@ from datetime import datetime
 
 from .. import constants as c
 from .fuse_guard import BLIND_SHARE, NOMINAL_VOLTAGE_V
+
+# Factor from a power sensor's unit_of_measurement to W. An unknown unit is
+# taken as W.
+_UNIT_TO_W = {"W": 1.0, "kW": 1000.0, "MW": 1_000_000.0}
+CHARGE = 1
+DISCHARGE = -1
 
 
 def detection_power_w(max_charge_power_w: int, capacity_per_phase_a: int) -> int:
@@ -59,22 +73,33 @@ class ChargerPhaseDetector:
     # class rather than on the instance.
     _is_running: bool = False
 
-    def __init__(self, hass, evse_client, log, grid_entities, charge_power_w):
+    def __init__(
+        self,
+        hass,
+        evse_client,
+        log,
+        consumption_entities,
+        production_entities,
+        charge_power_w,
+    ):
         """Initialise the detector.
 
         Args:
             hass: AppDaemon Hass instance (for get_state, fire_event, run_in)
             evse_client: EVSE client (start_charge_with_power, stop_charging, etc.)
             log: logging callable
-            grid_entities: list of consumption entity IDs (1 or 3)
+            consumption_entities: the grid consumption power sensor per phase (3)
+            production_entities: the grid production power sensor per phase (3)
             charge_power_w: the test power in watts; v2g_globals passes
                 ``detection_power_w`` (see the module docstring)
         """
         self._hass = hass
         self._evse = evse_client
         self._log = log
-        self._grid_entities = grid_entities
+        self._consumption_entities = consumption_entities
+        self._production_entities = production_entities
         self._charge_power = charge_power_w
+        self._unit_factor: dict[str, float] = {}
 
     async def run(self) -> dict:
         """Run the full phase detection sequence.
@@ -104,9 +129,15 @@ class ChargerPhaseDetector:
                 "before starting the detection."
             )
 
-        if len(self._grid_entities) != 3:
+        if len(self._consumption_entities) != 3:
             return self._failure(
-                f"Expected 3 grid consumption entities, got {len(self._grid_entities)}"
+                "Expected 3 grid consumption entities, "
+                f"got {len(self._consumption_entities)}"
+            )
+        if len(self._production_entities) != 3:
+            return self._failure(
+                "Expected 3 grid production entities, "
+                f"got {len(self._production_entities)}"
             )
 
         # Claim the run before touching the charge mode: everything below has
@@ -130,7 +161,7 @@ class ChargerPhaseDetector:
 
             # Step 1: Baseline (instant snapshot via get_state)
             self._fire_progress("baseline")
-            baseline = await self._read_grid_entities()
+            baseline = await self._read_net_power()
             if baseline is None:
                 return self._failure(
                     "Could not read grid consumption sensors. "
@@ -143,7 +174,9 @@ class ChargerPhaseDetector:
             await self._evse.start_charge_with_power(
                 charge_power=self._charge_power, source="phase_detection"
             )
-            charge_delta = await self._poll_until_clear(baseline, self._charge_power)
+            charge_delta = await self._poll_until_clear(
+                baseline, self._charge_power, CHARGE
+            )
             await self._evse.stop_charging()
 
             if charge_delta is None:
@@ -163,7 +196,7 @@ class ChargerPhaseDetector:
                     charge_power=-discharge_power, source="phase_detection"
                 )
                 discharge_delta = await self._poll_until_clear(
-                    baseline, discharge_power
+                    baseline, discharge_power, DISCHARGE
                 )
                 await self._evse.stop_charging()
 
@@ -206,14 +239,17 @@ class ChargerPhaseDetector:
                 ChargerPhaseDetector._is_running = False
 
     async def _poll_until_clear(
-        self, baseline: dict[int, float], power: int
+        self, baseline: dict[int, float], power: int, direction: int
     ) -> dict[int, float] | None:
-        """Poll grid entities until a clear delta is detected or timeout.
+        """Poll the net power until a clear change or the timeout.
 
-        Returns the delta per phase if a clear result is found, or None on timeout.
-        A "clear result" means at least one phase has a delta >= 50% of the
-        test power (single phase) or all phases have a delta >= 50% of the
-        per-phase share of it (3-phase charger).
+        Returns the change per phase against the baseline once it is clear,
+        or None on timeout. Clear means a change in the test's ``direction``
+        (``CHARGE``: up, ``DISCHARGE``: down) of at least 50 % of the test
+        power on one phase (single-phase charger), or of 50 % of its share
+        per phase on all three (3-phase charger). A change the other way,
+        such as the charge test still on the meter during the discharge
+        test, does not count.
         """
         min_delta = power * self._MIN_DELTA_FACTOR
         min_delta_3p = (power / 3) * self._MIN_DELTA_FACTOR
@@ -223,15 +259,16 @@ class ChargerPhaseDetector:
             await asyncio.sleep(self._POLL_INTERVAL)
             elapsed += self._POLL_INTERVAL
 
-            readings = await self._read_grid_entities()
+            readings = await self._read_net_power()
             if readings is None:
                 continue  # skip bad reading, try again
 
             delta = {phase: readings[phase] - baseline[phase] for phase in baseline}
+            toward = {phase: direction * change for phase, change in delta.items()}
 
             # Check: any single phase above threshold?
-            max_phase = max(delta, key=lambda p: abs(delta[p]))
-            if abs(delta[max_phase]) >= min_delta:
+            max_phase = max(toward, key=toward.get)
+            if toward[max_phase] >= min_delta:
                 self._log(
                     f"Clear result after {elapsed}s: "
                     f"L{max_phase} delta={delta[max_phase]:.0f}W"
@@ -239,7 +276,7 @@ class ChargerPhaseDetector:
                 return delta
 
             # Check: all phases above 3-phase threshold?
-            if all(abs(delta[p]) >= min_delta_3p for p in delta):
+            if all(toward[p] >= min_delta_3p for p in toward):
                 self._log(f"Clear 3-phase result after {elapsed}s: deltas={delta}")
                 return delta
 
@@ -249,29 +286,41 @@ class ChargerPhaseDetector:
         )
         return None
 
-    async def _read_grid_entities(self) -> dict[int, float] | None:
-        """Read current values from all grid consumption entities.
+    async def _read_net_power(self) -> dict[int, float] | None:
+        """The net power per phase in W: consumption minus production.
 
         Returns dict {1: watts, 2: watts, 3: watts} or None if any read fails.
         """
-        readings = {}
-        for i, entity_id in enumerate(self._grid_entities, start=1):
-            state = await self._hass.get_state(entity_id)
-            if state in (None, "", "unknown", "unavailable"):
-                self._log(
-                    f"Grid entity {entity_id} returned '{state}'",
-                    level="WARNING",
-                )
+        net = {}
+        entities = zip(self._consumption_entities, self._production_entities)
+        for phase, (consumption, production) in enumerate(entities, start=1):
+            imported = await self._read_power_w(consumption)
+            exported = await self._read_power_w(production)
+            if imported is None or exported is None:
                 return None
-            try:
-                readings[i] = float(state)
-            except (TypeError, ValueError):
-                self._log(
-                    f"Grid entity {entity_id} returned non-numeric: '{state}'",
-                    level="WARNING",
-                )
-                return None
-        return readings
+            net[phase] = imported - exported
+        return net
+
+    async def _read_power_w(self, entity_id: str) -> float | None:
+        """A power sensor's value in W, or None if it has none."""
+        state = await self._hass.get_state(entity_id)
+        if state in (None, "", "unknown", "unavailable"):
+            self._log(f"Grid entity {entity_id} returned '{state}'", level="WARNING")
+            return None
+        try:
+            value = float(state)
+        except (TypeError, ValueError):
+            self._log(
+                f"Grid entity {entity_id} returned non-numeric: '{state}'",
+                level="WARNING",
+            )
+            return None
+        if entity_id not in self._unit_factor:
+            unit = await self._hass.get_state(
+                entity_id, attribute="unit_of_measurement"
+            )
+            self._unit_factor[entity_id] = _UNIT_TO_W.get(unit, 1.0)
+        return value * self._unit_factor[entity_id]
 
     def _determine_phase(
         self,
@@ -282,11 +331,11 @@ class ChargerPhaseDetector:
         """Determine which phase(s) the charger is connected to.
 
         Logic:
-        - Sort phases by abs(charge_delta), descending
-        - Check if the top phase has delta >= 50% of charge power
-        - Check if all 3 phases have similar delta (3-phase charger)
-        - For bidi: verify discharge test is consistent, against the
-          discharge test's own power
+        - The phase with the largest rise in the charge test
+        - Check if that rise is >= 50% of charge power
+        - Check if all 3 phases rose similarly (3-phase charger)
+        - For bidi: verify the discharge test is consistent: a drop on the
+          same phase(s), against the discharge test's own power
         """
         min_delta = self._charge_power * self._MIN_DELTA_FACTOR
         expected_per_phase_3p = self._charge_power / 3
@@ -298,17 +347,17 @@ class ChargerPhaseDetector:
             f"discharge deltas: {discharge_delta}"
         )
 
-        # Check for 3-phase charger: all phases have similar delta
+        # Check for 3-phase charger: all phases rose similarly
         all_above_threshold = all(
-            abs(charge_delta[p]) >= expected_per_phase_3p * self._MIN_DELTA_FACTOR
+            charge_delta[p] >= expected_per_phase_3p * self._MIN_DELTA_FACTOR
             for p in charge_delta
         )
         if all_above_threshold:
             # All phases respond significantly — likely 3-phase charger
             if discharge_delta is not None:
-                # Verify discharge is also on all phases
+                # Verify the discharge dropped all phases too
                 all_discharge = all(
-                    abs(discharge_delta[p])
+                    -discharge_delta[p]
                     >= discharge_per_phase_3p * self._MIN_DELTA_FACTOR
                     for p in discharge_delta
                 )
@@ -318,12 +367,9 @@ class ChargerPhaseDetector:
                     )
             return self._success([1, 2, 3])
 
-        # Single phase: find the phase with the largest delta
-        sorted_phases = sorted(
-            charge_delta, key=lambda p: abs(charge_delta[p]), reverse=True
-        )
-        best_phase = sorted_phases[0]
-        best_delta = abs(charge_delta[best_phase])
+        # Single phase: find the phase with the largest rise
+        best_phase = max(charge_delta, key=charge_delta.get)
+        best_delta = charge_delta[best_phase]
 
         if best_delta < min_delta:
             return self._failure(
@@ -332,17 +378,13 @@ class ChargerPhaseDetector:
                 f"needed: {min_delta:.0f}W)"
             )
 
-        # Verify with discharge test if available
+        # Verify with the discharge test if available: the largest drop
         if discharge_delta is not None:
-            discharge_sorted = sorted(
-                discharge_delta,
-                key=lambda p: abs(discharge_delta[p]),
-                reverse=True,
-            )
-            if discharge_sorted[0] != best_phase:
+            discharge_phase = min(discharge_delta, key=discharge_delta.get)
+            if discharge_phase != best_phase:
                 return self._failure(
                     f"Charge test points to L{best_phase}, "
-                    f"discharge test points to L{discharge_sorted[0]}"
+                    f"discharge test points to L{discharge_phase}"
                 )
 
         return self._success(best_phase)

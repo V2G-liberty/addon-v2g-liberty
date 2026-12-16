@@ -101,6 +101,24 @@ async def test_the_detection_stays_within_one_phase_of_the_connection(
 
 
 @pytest.mark.asyncio
+async def test_the_detection_reads_consumption_and_production(
+    globals_instance, monkeypatch
+):
+    """A discharge shows on the production sensors, so the detector gets
+    both lists."""
+    monkeypatch.setattr(c, "GRID_CONSUMPTION_ENTITIES", ["c1", "c2", "c3"])
+    monkeypatch.setattr(c, "GRID_PRODUCTION_ENTITIES", ["p1", "p2", "p3"])
+    detector = MagicMock()
+    detector.run = AsyncMock(return_value={"success": False, "error": "no change"})
+    with patch(_DETECTOR, return_value=detector) as detector_class:
+        await globals_instance._V2GLibertyGlobals__detect_charger_phase("event", {}, {})
+
+    kwargs = detector_class.call_args.kwargs
+    assert kwargs["consumption_entities"] == ["c1", "c2", "c3"]
+    assert kwargs["production_entities"] == ["p1", "p2", "p3"]
+
+
+@pytest.mark.asyncio
 async def test_an_older_bare_phase_number_is_written_as_a_list(globals_instance):
     """Settings from before multi-phase chargers hold a bare number."""
     c.CHARGER_CONNECTED_TO_PHASE = 3
