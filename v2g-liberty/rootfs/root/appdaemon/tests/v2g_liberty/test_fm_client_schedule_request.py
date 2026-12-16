@@ -61,6 +61,21 @@ async def _get(fm):
         )
 
 
+@pytest.fixture(autouse=True)
+def _reaction_off_until_a_test_says_so(monkeypatch, tmp_path):
+    """Each test starts as before any connection: the server's version not
+    read, so no opt-in, and no off file. The connection sets the flag
+    itself, so monkeypatch restores it after the test."""
+    monkeypatch.setattr(fm_module, "_server_takes_reaction", False)
+    monkeypatch.setattr(
+        fm_module, "TEST_REACTION_OFF_FILES", (str(tmp_path / "absent_off"),)
+    )
+
+
+def _server_takes_reaction(monkeypatch):
+    monkeypatch.setattr(fm_module, "_server_takes_reaction", True)
+
+
 @pytest.mark.asyncio
 async def test_budget_comes_from_the_clients_own_limits():
     """With the 0.9.6 defaults: 3 attempts of (3 requests + job wait + one lookup)."""
@@ -324,13 +339,24 @@ async def test_a_parser_crash_drops_the_rules_not_the_schedule(fm, monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_the_trigger_sends_none_of_the_opt_in_fields(fm, monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "server_takes_it, off_file",
+    [(False, False), (True, True)],
+    ids=["server older than 1.2.0 or not read", "off file present"],
+)
+async def test_the_trigger_sends_none_of_the_opt_in_fields(
+    fm, monkeypatch, tmp_path, server_takes_it, off_file
+):
     """A FlexMeasures without the feature rejects `react` with HTTP 422 at the
-    trigger. Until a server has the feature and a mode setting switches it
-    on, the request stays today's: no `react`, no operation modes."""
-    monkeypatch.setattr(
-        fm_module, "TEST_REACTION_OPT_IN_FILES", (str(tmp_path / "absent"),)
-    )
+    trigger, so a server older than 1.2.0, or one whose version was not
+    read, gets today's request: no `react`, no operation modes, no house.
+    The off file of the test facility does the same on a newer server."""
+    if server_takes_it:
+        _server_takes_reaction(monkeypatch)
+    if off_file:
+        off = tmp_path / "fm_reaction_off"
+        off.touch()
+        monkeypatch.setattr(fm_module, "TEST_REACTION_OFF_FILES", (str(off),))
     monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
     monkeypatch.setattr(
         c, "SOLAR_PANELS", [{"id": "a", "fm_sensor_id": 1213}], raising=False
@@ -351,19 +377,13 @@ async def test_the_trigger_sends_none_of_the_opt_in_fields(fm, monkeypatch, tmp_
 
 
 @pytest.mark.asyncio
-async def test_the_opt_in_file_puts_react_and_the_modes_in_the_trigger(
-    fm, monkeypatch, tmp_path
+async def test_a_server_with_the_feature_gets_react_and_the_modes_in_the_trigger(
+    fm, monkeypatch
 ):
-    """The test facility for an installation that runs against a server with
-    the feature: with the file present the trigger carries the opt-in of the
-    contract's F1, the modes from the minimum power to the charger's maximum."""
-    flag = tmp_path / "fm_reaction_optin"
-    flag.touch()
-    monkeypatch.setattr(
-        fm_module,
-        "TEST_REACTION_OPT_IN_FILES",
-        (str(tmp_path / "config_first_but_absent"), str(flag)),
-    )
+    """On a server of 1.2.0 or newer the trigger carries the opt-in of the
+    contract's F1 by default, the modes from the minimum power to the
+    charger's maximum."""
+    _server_takes_reaction(monkeypatch)
     monkeypatch.setattr(c, "CHARGER_MAX_CHARGE_POWER", 7400, raising=False)
     monkeypatch.setattr(c, "CHARGER_MAX_DISCHARGE_POWER", 7400, raising=False)
     (device,) = _fixture("trigger_request_opt_in")["flex-model"]
@@ -375,16 +395,12 @@ async def test_the_opt_in_file_puts_react_and_the_modes_in_the_trigger(
 
 
 @pytest.mark.asyncio
-async def test_the_opt_in_file_names_the_inflexible_sensors_in_the_context(
-    fm, monkeypatch, tmp_path
-):
+async def test_the_opt_in_names_the_inflexible_sensors_in_the_context(fm, monkeypatch):
     """FlexMeasures sums the forecasts of the inflexible sensors into the
     reference: the Residential Load per phase as consumption, each panel's
     power as production. A panel without an FM sensor is left out, and the
     shared context itself is not changed."""
-    flag = tmp_path / "fm_reaction_optin"
-    flag.touch()
-    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    _server_takes_reaction(monkeypatch)
     shared = {"consumption-price": {"sensor": 58}}
     monkeypatch.setattr(c, "FM_OPTIMISATION_CONTEXT", shared, raising=False)
     monkeypatch.setattr(
@@ -417,18 +433,13 @@ async def test_the_inflexible_sensors_are_logged_once_not_per_request(
     fm, monkeypatch, tmp_path, caplog
 ):
     """The set is the same for every request, so it is logged when it
-    changes; without the opt-in file there is nothing to log."""
-    monkeypatch.setattr(
-        fm_module, "TEST_REACTION_OPT_IN_FILES", (str(tmp_path / "absent"),)
-    )
+    changes; without the opt-in there is nothing to log."""
     monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
     monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
     with caplog.at_level(logging.INFO):
         await _get(fm)
         assert "inflexible sensors" not in caplog.text
-        flag = tmp_path / "fm_reaction_optin"
-        flag.touch()
-        monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+        _server_takes_reaction(monkeypatch)
         await _get(fm)
         await _get(fm)
     assert caplog.text.count("flex_context inflexible sensors") == 1
@@ -442,9 +453,7 @@ async def test_without_the_house_the_panels_are_not_sent_either(
     connection is provisioned, so the Residential Load sensors are not known
     yet while the panels are. The panels alone would make a reference of the
     sun without the house: nothing is sent, and the reference stays 0."""
-    flag = tmp_path / "fm_reaction_optin"
-    flag.touch()
-    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    _server_takes_reaction(monkeypatch)
     monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {}, raising=False)
     monkeypatch.setattr(
         c, "SOLAR_PANELS", [{"id": "a", "fm_sensor_id": 1213}], raising=False
@@ -466,9 +475,7 @@ async def test_without_the_house_the_panels_are_not_sent_either(
 async def test_without_solar_panels_there_is_no_inflexible_production(
     fm, monkeypatch, tmp_path
 ):
-    flag = tmp_path / "fm_reaction_optin"
-    flag.touch()
-    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    _server_takes_reaction(monkeypatch)
     monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
     monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
     await _get(fm)
@@ -605,9 +612,7 @@ async def test_the_opt_in_sends_the_site_capacity_with_the_house(
     """Without it the planner does not know the connection's limit at all:
     the phases times the amperes per phase at 230 V. Whatever saving the grid
     connection accepts is sent, so 3.0 phases count as 3."""
-    flag = tmp_path / "fm_reaction_optin"
-    flag.touch()
-    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    _server_takes_reaction(monkeypatch)
     monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
     monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
     monkeypatch.setattr(c, "GRID_PHASES", phases, raising=False)
@@ -627,9 +632,7 @@ async def test_a_capacity_flexmeasures_cannot_read_is_left_out(
 ):
     """It would refuse the whole request, and the schedule with it. Only 1 or
     3 phases, as when the grid connection is saved; True is not 1 phase."""
-    flag = tmp_path / "fm_reaction_optin"
-    flag.touch()
-    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    _server_takes_reaction(monkeypatch)
     monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
     monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
     monkeypatch.setattr(c, "GRID_PHASES", phases, raising=False)
@@ -638,3 +641,67 @@ async def test_a_capacity_flexmeasures_cannot_read_is_left_out(
     sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
     assert "site-power-capacity" not in sent
     assert sent["inflexible-consumption"] == [{"sensor": 586}]
+
+
+# Whether the server takes the opt-in is read from its version at connecting.
+
+
+def test_a_release_candidate_of_1_2_0_counts_as_1_2_0():
+    """Production ran 1.2.0rc6 when the opt-in became the default; the
+    client compares release generations, so a candidate of 1.2.0 takes it
+    and 1.1.2 does not."""
+    from flexmeasures_client.client import _server_version_at_least
+
+    minimum = fm_module.REACTION_MIN_SERVER_VERSION
+    assert _server_version_at_least("1.2.0rc6", minimum)
+    assert _server_version_at_least("1.2.1", minimum)
+    assert not _server_version_at_least("1.1.2", minimum)
+    assert not _server_version_at_least(None, minimum)
+
+
+async def _read_reaction_support(fm, takes=None, version="1.2.0rc6", error=None):
+    fm.client.server_version = version
+    fm.client.server_version_at_least = AsyncMock(return_value=takes, side_effect=error)
+    await fm._FMClient__read_reaction_support()
+
+
+@pytest.mark.asyncio
+async def test_a_server_of_1_2_0_switches_the_opt_in_on(fm, caplog):
+    with caplog.at_level(logging.INFO):
+        await _read_reaction_support(fm, takes=True)
+    fm.client.server_version_at_least.assert_awaited_once_with("1.2.0")
+    assert fm_module.reaction_opt_in_on()
+    assert "FlexMeasures 1.2.0rc6: the schedule trigger carries react" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_an_older_server_switches_it_off_again(fm, caplog):
+    """A reconnect, for instance to another server, reads the version anew."""
+    await _read_reaction_support(fm, takes=True)
+    with caplog.at_level(logging.INFO):
+        await _read_reaction_support(fm, takes=False, version="1.1.2")
+    assert not fm_module.reaction_opt_in_on()
+    assert fm_module.reaction_opt_in_fields() == {}
+    assert "FlexMeasures 1.1.2 is older than 1.2.0" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_version_that_cannot_be_read_counts_as_too_old(fm, caplog):
+    await _read_reaction_support(fm, takes=True)
+    with caplog.at_level(logging.WARNING):
+        await _read_reaction_support(fm, error=ConnectionError("down"))
+    assert not fm_module.reaction_opt_in_on()
+    assert "Could not read the FlexMeasures version" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_off_file_keeps_it_off_on_a_new_server(
+    fm, monkeypatch, tmp_path, caplog
+):
+    off = tmp_path / "fm_reaction_off"
+    off.touch()
+    monkeypatch.setattr(fm_module, "TEST_REACTION_OFF_FILES", (str(off),))
+    with caplog.at_level(logging.INFO):
+        await _read_reaction_support(fm, takes=True)
+    assert not fm_module.reaction_opt_in_on()
+    assert "fm_reaction_off present" in caplog.text

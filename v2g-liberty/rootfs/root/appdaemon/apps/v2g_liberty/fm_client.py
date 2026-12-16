@@ -59,18 +59,21 @@ def _is_connection_error(exception: Exception) -> bool:
     return False
 
 
-# A test facility, switched on by a file and inert without it, so that a
-# test installation can run unattended against a FlexMeasures server that
-# serves the reaction rules. Nothing for a user to set; a release does not
-# ship the file. It is looked for in the add-on's own config folder first
-# (/config here, /addon_configs/<slug>/ on the host, reachable without
-# docker) and then in /data (the development container's bind mount).
-#
-# Present: the trigger carries ``react: true`` and the charger's operation
-# modes, the opt-in of the reaction rules, which a server without the
-# feature refuses as an unknown field, and the inflexible sensors whose
-# forecasts make each slot's reference. Absent: today's request.
-TEST_REACTION_OPT_IN_FILES = ("/config/fm_reaction_optin", "/data/fm_reaction_optin")
+# The reaction opt-in of the FlexMeasures contract: the trigger carries
+# ``react: true`` and the charger's operation modes, and the inflexible
+# sensors whose forecasts make each slot's reference. With the house in the
+# request the plan uses the car for the house's own consumption, which after
+# the end of net metering is worth far more than feeding in. Sent to every
+# server of REACTION_MIN_SERVER_VERSION or newer. An older server refuses
+# the fields as unknown, so it gets the request without them, as does a
+# server whose version could not be read.
+REACTION_MIN_SERVER_VERSION = "1.2.0"
+# A test facility to switch the opt-in off, for comparing plans with and
+# without it. Nothing for a user to set; a release does not ship the file.
+# It is looked for in the add-on's own config folder first (/config here,
+# /addon_configs/<slug>/ on the host, reachable without docker) and then in
+# /data (the development container's bind mount).
+TEST_REACTION_OFF_FILES = ("/config/fm_reaction_off", "/data/fm_reaction_off")
 # The charger's minimum power in its operation modes: the contract's value;
 # the Quasar's floor is 6 A, about 1380 W.
 REACTION_MIN_POWER_W = 1400
@@ -88,17 +91,29 @@ def _test_file(candidates) -> Path | None:
     return None
 
 
+# Whether the server of the last connection takes the opt-in. False until a
+# connection has read the server's version, so a request made before that
+# is today's request.
+_server_takes_reaction = False
+
+
+def _set_server_takes_reaction(value: bool) -> None:
+    global _server_takes_reaction  # pylint: disable=global-statement
+    _server_takes_reaction = value
+
+
 def reaction_opt_in_on() -> bool:
-    """Whether the reaction opt-in file is present."""
-    return _test_file(TEST_REACTION_OPT_IN_FILES) is not None
+    """Whether the schedule trigger carries the reaction opt-in: when the
+    server takes it and no test file switches it off."""
+    return _server_takes_reaction and _test_file(TEST_REACTION_OFF_FILES) is None
 
 
 def reaction_opt_in_fields() -> dict:
-    """The flex-model fields of the reaction opt-in while the opt-in file is
-    present: ``react`` and the operation modes, a production range and a
-    consumption range from the minimum power to the charger's maximum with
-    idle between them. Empty otherwise."""
-    if _test_file(TEST_REACTION_OPT_IN_FILES) is None:
+    """The flex-model fields of the reaction opt-in while it is on:
+    ``react`` and the operation modes, a production range and a consumption
+    range from the minimum power to the charger's maximum with idle between
+    them. Empty otherwise."""
+    if not reaction_opt_in_on():
         return {}
     lo = REACTION_MIN_POWER_W
     return {
@@ -112,14 +127,14 @@ def reaction_opt_in_fields() -> dict:
 
 
 def reaction_opt_in_context() -> dict:
-    """The flex-context fields of the reaction opt-in while the opt-in file
-    is present: the inflexible sensors. FlexMeasures sums their forecasts
+    """The flex-context fields of the reaction opt-in while it is on: the
+    inflexible sensors. FlexMeasures sums their forecasts
     into each slot's ``reference``, the uncontrolled power the plan is
     balanced against; without them the reference is 0. Each sensor goes
     under the field that matches the sign it is stored with: the house's
     Residential Load per phase (consumption positive) under
     ``inflexible-consumption``, each solar panel's power (production
-    positive) under ``inflexible-production``. Empty without the file.
+    positive) under ``inflexible-production``. Empty while it is off.
 
     Only with the house: until the grid connection is provisioned, which
     after a start completes just after the first schedule request, the
@@ -143,7 +158,7 @@ def reaction_opt_in_context() -> dict:
     fuse guard's. Sent with the house because the grid connection is then
     provisioned, so its phases and amperes are the user's, not the
     defaults."""
-    if _test_file(TEST_REACTION_OPT_IN_FILES) is None:
+    if not reaction_opt_in_on():
         return {}
     consumption = [
         {"sensor": sensor_id}
@@ -326,6 +341,43 @@ class FMClient(AsyncIOEventEmitter):
         finally:
             await client.close()
 
+    async def __read_reaction_support(self):
+        """Read whether the server takes the reaction opt-in, from its
+        version, and log what the schedule trigger will carry. A version
+        that cannot be read counts as too old: the request without the
+        opt-in is one every server takes."""
+        try:
+            takes = await self.client.server_version_at_least(
+                REACTION_MIN_SERVER_VERSION
+            )
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            _set_server_takes_reaction(False)
+            self.__log(
+                f"Could not read the FlexMeasures version ({e!r}): the schedule "
+                "trigger carries no react, operation modes or inflexible sensors.",
+                level="WARNING",
+            )
+            return
+        _set_server_takes_reaction(takes)
+        version = self.client.server_version
+        off_file = _test_file(TEST_REACTION_OFF_FILES)
+        if not takes:
+            self.__log(
+                f"FlexMeasures {version} is older than {REACTION_MIN_SERVER_VERSION}: "
+                "the schedule trigger carries no react, operation modes or "
+                "inflexible sensors."
+            )
+        elif off_file is not None:
+            self.__log(
+                f"{off_file} present: the schedule trigger carries no react, "
+                "operation modes or inflexible sensors."
+            )
+        else:
+            self.__log(
+                f"FlexMeasures {version}: the schedule trigger carries react, the "
+                "charger's operation modes and the inflexible sensors."
+            )
+
     async def initialise_and_test_fm_client(self) -> str:
         """Initialise at startup"""
         self.__log("called")
@@ -390,12 +442,7 @@ class FMClient(AsyncIOEventEmitter):
             self.__log("access token is None", level="WARNING")
             return "Unknown error with FlexMeasures"
         self.__log("access token received, returning 'Successfully connected'.")
-        if reaction_opt_in_fields():
-            self.__log(
-                f"{_test_file(TEST_REACTION_OPT_IN_FILES)} present: the schedule "
-                "trigger carries react, the charger's operation modes and the "
-                "inflexible sensors."
-            )
+        await self.__read_reaction_support()
 
         # TODO: Anti-pattern — connection status is set here on success but callers are
         # responsible for setting it on failure. Ideally callers own the status update in
