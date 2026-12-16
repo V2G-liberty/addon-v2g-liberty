@@ -93,7 +93,8 @@ def _test_file(candidates) -> Path | None:
 
 # Whether the server of the last connection takes the opt-in. False until a
 # connection has read the server's version, so a request made before that
-# is today's request.
+# is today's request. A request with the opt-in that the server refuses sets
+# it back to False until the next connection.
 _server_takes_reaction = False
 
 
@@ -106,6 +107,19 @@ def reaction_opt_in_on() -> bool:
     """Whether the schedule trigger carries the reaction opt-in: when the
     server takes it and no test file switches it off."""
     return _server_takes_reaction and _test_file(TEST_REACTION_OFF_FILES) is None
+
+
+_SERVER_ERROR = re.compile(r"status code 5\d\d")
+
+
+def _refused_by_the_server(error: Exception) -> bool:
+    """Whether the server refused the request itself, as it does with HTTP
+    422 for a field it does not take. The client raises a ValueError for
+    every 4xx or 5xx answer that carries a message. A 5xx is the server's
+    own trouble and says nothing about the fields, so it does not count:
+    otherwise a passing hiccup would switch the opt-in off until the next
+    connection."""
+    return isinstance(error, ValueError) and not _SERVER_ERROR.search(str(error))
 
 
 def reaction_opt_in_fields() -> dict:
@@ -1452,8 +1466,9 @@ class FMClient(AsyncIOEventEmitter):
             max_production_power_ranges
         )
 
+        opt_in_fields = reaction_opt_in_fields()
         flex_model = {
-            **reaction_opt_in_fields(),
+            **opt_in_fields,
             "power-capacity": f"{c.CHARGER_MAX_CHARGE_POWER} W",
             "soc-at-start": current_soc_kwh,
             "soc-unit": "kWh",
@@ -1489,7 +1504,8 @@ class FMClient(AsyncIOEventEmitter):
             flex_context["consumption-price"] = consumption_price
         schedule = {}
         max_retries = self.SCHEDULE_MAX_RETRIES
-        for attempt in range(max_retries + 1):
+        attempt = 0
+        while True:
             # Preferably the retry mechanism would be incorporated in the flexmeasures_client.
             # But this seems to make the system much more reliable so it is implemented here
             # until the fm client implements it.
@@ -1503,12 +1519,33 @@ class FMClient(AsyncIOEventEmitter):
                 )
                 break
             except Exception as e:
+                if opt_in_fields and _refused_by_the_server(e):
+                    # Not counted as an attempt: the request without the opt-in
+                    # gets every attempt that today's request had.
+                    self.__log(
+                        "FlexMeasures refused the schedule request with the reaction "
+                        f"opt-in ({e}). Asking again without react, operation modes "
+                        "or inflexible sensors, and leaving them out until the next "
+                        "connection reads the server's version again.",
+                        level="WARNING",
+                    )
+                    _set_server_takes_reaction(False)
+                    # New dicts, so the refused request stays as it was sent.
+                    flex_model = {
+                        k: v for k, v in flex_model.items() if k not in opt_in_fields
+                    }
+                    flex_context = {
+                        k: v for k, v in flex_context.items() if k not in opt_in_context
+                    }
+                    opt_in_fields = {}
+                    continue
                 if attempt < max_retries:
                     self.__log(
                         f"trigger_and_get_schedule attempt {attempt + 1} failed, retrying. "
                         f"Client exception: {e}.",
                         level="WARNING",
                     )
+                    attempt += 1
                     await self.hass.sleep(1)
                 else:
                     self.__log(

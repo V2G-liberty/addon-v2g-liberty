@@ -20,7 +20,7 @@ from apps.v2g_liberty import fm_client as fm_module
 from apps.v2g_liberty.fm_client import FMClient
 from apps.v2g_liberty.recourse.rules import ReactionSchedule
 from flexmeasures_client import FlexMeasuresClient
-from flexmeasures_client.exceptions import JobTimeoutError
+from flexmeasures_client.exceptions import JobFailedError, JobTimeoutError
 
 TEST_TZ = timezone(timedelta(hours=1))
 TEST_NOW = datetime(2026, 2, 22, 12, 0, 0, tzinfo=TEST_TZ)
@@ -426,6 +426,123 @@ async def test_the_opt_in_names_the_inflexible_sensors_in_the_context(fm, monkey
     ]
     assert sent["inflexible-production"] == [{"sensor": 1213}, {"sensor": 1214}]
     assert shared == {"consumption-price": {"sensor": 58}}
+
+
+REFUSED = ValueError(
+    "Request failed with status code 422: "
+    "{'json': {'flex-model': {'react': ['Unknown field.']}}}"
+)
+OPT_IN_KEYS = ("react", "operation-modes")
+OPT_IN_CONTEXT_KEYS = (
+    "inflexible-consumption",
+    "inflexible-production",
+    "site-power-capacity",
+)
+
+
+def _with_the_house(monkeypatch):
+    _server_takes_reaction(monkeypatch)
+    monkeypatch.setattr(
+        c, "FM_OPTIMISATION_CONTEXT", {"consumption-price": {"sensor": 58}}
+    )
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(
+        c, "SOLAR_PANELS", [{"id": "a", "fm_sensor_id": 1213}], raising=False
+    )
+
+
+def _carries_the_opt_in(call) -> bool:
+    model, context = call.kwargs["flex_model"], call.kwargs["flex_context"]
+    keys = [k for k in OPT_IN_KEYS if k in model]
+    keys += [k for k in OPT_IN_CONTEXT_KEYS if k in context]
+    assert keys in ([], [*OPT_IN_KEYS, *OPT_IN_CONTEXT_KEYS]), keys
+    return bool(keys)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_opt_in_is_asked_again_at_once_without_it(
+    fm, monkeypatch, caplog
+):
+    """A server of 1.2.0 or newer may still refuse the opt-in: a build from
+    before the feature, a sensor it does not know, a later change of the
+    contract. The request then goes again at once without it, so the user
+    gets a schedule as before, and the opt-in stays off until the next
+    connection reads the version again."""
+    _with_the_house(monkeypatch)
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        side_effect=[REFUSED, _fixture("schedule_without_reaction")]
+    )
+    with caplog.at_level(logging.WARNING):
+        schedule = await _get(fm)
+
+    assert schedule is not None
+    first, second = fm.client.trigger_and_get_schedule.await_args_list
+    assert _carries_the_opt_in(first)
+    assert not _carries_the_opt_in(second)
+    assert second.kwargs["flex_context"]["consumption-price"] == {"sensor": 58}
+    assert (
+        second.kwargs["flex_model"]["power-capacity"]
+        == first.kwargs["flex_model"]["power-capacity"]
+    )
+    fm.hass.sleep.assert_not_awaited()
+    assert "refused the schedule request with the reaction opt-in" in caplog.text
+    assert "'react': ['Unknown field.']" in caplog.text
+    assert fm_module.reaction_opt_in_on() is False
+
+    await _get(fm)
+    assert not _carries_the_opt_in(fm.client.trigger_and_get_schedule.await_args)
+
+
+@pytest.mark.asyncio
+async def test_the_request_without_the_opt_in_keeps_all_its_attempts(fm, monkeypatch):
+    """Asking again without the opt-in is not counted as a retry, so it is
+    never worse than the request every server takes."""
+    _with_the_house(monkeypatch)
+    timeout = JobTimeoutError("job did not finish in time")
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        side_effect=[REFUSED, timeout, timeout, _fixture("schedule_without_reaction")]
+    )
+    assert await _get(fm) is not None
+    calls = fm.client.trigger_and_get_schedule.await_args_list
+    assert len(calls) == 1 + fm.SCHEDULE_MAX_RETRIES + 1
+    assert [_carries_the_opt_in(call) for call in calls] == [True, False, False, False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("Request failed with status code 500: Internal Server Error"),
+        JobTimeoutError("job did not finish in time"),
+        JobFailedError("job failed"),
+        ConnectionError("Error occurred while communicating with the API"),
+    ],
+    ids=["server error", "job timeout", "job failed", "connection"],
+)
+async def test_a_failure_that_is_no_refusal_keeps_the_opt_in(fm, monkeypatch, error):
+    """These say nothing about the fields: an ordinary retry, opt-in kept.
+    Otherwise a passing hiccup would switch it off until the next connection."""
+    _with_the_house(monkeypatch)
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        side_effect=[error, _fixture("schedule_without_reaction")]
+    )
+    assert await _get(fm) is not None
+    calls = fm.client.trigger_and_get_schedule.await_args_list
+    assert [_carries_the_opt_in(call) for call in calls] == [True, True]
+    assert fm_module.reaction_opt_in_on() is True
+
+
+@pytest.mark.asyncio
+async def test_without_the_opt_in_a_refusal_is_retried_as_before(fm, caplog):
+    """Nothing to leave out: the usual attempts, then no new schedule."""
+    fm.client.trigger_and_get_schedule = AsyncMock(side_effect=REFUSED)
+    with caplog.at_level(logging.WARNING):
+        assert await _get(fm) is None
+    assert fm.client.trigger_and_get_schedule.await_count == fm.SCHEDULE_MAX_RETRIES + 1
+    assert "reaction opt-in" not in caplog.text
+    fm.emit.assert_called_with(
+        "no_new_schedule", "timeouts_on_schedule", error_state=True
+    )
 
 
 @pytest.mark.asyncio
