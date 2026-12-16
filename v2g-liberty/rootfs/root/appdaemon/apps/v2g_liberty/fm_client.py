@@ -93,8 +93,8 @@ def _test_file(candidates) -> Path | None:
 
 # Whether the server of the last connection takes the opt-in. False until a
 # connection has read the server's version, so a request made before that
-# is today's request. A request with the opt-in that the server refuses sets
-# it back to False until the next connection.
+# is today's request. Set back to False until the next connection when the
+# server refuses a request with the opt-in and takes it without.
 _server_takes_reaction = False
 
 
@@ -1505,6 +1505,8 @@ class FMClient(AsyncIOEventEmitter):
         schedule = {}
         max_retries = self.SCHEDULE_MAX_RETRIES
         attempt = 0
+        # Whether this request was refused with the opt-in and goes without it.
+        without_opt_in = False
         while True:
             # Preferably the retry mechanism would be incorporated in the flexmeasures_client.
             # But this seems to make the system much more reliable so it is implemented here
@@ -1524,12 +1526,11 @@ class FMClient(AsyncIOEventEmitter):
                     # gets every attempt that today's request had.
                     self.__log(
                         "FlexMeasures refused the schedule request with the reaction "
-                        f"opt-in ({e}). Asking again without react, operation modes "
-                        "or inflexible sensors, and leaving them out until the next "
-                        "connection reads the server's version again.",
+                        f"opt-in ({e}). Asking again at once without react, operation "
+                        "modes or inflexible sensors.",
                         level="WARNING",
                     )
-                    _set_server_takes_reaction(False)
+                    without_opt_in = True
                     # New dicts, so the refused request stays as it was sent.
                     flex_model = {
                         k: v for k, v in flex_model.items() if k not in opt_in_fields
@@ -1553,11 +1554,30 @@ class FMClient(AsyncIOEventEmitter):
                         f"Client exception: {e!r}.",
                         level="WARNING",
                     )
+                    if without_opt_in:
+                        self.__log(
+                            "The request failed without the reaction opt-in too, so "
+                            "the opt-in was not the cause: the next request carries "
+                            "it again."
+                        )
                     self.emit(
                         "no_new_schedule", "timeouts_on_schedule", error_state=True
                     )
                     await self.wait_for_complete()
                     return
+
+        if without_opt_in:
+            # Only now is the opt-in known to be the cause: the server refused
+            # the request with it and took the same request without it. Any
+            # other refusal, of the state of charge say, fails both ways and
+            # leaves the opt-in on.
+            _set_server_takes_reaction(False)
+            self.__log(
+                "The request without the reaction opt-in was accepted, so the "
+                "opt-in stays off until the next connection reads the server's "
+                "version again.",
+                level="WARNING",
+            )
 
         if schedule == {}:
             self.__log("schedule is empty")

@@ -487,6 +487,7 @@ async def test_a_refused_opt_in_is_asked_again_at_once_without_it(
     fm.hass.sleep.assert_not_awaited()
     assert "refused the schedule request with the reaction opt-in" in caplog.text
     assert "'react': ['Unknown field.']" in caplog.text
+    assert "opt-in stays off until the next connection" in caplog.text
     assert fm_module.reaction_opt_in_on() is False
 
     await _get(fm)
@@ -506,6 +507,33 @@ async def test_the_request_without_the_opt_in_keeps_all_its_attempts(fm, monkeyp
     calls = fm.client.trigger_and_get_schedule.await_args_list
     assert len(calls) == 1 + fm.SCHEDULE_MAX_RETRIES + 1
     assert [_carries_the_opt_in(call) for call in calls] == [True, False, False, False]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_that_is_not_the_opt_ins_leaves_it_on(fm, monkeypatch, caplog):
+    """A 400 for the state of charge, say, fails without the opt-in too. Then
+    the opt-in was not the cause, and switching it off would leave it off
+    unnoticed until the next connection, which may be weeks away."""
+    _with_the_house(monkeypatch)
+    out_of_range = ValueError(
+        "Request failed with status code 400: soc-at-start is out of range"
+    )
+    fm.client.trigger_and_get_schedule = AsyncMock(side_effect=out_of_range)
+    with caplog.at_level(logging.INFO):
+        assert await _get(fm) is None
+
+    calls = fm.client.trigger_and_get_schedule.await_args_list
+    assert len(calls) == 1 + fm.SCHEDULE_MAX_RETRIES + 1
+    assert [_carries_the_opt_in(call) for call in calls] == [True, False, False, False]
+    assert "failed without the reaction opt-in too" in caplog.text
+    assert "stays off" not in caplog.text
+    assert fm_module.reaction_opt_in_on() is True
+
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        return_value=_fixture("schedule_without_reaction")
+    )
+    await _get(fm)
+    assert _carries_the_opt_in(fm.client.trigger_and_get_schedule.await_args)
 
 
 @pytest.mark.asyncio
