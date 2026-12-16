@@ -1921,7 +1921,8 @@ class V2GLibertyGlobals:
             hass=self.hass,
             evse_client=self.evse_client_app,
             log=self.__log,
-            grid_entities=c.GRID_CONSUMPTION_ENTITIES,
+            consumption_entities=c.GRID_CONSUMPTION_ENTITIES,
+            production_entities=c.GRID_PRODUCTION_ENTITIES,
             charge_power_w=detection_power_w(
                 c.CHARGER_MAX_CHARGE_POWER, c.GRID_CAPACITY_PER_PHASE
             ),
