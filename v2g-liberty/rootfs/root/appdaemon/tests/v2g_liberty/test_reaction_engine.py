@@ -172,14 +172,32 @@ class TestWrites:
         assert sensor(engine)[0] == 2300
 
     @pytest.mark.asyncio
-    async def test_a_flag_change_is_written_at_once(self, engine, clock):
+    async def test_a_flag_change_is_written_after_the_minimum_gap(self, engine, clock):
         await start(engine)
         await sample(engine, 2000)
         before = writes(engine)
         clock.tick(1)
         await sample(engine, PLAN_W - 400)  # below the band: outside_band flips
+        assert writes(engine) == before
+        clock.tick(4)
+        await sample(engine, PLAN_W - 400)
         assert writes(engine) == before + 1
         assert sensor(engine)[1]["outside_band"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_setpoint_on_the_band_edge_is_written_at_most_every_gap(
+        self, engine, clock
+    ):
+        """On the edge the rules ask 1300 W one second and 1420 W the next,
+        so outside_band flips on every sample; the setpoint moves by 20 W
+        only. The flips must not each be a write."""
+        await start(engine)
+        await sample(engine, 2000)
+        before = writes(engine)
+        for second in range(1, 61):
+            clock.tick(1)
+            await sample(engine, 3100 if second % 2 else 2980)
+        assert writes(engine) - before <= 60 / eng.MIN_WRITE_GAP_S
 
     @pytest.mark.asyncio
     async def test_an_unchanged_verdict_is_not_rewritten(self, engine, clock):
@@ -430,6 +448,8 @@ class TestBandExit:
         await sample(engine, PLAN_W - 1400)
         clock.tick(eng.EXIT_END_DWELL_S)
         await sample(engine, PLAN_W - 1400)
+        clock.tick(eng.MIN_WRITE_GAP_S)  # the count goes out after the gap
+        await sample(engine, PLAN_W - 1400)
         attributes = sensor(engine)[1]
         assert attributes["short_excursions"] == 1
         assert attributes["band_exits"] == 0
@@ -524,6 +544,8 @@ class TestBandExit:
             clock.tick(eng.EXIT_END_DWELL_S)
             await sample(engine, PLAN_W - 1400)
         assert "Band exit over after 61 s, 16.9 Wh past the band." in caplog.text
+        clock.tick(eng.MIN_WRITE_GAP_S)  # the energy goes out after the gap
+        await sample(engine, PLAN_W - 1400)
         assert sensor(engine)[1]["last_exit_wh"] == 16.9
 
 
