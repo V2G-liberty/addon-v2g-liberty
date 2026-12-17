@@ -1,61 +1,44 @@
+# After updating
+
+1. **Restart Home Assistant once**<br>
+   Only then does Home Assistant see the new entities; restarting the app alone is not enough.
+2. **Set up your grid connection.**<br>
+   In V2G Liberty's settings, if *Grid connection* shows "Not fully set up", click *Fix this*.
+   Enter the capacity per phase (the value of your main fuse, usually 25 A or 35 A) and
+   choose your charger's phase. Until then, charging is not limited to your connection's capacity.
+3. **Used the load balancer?**<br>
+   Check the host name or IP address under *Charger*: it should now be the address of the charger
+   itself. Then set up your grid connection (step 2). Until you do, there is no limit at all, not
+   even the load balancer's.
+
 # What's changed?
 
-## 0.9.0 2026-10-13
-
-### Fixed
-
-- 🪲 BUG: Every start logged a traceback from the reference price fetch (#519)
-- 🪲 BUG: The charger dialog accepted powers outside the charger's limits (#518)
-- 🪲 BUG: After a restart, the UI cards (car, grid, solar panel) can not reach backend (#517)
-- 🪲 BUG: A charger fault could leave the charger on Stop after recovery (#516)
-- 🪲 BUG: Missing admin's phone; no message to user and critical notifications lost (#514)
-- 🪲 BUG: The charger's phase was not sent to FlexMeasures, unlike that of solar panels (#513)
-- 🪲 BUG: When a schedule ran out without a new one the car could go on (dis)charging unasked (#512)
-- 🪲 BUG: A recovered charger could still be reported as unreachable (#511)
-- 🪲 BUG: A new optimisation mode (price / emissions) only took effect at the next restart (#510)
-- 🪲 BUG: An empty FlexMeasures password or a doubled https:// stopped the app from starting (#508)
-- 🪲 BUG: A reservation or SoC change arriving while fetching a schedule was ignored (#508)
-- 🪲 BUG: For five minutes after a restart the schedule did not know the calendar reservations (#508)
-- 🪲 BUG: Orphaned charging timers overrule later schedules and the Charge/Discharge buttons (#507)
-- 🪲 BUG: A refused discharge below the minimum SoC also stopped the boost to that minimum (#507)
-- 🪲 BUG: After an add-on update the browser keeps serving the old cards (#506)
-- 🪲 BUG: Saving charger settings stopped halfway when a power had to be clamped (#504)
-- 🪲 BUG: Settings could be lost when the settings file was damaged (#503)
-- 🪲 BUG: The app fails to start on unknow new entity (#500)
-- 🪲 BUG: Home Assistant restarts rais false alarms about settings / add-on (#501)
-- 🪲 BUG: "Battery at max SoC" notification reports the wrong range after a restart (#469)
-- 🪲 BUG: Fix db schema validation (#470)
-- 🪲 BUG: Paused app lets the charger charge the car to full on reconnect (#480, #481)
-- 🪲 BUG: Guard the max-SoC notification against a non-numeric new SoC (#483)
-- 🪲 BUG: Fix ttl-based notification clearing (unpack AppDaemon's kwargs dict) - (#484)
-- 🪲 BUG: Fix grid connection save fm gate - (#485)
-- 🪲 BUG: FlexMeasures connection wrongly shows "Error" when a single sensor's data is rejected (#486)
-- 🪲 BUG: Turning off "use other than default server" still tests against the configured URL (#494)
-
+## 0.9.1 2026-12-17
 
 ### Added
 
-- 🚀 FEAT: Residential load per phase (#471)
-- 🚀 FEAT: Warn negative grid power (#472)
-- 🚀 FEAT: Live reregister grid listeners (#473)
-- 🚀 FEAT: Aggregate import/export meter energy from the meter registers to FlexMeasures (#487)
-- 🚀 FEAT: Grid connection redesign (#488)
-- 🚀 FEAT: Support for the EVtec BiDiPro 10 charger (#482, #496, #497, #498)
-- 🚀 FEAT: All car settings in one dialog + unregistered car pauses automatic charging (#478, #502)
-- 🚀 FEAT: FM stores the scheduled aggregate consumption and production on the Mains Connection (#495)
-- 🚀 FEAT: Recover automatically once an unusable charger is back (#499)
+- 🚀 FEAT: Built-in load balancing per phase, also for 3-phase connections (#524, #553, #555, #556)
+- 🚀 FEAT: Prepared for reaction rules in schedules: computed, not yet acted on (#529, #530)
+- 🚀 FEAT: Measurements go to FlexMeasures every five minutes instead of hourly (#528)
+- 🚀 FEAT: A sensor shows how long the charger takes to follow a new setpoint (#532)
+
+### Fixed
+
+- 🪲 BUG: A grid or solar sensor that appeared after start-up was read as kW (#524)
+- 🪲 BUG: A setpoint that failed to reach the charger was not sent again (#554)
+- 🪲 BUG: After a restart the settings cards sometimes could not reach V2G Liberty (#557)
+- 🪲 BUG: After a restart a car below its minimum SoC was not charged and got no schedule (#564)
+- 🪲 BUG: A boost to the minimum SoC that does not get the car charging is sent again (#564)
+- 🪲 BUG: The grid connection card flagged a power sensor standing still at 0 W as faulty (#565)
+
+### Removed
+
+- 🛠️ The Modbus-proxy load balancer; its users: check charger host and grid connection (#525, #541)
 
 ### Changed
 
-- Explain the 'charger phase not set' warning and keep it in sync (#474)
-- ⬆️ Bump flexmeasures-client to 0.9.5 (#489)
-- ⬆️ Bump flexmeasures-client to 0.9.6 (#508)
-- 🛠️ Harden shared Modbus client: retries=0 and 10s timeout - (#490)
-- 🛠️ Refactoring: Share the identical methods of the two charger drivers in the base class (#504)
-
-#### Removing
-
--
+- 🛠️ Cards show the grid connection's power limit, not load balancer advice (#527)
+- ⬆️ Bump flexmeasures-client to 0.10.0 (#552)
 
 ## Complete changelog of all releases
 

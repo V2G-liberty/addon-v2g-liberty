@@ -15,6 +15,7 @@ methods that merely resemble each other differ exactly where the two chargers
 differ.
 """
 
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 
@@ -24,7 +25,10 @@ from .. import constants as c
 from ..event_bus import EventBus
 from ..log_wrapper import get_class_method_logger
 from .modbus_types import ModbusConfigEntity
+from .settle_time import GIVE_UP_AFTER_S, SettleTimeTracker
 from .v2g_modbus_client import V2GmodbusClient
+
+SENSOR_CHARGER_SETTLE_TIME = "sensor.charger_settle_time"
 
 
 class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
@@ -42,6 +46,17 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     # read it without hasattr.
     IDENTIFIES_CAR: bool = False
 
+    @property
+    def min_charge_power_w(self) -> int:
+        """The smallest power above 0 W this charger charges at, in W.
+
+        Between 0 W and this value lies the charger's dead zone: a setpoint
+        there is not followed as given (the Quasar accepts nothing under 6 A,
+        the BiDiPro raises it to its charge floor). The fuse guard rounds a
+        limit that lands there to 0 W. 0 when the driver knows no minimum.
+        """
+        return 0
+
     def __init__(self):
         super().__init__()
         # Each driver replaces this with a logger carrying its own module name.
@@ -49,6 +64,11 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
         # a driver that forgot should produce a line under the wrong name, not
         # fall over on the log statement itself.
         self._log: Callable[..., None] = get_class_method_logger(module_name="evse")
+        # How long the charger takes to follow a setpoint, per kind of
+        # transition; published as sensor.charger_settle_time. The clock is
+        # an attribute so a test can hold it still.
+        self._settle = SettleTimeTracker()
+        self._clock = time.monotonic
 
     async def read_connected_car_id(self) -> tuple[str, str]:
         """Read the id of the connected car, on request from the car dialog.
@@ -77,9 +97,17 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     _mb_client: V2GmodbusClient = None
 
     # Both drivers declared these identically, so they live here now.
+    hass = None  # the AppDaemon handle; each driver sets its own
     event_bus: EventBus = None
     _am_i_active: bool = None  # whether the app is driving the charger
     requested_charge_power: int = 0
+    # A setpoint whose write failed, written again on every base poll until
+    # it lands, a newer request replaces it or the car is gone.
+    _failed_setpoint: int | None = None
+    # Failed writes since the last one that landed; only the first of a
+    # series is a WARNING, so a charger that keeps refusing (e.g. a Quasar
+    # with the wrong grid code, refusing to discharge) does not flood the log.
+    _failed_writes: int = 0
 
     # Owned here: only _handle_charge_power_change reads or writes it, and
     # that moved. Left in the drivers it would be state nobody there touches.
@@ -97,9 +125,18 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
 
     @abstractmethod
     async def _set_charge_power(
-        self, charge_power: int, skip_min_soc_check: bool = False, source: str = None
+        self,
+        charge_power: int,
+        skip_min_soc_check: bool = False,
+        source: str = None,
+        retry_of: int | None = None,
     ):
-        """Ask the charger for this power in Watt, positive to charge."""
+        """Ask the charger for this power in Watt, positive to charge.
+
+        A failed write sets ``_failed_setpoint``; every request that gets as
+        far as writing clears it first. ``retry_of`` marks a retry of that
+        failed setpoint: it gives way when a newer request took over while
+        it waited."""
 
     @abstractmethod
     async def _set_charger_action(self, action: str, reason: str = ""):
@@ -193,8 +230,21 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
             remaining_range=await self.get_car_remaining_range(),
         )
 
+    def _note_requested_power(self, charge_power: int, at: float | None = None):
+        """Record the setpoint that just went to the charger and start timing
+        how long the charger takes to follow it. ``at`` is the clock reading
+        from before the Modbus write, when the caller took one; the write
+        itself may take a while."""
+        self.requested_charge_power = charge_power
+        if at is None:
+            at = self._clock()
+        kind = self._settle.note_setpoint(int(charge_power), at)
+        if kind is not None:
+            self._log(f"Timing {kind} to {charge_power} W.", level="DEBUG")
+
     async def _handle_charge_power_change(self, new_power):
-        if not isinstance(new_power, (int, float)):
+        is_number = isinstance(new_power, (int, float))
+        if not is_number:
             self._log(f"Charge power is not a number: '{new_power}', treating as 0W.")
             new_power = 0
         self.event_bus.emit_event("charge_power_change", new_power=new_power)
@@ -210,3 +260,108 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
                 f"requested: {self.requested_charge_power}W."
             )
         self._is_power_deviating = is_deviating
+        if is_number:
+            await self._time_settling(int(new_power))
+
+    async def _time_settling(self, actual_w: int):
+        """One more power report: does it end the transition being timed?"""
+        await self._report_settling(self._settle.note_actual(actual_w, self._clock()))
+
+    async def _time_settling_on_poll(self):
+        """A poll without a change in power: has the charger settled short of
+        the setpoint, or has the time to give up passed? Called by the
+        drivers from their base poll, as a power that stands still is not
+        reported."""
+        await self._report_settling(self._settle.note_poll(self._clock()))
+
+    async def _retry_failed_setpoint(self):
+        """Write a setpoint again that did not reach the charger. Called by
+        the drivers from their base poll, so it repeats every poll until it
+        lands, a newer request replaces it or the car is disconnected."""
+        power = self._failed_setpoint
+        if power is None:
+            return
+        if not await self.is_car_connected():
+            # A setpoint for a car that left must not reach the next one.
+            if self._failed_setpoint == power:
+                self._failed_setpoint = None
+                self._failed_writes = 0
+                self._log(f"Not writing {power} W again: the car is disconnected.")
+            return
+        self._log(f"Writing {power} W again: the previous write failed.", level="DEBUG")
+        await self._set_charge_power(
+            power, source="retry after a failed write", retry_of=power
+        )
+
+    def _note_write_failed(self, charge_power: int):
+        """A setpoint write did not reach the charger: keep it for the base
+        poll to write again. Only the first failure of a series warns."""
+        self._failed_setpoint = charge_power
+        self._failed_writes += 1
+        if self._failed_writes == 1:
+            self._log(
+                f"Failed to set charge power to {charge_power} Watt; writing it "
+                f"again on every poll, further failures are logged at DEBUG.",
+                level="WARNING",
+            )
+        else:
+            self._log(
+                f"Failed to set charge power to {charge_power} Watt "
+                f"({self._failed_writes} failed writes in a row).",
+                level="DEBUG",
+            )
+
+    def _note_write_landed(self, charge_power: int, at: float | None = None):
+        """A setpoint write reached the charger: record it, and end a series
+        of failed writes, if there was one."""
+        if self._failed_writes:
+            self._log(
+                f"Charge power {charge_power} Watt set, after "
+                f"{self._failed_writes} failed writes."
+            )
+            self._failed_writes = 0
+        self._note_requested_power(charge_power, at)
+
+    async def _report_settling(self, measured):
+        if measured is None:
+            return
+        if measured.settled:
+            self._log(
+                f"Charger settled at {measured.actual_w} W, {measured.seconds:.0f} s "
+                f"after the setpoint {measured.to_w} W ({measured.kind}, from "
+                f"{measured.from_w} W)."
+            )
+            await self._publish_settle_time()
+        else:
+            self._log(
+                f"Charger did not settle on {measured.to_w} W within "
+                f"{GIVE_UP_AFTER_S} s, at {measured.actual_w} W ({measured.kind}, "
+                f"from {measured.from_w} W); not counted.",
+                level="DEBUG",
+            )
+
+    async def _publish_settle_time(self):
+        """The slowest median as the state, the rest in the attributes."""
+        slowest = self._settle.slowest()
+        last = self._settle.last
+        if slowest is None or last is None:
+            return
+        attributes = {
+            "medians_s": {k: round(v) for k, v in self._settle.medians().items()},
+            "counts": self._settle.counts(),
+            "slowest": slowest[0],
+            "last_kind": last.kind,
+            "last_s": round(last.seconds),
+            "last_from_w": last.from_w,
+            "last_to_w": last.to_w,
+        }
+        try:
+            await self.hass.set_state(
+                SENSOR_CHARGER_SETTLE_TIME,
+                state=round(slowest[1]),
+                attributes=attributes,
+            )
+        except Exception as e:  # noqa: BLE001  # HA may be restarting
+            self._log(
+                f"Could not write {SENSOR_CHARGER_SETTLE_TIME}: {e}", level="WARNING"
+            )

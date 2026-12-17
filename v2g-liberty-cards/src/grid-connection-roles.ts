@@ -112,6 +112,29 @@ export function roleTarget(key: string): RoleTarget | null {
   return null;
 }
 
+/**
+ * Power sensors chosen more than once, within one list or across both; empty
+ * entries do not count. A signed sensor (negative on export) for consumption
+ * and production cancels out, and one sensor for two phases shows one phase
+ * twice and the other not at all: either way the fuse guard would take a
+ * loaded phase for an idle one. The add-on refuses to save that and keeps the
+ * guard inactive while stored settings hold one; this is the same check, so
+ * the dialog can say so in the user's language before saving.
+ */
+export function sharedPowerSensors(
+  consumption: string[],
+  production: string[]
+): string[] {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const e of [...consumption, ...production]) {
+    if (!e) continue;
+    if (seen.has(e)) shared.add(e);
+    seen.add(e);
+  }
+  return Array.from(shared).sort();
+}
+
 /** All non-empty selected entity ids across the given role lists. */
 export function selectedEntityIds(
   ...roleLists: RoleDefinition[][]

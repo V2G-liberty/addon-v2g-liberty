@@ -7,6 +7,14 @@ grid_pv_emulator:
   log: grid_pv_emulator_log
   update_interval: 10
   status_log_seconds: 30
+  # The world the meter measures (emulator_world.py, the README has the
+  # details): a clear sky over Utrecht on panels at 21 degrees south-west,
+  # a slow drift, clouds, kettles and ovens, meter noise. Without a seed one
+  # is chosen at start and logged. Settings of the world go under `world:`,
+  # e.g. `world: {house_drift_w: 0}`.
+  # seed: 47
+  # Used until a solar panel in the settings reads the same sensor; then
+  # that panel's peak power and phases are used.
   pv_panels:
     - peak_wp: 3200
       phases: 1
@@ -68,3 +76,18 @@ charger_emulator_evtec:
   hw_soc_ceiling_pct: 97
   hw_max_charge_power_w: 10000
   hw_max_discharge_power_w: 10000
+
+# Dev-only: writes the reaction engine's verdict per meter sample to a CSV a
+# probe can follow live (Seita's --deviation-csv --follow). Listens on v2g-app's
+# event bus, hence the dependency; the file only grows while the engine has
+# rules. Stripped from the production image with the rest of dev_tools.
+reaction_sample_recorder:
+  module: dev_tools.reaction_sample_recorder
+  class: ReactionSampleRecorder
+  dependencies:
+    - v2g-app
+  path: /config/logs/reaction_samples.csv
+  # Rotated like a log file: at max_bytes the file becomes .1, older ones
+  # shift up, at most max_files are kept (about 100 MB in all).
+  max_bytes: 1000000
+  max_files: 100

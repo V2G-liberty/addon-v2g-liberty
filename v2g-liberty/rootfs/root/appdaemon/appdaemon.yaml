@@ -20,6 +20,7 @@ appdaemon:
     - data_import
     - evs
     - grid_connection
+    - recourse
     - util
     - utils
 

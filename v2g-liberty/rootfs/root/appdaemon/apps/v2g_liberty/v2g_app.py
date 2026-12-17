@@ -14,6 +14,8 @@ from .fm_client import FMClient
 from .reservations_client import ReservationsClient
 from .main_app import V2Gliberty
 from .data_monitor import DataMonitor
+from .grid_connection.fuse_guard import FuseGuard
+from .recourse.engine import ReactionEngine
 from .fm_data_sender import FMDataSender
 from .api_server import ApiServer
 from .data_repairer import DataRepairer
@@ -36,6 +38,8 @@ class V2GLibertyApp(Hass):
 
         start_module = datetime.now()
         event_bus = EventBus(self)
+        # Reachable through get_app("v2g-app") for the dev tools' recorder.
+        self.event_bus = event_bus
         self._log_init_time("EventBus", start_module)
 
         start_module = datetime.now()
@@ -60,6 +64,9 @@ class V2GLibertyApp(Hass):
 
         start_module = datetime.now()
         fm_client = FMClient(self, event_bus=event_bus)
+        # Reachable through get_app("v2g-app") for the dev tools' grid/PV
+        # emulator, which follows the PV forecast.
+        self.fm_client = fm_client
         self._log_init_time("FMClient", start_module)
 
         start_module = datetime.now()
@@ -91,6 +98,21 @@ class V2GLibertyApp(Hass):
         start_module = datetime.now()
         data_monitor = DataMonitor(self, event_bus=event_bus)
         self._log_init_time("DataMonitor", start_module)
+
+        start_module = datetime.now()
+        # The driver is looked up late: v2g_globals replaces it on a
+        # charger-type change, and the guard asks it for its minimum power.
+        fuse_guard = FuseGuard(
+            self,
+            event_bus=event_bus,
+            get_evse_client=lambda: v2g_globals.evse_client_app,
+            notifier=notifier,
+        )
+        self._log_init_time("FuseGuard", start_module)
+
+        start_module = datetime.now()
+        reaction_engine = ReactionEngine(self, event_bus=event_bus)
+        self._log_init_time("ReactionEngine", start_module)
 
         start_module = datetime.now()
         fm_data_sender = FMDataSender(self)
@@ -136,6 +158,8 @@ class V2GLibertyApp(Hass):
         evse_client.v2g_main_app = main_app
         main_app.evse_client_app = evse_client
         main_app.pause_at_reconnect = pause_at_reconnect
+        main_app.fuse_guard = fuse_guard
+        main_app.reaction_engine = reaction_engine
         main_app.electric_vehicle = electric_vehicle
         main_app.fm_client_app = fm_client
         main_app.reservations_client = reservations_client
@@ -225,6 +249,11 @@ class V2GLibertyApp(Hass):
         await amber_price_data_manager.initialize()
         self._log_init_time("amber_price_data_manager.initialize()", start_module)
 
+        # Before kick_off_settings, which starts the charger: the driver
+        # reports the charger's power only when it changes, the first time
+        # during its first poll, and a listener registered later misses it.
+        await reaction_engine.initialize()
+
         start_module = datetime.now()
         await v2g_globals.kick_off_settings()
         self._log_init_time("v2g_globals.kick_off_settings()", start_module)
@@ -245,6 +274,10 @@ class V2GLibertyApp(Hass):
         # DataMonitor and FMDataSender must be initialised before
         # kick_off_v2g_liberty, because set_active() emits the initial
         # soc_change event that DataMonitor needs to catch.
+        # Before the data monitor, whose grid listeners feed it samples; after
+        # kick_off_settings, so it reads the real grid and charger constants.
+        await fuse_guard.initialize()
+
         start_module = datetime.now()
         await data_monitor.initialize()
         self._log_init_time("data_monitor()", start_module)
@@ -260,23 +293,42 @@ class V2GLibertyApp(Hass):
         # longer. While initialize() runs, AppDaemon discards this app's timers
         # and events, so short timers were lost and the settings cards got no
         # answer. Everything the kick-off needs is initialised above.
+        # Keep this the last thing initialize() awaits: the kick-off stamps
+        # sensor.last_reboot_at, on which the settings cards ask for their
+        # settings again. Anything awaited after it lets that stamp land while
+        # the cards' requests are still discarded, and they wait in vain.
         await self.create_task(self._kick_off(main_app))
-
-        await main_app.log_versions()
 
         self._log_init_time("V2GLibertyApp (total)", start_app, True)
 
     async def _kick_off(self, main_app: V2Gliberty):
         """The kick-off, as a task of its own. An error raised inside
         initialize() reached AppDaemon's log; in a task it would vanish, so it
-        is logged here."""
+        is logged here.
+
+        The versions go to the log first: the kick-off waits for its first
+        schedule, which with a slow FlexMeasures takes minutes or longer. They
+        go to FlexMeasures after the kick-off, failed or not: by then the
+        Mains Connection asset they belong on is usually provisioned."""
+        try:
+            versions = await main_app.log_versions()
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Logging the versions must never keep the kick-off from running.
+            self.log(
+                f"Logging the versions failed:\n{traceback.format_exc()}",
+                level="ERROR",
+            )
+            versions = ("unknown", "unknown")
         start = datetime.now()
         try:
             await main_app.kick_off_v2g_liberty(v2g_args="initialise")
         except Exception:  # pylint: disable=broad-exception-caught
             self.log(f"Kick-off failed:\n{traceback.format_exc()}", level="ERROR")
-            return
-        self._log_init_time("main_app.kick_off_v2g_liberty() (in background)", start)
+        else:
+            self._log_init_time(
+                "main_app.kick_off_v2g_liberty() (in background)", start
+            )
+        await main_app.write_versions_to_fm(*versions)
 
     def _log_init_time(self, name: str, start: datetime, forced: bool = False):
         now = datetime.now()

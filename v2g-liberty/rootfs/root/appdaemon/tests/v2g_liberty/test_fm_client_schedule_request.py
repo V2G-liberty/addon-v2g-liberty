@@ -8,17 +8,27 @@ no longer short enough to repair a flag that was left standing.
 """
 
 import asyncio
+import json
+import logging
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from apps.v2g_liberty import constants as c
+from apps.v2g_liberty import fm_client as fm_module
 from apps.v2g_liberty.fm_client import FMClient
+from apps.v2g_liberty.recourse.rules import ReactionSchedule
 from flexmeasures_client import FlexMeasuresClient
 from flexmeasures_client.exceptions import JobTimeoutError
 
 TEST_TZ = timezone(timedelta(hours=1))
 TEST_NOW = datetime(2026, 2, 22, 12, 0, 0, tzinfo=TEST_TZ)
+FIXTURES = Path(__file__).parent / "fixtures" / "fm"
+
+
+def _fixture(name: str) -> dict:
+    return json.loads((FIXTURES / f"{name}.json").read_text())
 
 
 @pytest.fixture
@@ -32,7 +42,10 @@ def fm(monkeypatch):
     client.client = MagicMock(
         request_retry_timeout=200.0,
         job_polling_timeout=600.0,
-        trigger_and_get_schedule=AsyncMock(),
+        # The real client returns the schedule as a dict; so does the mock.
+        trigger_and_get_schedule=AsyncMock(
+            return_value=_fixture("schedule_without_reaction")
+        ),
     )
     client.emit = MagicMock()
     client.wait_for_complete = AsyncMock()
@@ -223,3 +236,211 @@ async def test_a_trigger_during_the_reporting_of_an_outcome_is_refused(fm):
     assert seen_during_reporting["deferred"] is True, "... and remembered"
     assert fm.client.trigger_and_get_schedule.await_count == 1
     assert fm.fm_busy_getting_schedule is False  # the finally, afterwards
+
+
+# --- Reaction rules: the read side of the contract -------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_without_rules_carries_none(fm):
+    """Today's response, and that of a server without the feature: the
+    schedule goes through unchanged, with no rules."""
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        return_value=_fixture("schedule_without_reaction")
+    )
+    schedule = await _get(fm)
+    assert schedule["reaction_rules"] is None
+    assert schedule["values"] == [0.0044, 0.0044, 0.0, -0.0059]
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_with_rules_carries_them_parsed(fm, monkeypatch):
+    monkeypatch.setattr(c, "FM_ACCOUNT_POWER_SENSOR_ID", 65, raising=False)
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        return_value=_fixture("schedule_with_reaction")
+    )
+    schedule = await _get(fm)
+    rules = schedule["reaction_rules"]
+    assert isinstance(rules, ReactionSchedule)
+    assert "reaction" not in schedule  # the raw array goes; the repr is short
+    assert rules.sensor_id == 65
+    assert len(rules.rules) == 4
+    assert rules.rules[0].p_w == pytest.approx(4400.0)
+
+
+@pytest.mark.asyncio
+async def test_rules_that_do_not_fit_the_values_are_dropped_not_the_schedule(
+    fm, caplog
+):
+    """One rule for four values breaks the contract. The rules only add to
+    the plan, so the schedule is kept and the rules go, with the reason."""
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        return_value=_fixture("schedule_invalid_length")
+    )
+    with caplog.at_level(logging.WARNING):
+        schedule = await _get(fm)
+    assert schedule["reaction_rules"] is None
+    assert schedule["values"] == [0.0044, 0.0044, 0.0, -0.0059]
+    assert "1 rules for 4 values" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_parser_crash_drops_the_rules_not_the_schedule(fm, monkeypatch, caplog):
+    """Not every failure is a contract error. Whatever the parser raises, the
+    schedule must still reach main_app."""
+    monkeypatch.setattr(
+        "apps.v2g_liberty.fm_client.parse_reaction",
+        MagicMock(side_effect=TypeError("boom")),
+    )
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        return_value=_fixture("schedule_with_reaction")
+    )
+    with caplog.at_level(logging.WARNING):
+        schedule = await _get(fm)
+    assert schedule["reaction_rules"] is None
+    assert schedule["values"] == [0.0044, 0.0044, 0.0, -0.0059]
+    assert "TypeError: boom" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_trigger_sends_none_of_the_opt_in_fields(fm, monkeypatch, tmp_path):
+    """A FlexMeasures without the feature rejects `react` with HTTP 422 at the
+    trigger. Until a server has the feature and a mode setting switches it
+    on, the request stays today's: no `react`, no operation modes."""
+    monkeypatch.setattr(
+        fm_module, "TEST_REACTION_OPT_IN_FILES", (str(tmp_path / "absent"),)
+    )
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(
+        c, "SOLAR_PANELS", [{"id": "a", "fm_sensor_id": 1213}], raising=False
+    )
+    opted_in = _fixture("trigger_request_opt_in")
+    (device,) = opted_in["flex-model"]
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs
+    for key in ("react", "operation-modes"):
+        assert key in device
+        assert key not in sent["flex_model"]
+    for key in ("inflexible-consumption", "inflexible-production"):
+        assert key not in sent["flex_context"]
+
+
+@pytest.mark.asyncio
+async def test_the_opt_in_file_puts_react_and_the_modes_in_the_trigger(
+    fm, monkeypatch, tmp_path
+):
+    """The test facility for an installation that runs against a server with
+    the feature: with the file present the trigger carries the opt-in of the
+    contract's F1, the modes from the minimum power to the charger's maximum."""
+    flag = tmp_path / "fm_reaction_optin"
+    flag.touch()
+    monkeypatch.setattr(
+        fm_module,
+        "TEST_REACTION_OPT_IN_FILES",
+        (str(tmp_path / "config_first_but_absent"), str(flag)),
+    )
+    monkeypatch.setattr(c, "CHARGER_MAX_CHARGE_POWER", 7400, raising=False)
+    monkeypatch.setattr(c, "CHARGER_MAX_DISCHARGE_POWER", 7400, raising=False)
+    (device,) = _fixture("trigger_request_opt_in")["flex-model"]
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_model"]
+    assert sent["react"] is True
+    assert sent["operation-modes"] == device["operation-modes"]
+    assert sent["power-capacity"] == "7400 W"
+
+
+@pytest.mark.asyncio
+async def test_the_opt_in_file_names_the_inflexible_sensors_in_the_context(
+    fm, monkeypatch, tmp_path
+):
+    """FlexMeasures sums the forecasts of the inflexible sensors into the
+    reference: the Residential Load per phase as consumption, each panel's
+    power as production. A panel without an FM sensor is left out, and the
+    shared context itself is not changed."""
+    flag = tmp_path / "fm_reaction_optin"
+    flag.touch()
+    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    shared = {"consumption-price": {"sensor": 58}}
+    monkeypatch.setattr(c, "FM_OPTIMISATION_CONTEXT", shared, raising=False)
+    monkeypatch.setattr(
+        c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {3: 588, 1: 586, 2: 587}, raising=False
+    )
+    monkeypatch.setattr(
+        c,
+        "SOLAR_PANELS",
+        [
+            {"id": "a", "fm_sensor_id": 1213},
+            {"id": "b", "fm_sensor_id": None},  # not provisioned yet
+            {"id": "c", "fm_sensor_id": 1214},
+        ],
+        raising=False,
+    )
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert sent["consumption-price"] == {"sensor": 58}
+    assert sent["inflexible-consumption"] == [
+        {"sensor": 586},
+        {"sensor": 587},
+        {"sensor": 588},
+    ]
+    assert sent["inflexible-production"] == [{"sensor": 1213}, {"sensor": 1214}]
+    assert shared == {"consumption-price": {"sensor": 58}}
+
+
+@pytest.mark.asyncio
+async def test_the_inflexible_sensors_are_logged_once_not_per_request(
+    fm, monkeypatch, tmp_path, caplog
+):
+    """The set is the same for every request, so it is logged when it
+    changes; without the opt-in file there is nothing to log."""
+    monkeypatch.setattr(
+        fm_module, "TEST_REACTION_OPT_IN_FILES", (str(tmp_path / "absent"),)
+    )
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
+    with caplog.at_level(logging.INFO):
+        await _get(fm)
+        assert "inflexible sensors" not in caplog.text
+        flag = tmp_path / "fm_reaction_optin"
+        flag.touch()
+        monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+        await _get(fm)
+        await _get(fm)
+    assert caplog.text.count("flex_context inflexible sensors") == 1
+
+
+@pytest.mark.asyncio
+async def test_without_the_house_the_panels_are_not_sent_either(
+    fm, monkeypatch, tmp_path
+):
+    """After a start the first schedule request comes before the grid
+    connection is provisioned, so the Residential Load sensors are not known
+    yet while the panels are. The panels alone would make a reference of the
+    sun without the house: nothing is sent, and the reference stays 0."""
+    flag = tmp_path / "fm_reaction_optin"
+    flag.touch()
+    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {}, raising=False)
+    monkeypatch.setattr(
+        c, "SOLAR_PANELS", [{"id": "a", "fm_sensor_id": 1213}], raising=False
+    )
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs
+    for key in ("inflexible-consumption", "inflexible-production"):
+        assert key not in sent["flex_context"]
+    assert sent["flex_model"]["react"] is True  # the rest of the opt-in goes
+
+
+@pytest.mark.asyncio
+async def test_without_solar_panels_there_is_no_inflexible_production(
+    fm, monkeypatch, tmp_path
+):
+    flag = tmp_path / "fm_reaction_optin"
+    flag.touch()
+    monkeypatch.setattr(fm_module, "TEST_REACTION_OPT_IN_FILES", (str(flag),))
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", {1: 586}, raising=False)
+    monkeypatch.setattr(c, "SOLAR_PANELS", [], raising=False)
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert sent["inflexible-consumption"] == [{"sensor": 586}]
+    assert "inflexible-production" not in sent

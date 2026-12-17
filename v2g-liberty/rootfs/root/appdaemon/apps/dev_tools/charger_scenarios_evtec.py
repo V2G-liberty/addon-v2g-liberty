@@ -8,9 +8,8 @@ to assert the real ``evtec_bidipro`` driver behaviour). Mirrors the sibling
 ``charger_scenarios.py`` (Wallbox Quasar) but for the structurally different
 EVtec register model.
 
-Register layout, enums and the discharge/charge windows are the hardware-tested
-contract from ``.private/~2-doing/025 Integrating EVtec BiDi Pro/MODBUS_PROXY.md`` (2.0 map):
-nine 100-register objects on one unit; the ChargePoint object at absolute
+Register layout, enums and the discharge/charge windows follow the Modbus 2.0
+map as tested on the hardware: nine 100-register objects on one unit; the ChargePoint object at absolute
 0..43, connector ``X`` at base ``X*100`` with fields at ``X*100 + offset``.
 Multi-register values are **big-endian**: int32/float32 occupy 2 registers,
 int64 occupies 4, strings 2 chars per register (NUL-terminated).

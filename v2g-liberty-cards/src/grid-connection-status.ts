@@ -1,10 +1,9 @@
 // Status model for the grid connection settings (redesign, Fase 1).
 //
-// Design: `.private/UX design/Grid connection flow/README.md` — "Status
-// vocabulary". Everything here is derived from `hass.states`; there is no
-// backend service that watches whether a cumulative meter reading keeps
-// increasing, so meter-reading roles deliberately have no waiting/stale status
-// (they report `unmonitored` once set).
+// Everything here is derived from `hass.states`; there is no backend service
+// that watches whether a cumulative meter reading keeps increasing, so
+// meter-reading roles deliberately have no waiting/stale status (they report
+// `unmonitored` once set).
 //
 // Filtering is on attributes (device_class, unit, state_class), never on the
 // entity id text: Home Assistant generates entity ids from the default name in
@@ -19,12 +18,13 @@ export type SensorStatus =
   | 'waiting' // selected, nothing reported yet
   | 'not_set' // no entity selected
   | 'wrong_type' // unit / device class does not fit the role
-  | 'stale' // reported nothing for a long time
+  | 'stale' // stuck at a value other than 0 for a long time
   | 'unmonitored'; // selected, but nothing watches it (meter readings)
 
 export type SensorRole = 'power' | 'meter_reading';
 
-/** How long without a state change before a power sensor counts as stale. */
+/** How long without a state change before a power sensor that is not at
+ *  0 W counts as stale. */
 export const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -81,6 +81,12 @@ export function statusOf(
     return 'waiting';
   }
 
+  // Standing still at 0 W is normal: no export at night, in winter or on a
+  // phase without solar panels, no import on a phase that exports all day.
+  // Home Assistant only moves last_changed when the value changes, so such a
+  // sensor would count as stale after a day while it reports fine.
+  if (parseFloat(stateObj.state) === 0) return 'ok';
+
   const changed = new Date(stateObj.last_changed).getTime();
   if (Number.isFinite(changed) && Date.now() - changed > STALE_AFTER_MS) {
     return 'stale';
@@ -94,6 +100,16 @@ export function friendlyName(stateObj: HassEntity): string {
     (stateObj.attributes as { friendly_name?: string }).friendly_name ??
     stateObj.entity_id
   );
+}
+
+/** These entities by friendly name, for a sentence; the id of one that is gone. */
+export function sensorNames(hass: HomeAssistant, entityIds: string[]): string {
+  return entityIds
+    .map(id => {
+      const stateObj = hass.states[id] as HassEntity | undefined;
+      return stateObj ? friendlyName(stateObj) : id;
+    })
+    .join(', ');
 }
 
 /**

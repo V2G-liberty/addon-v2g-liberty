@@ -89,7 +89,34 @@ If you've upgraded from an earlier version of V2G Liberty (also with the manual 
 
 ## Load balancing
 
-V2G Liberty has build in load balancing service (it is not a device although additional hardware is needed). Load balancing prevents overloading the electrical connection (to be precise, the one phase that the Quasar is connected to) by monitoring how much power is flowing through and if it reaches the maximum reducing the charge power of the Quasar. An active load balancer allows you to set a higher maximum charge power and thus make more efficient use of the installation. This is recommended but optional to use. More information can be found [here](https://github.com/V2G-liberty/addon-v2g-liberty/blob/main/v2g-liberty/rootfs/root/appdaemon/apps/load_balancer/readme.md).
+Load balancing is built into V2G Liberty: a fuse guard prevents overloading the electrical connection. It watches the power on the phase(s) the charger is connected to and, when a phase reaches its capacity, lowers the charge power (on too much import) or the discharge power (on too much export) of the charger. The other direction stays free. This lets you set a higher maximum charge power and make more efficient use of the installation. The fuse guard needs the grid connection settings: a power sensor per phase (for example from the DSMR/P1 integration) and the capacity per phase in ampere. Without those it does nothing. It works in whole amperes per phase, so a phase may run up to one ampere over its capacity (4 % on a 25 A fuse) before the guard steps in; a fuse carries that for a long time. It is a software guard inside the add-on; the fuse itself remains the last line of defence. The current limits are shown in the sensor `sensor.fuse_guard_limit`.
+
+The guard can only act on what it sees, so these sensors should update at least every 30 seconds, preferably every few seconds, as a P1 reader does. After a minute without a new reading the guard treats the meter as silent: it keeps a limit it has lowered and holds the charger to at most 70 % of the capacity of its phase(s) until readings return. If the silence lasts a quarter of an hour, you get a notification.
+
+The fuse guard needs a separate sensor per phase for each direction: the power taken from the grid (consumption) and the power fed back (production). V2G Liberty refuses to save a sensor that is chosen more than once; settings stored before that check keep the guard inactive, and the log says so. Does your meter have only one power sensor per phase, which goes negative when you return power? Then do not choose it for both: the two would cancel out, and the guard would take a loaded phase for an idle one. Instead, make two template sensors from it, for example in `configuration.yaml`:
+
+```yaml
+template:
+  - sensor:
+      - name: "Grid consumption L1"
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        availability: "{{ has_value('sensor.grid_power_l1') }}"
+        state: "{{ [0, states('sensor.grid_power_l1') | float] | max }}"
+      - name: "Grid production L1"
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        availability: "{{ has_value('sensor.grid_power_l1') }}"
+        state: "{{ [0, -(states('sensor.grid_power_l1') | float)] | max }}"
+```
+
+Replace `sensor.grid_power_l1` with your own sensor, keep its unit (W or kW), and add such a pair for every phase. If your sensor is positive when you return power, swap the two `state` lines. The `availability` line matters: without it a meter that drops out would read as 0 W instead of unavailable. Restart Home Assistant and choose the new sensors in the grid connection settings.
+
+## Reacting to what the house does
+
+FlexMeasures plans the car's charging ahead. A later release will let the car also react on the spot to what the house does, for example by soaking up an unexpected solar surplus, within *reaction rules* FlexMeasures sends with each schedule. This release only prepares for that: when a schedule carries such rules, `sensor.reaction_setpoint` shows what the car would do, but the charger keeps following the plan. `sensor.charger_settle_time` keeps track of how long your charger takes to follow a new setpoint.
 
 ## Tips & tricks
 

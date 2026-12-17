@@ -93,6 +93,14 @@ class V2Gliberty:
     # below this value. It is dependent on the user setting for allowed duration above max soc.
     back_to_max_soc: datetime
     in_boost_to_reach_min_soc: bool
+    # When the boost to the minimum SoC was last sent, or last checked on.
+    # A boost that is not running is sent again by the first set_next_action
+    # at least this long after (long enough for the charger and car to start).
+    # With a charger at rest nothing else calls it, so that is the watchdog:
+    # in practice the boost goes again within a quarter of an hour. Enough
+    # for a battery a few percent under its minimum; no timer of its own.
+    boost_checked_at: datetime = None
+    BOOST_RECHECK_AFTER = timedelta(minutes=5)
 
     # To determine if a new notification for 'unreachable target' should be sent.
     last_soonest_target_date: datetime
@@ -114,6 +122,12 @@ class V2Gliberty:
     fm_client_app: object = None
     reservations_client: object = None
     pause_at_reconnect: object = None
+    # The fuse guard bounds every power that goes to the driver (see
+    # grid_connection/fuse_guard.py); None in tests that do not care.
+    fuse_guard: object = None
+    # The reaction engine shadows the reaction rules FlexMeasures serves with
+    # a schedule (see recourse/engine.py); None in tests that do not care.
+    reaction_engine: object = None
     notifier: Notifier = None
     event_bus: EventBus = None
     hass: Hass = None
@@ -213,6 +227,14 @@ class V2Gliberty:
         self.event_bus.add_event_listener(
             "discharge_refused", self.__handle_discharge_refused
         )
+        self.event_bus.add_event_listener(
+            "fuse_guard_limit_change", self.__handle_fuse_guard_limit_change
+        )
+        # The power the schedule, a boost or the user last asked for, before
+        # the fuse guard's clip, and what actually went to the driver. When
+        # the guard moves a limit the request is re-applied within it.
+        self.requested_power_w = None
+        self.last_sent_power_w = None
         self.discharge_refusal_timer_handle = None
         # Which refusal the user has already been notified about, so a
         # condition that comes and goes does not notify on every flip.
@@ -225,8 +247,9 @@ class V2Gliberty:
 
         self.scheduling_timer_handles = []
         self.scheduling_timers_lock = asyncio.Lock()
-        # Up once kick_off_v2g_liberty has run. Before that, a calendar load
-        # must not ask for a schedule: the kick-off does, with the targets.
+        # Up once kick_off_v2g_liberty has activated the driver. Before that,
+        # set_next_action does nothing and a calendar load does not ask for a
+        # schedule: the kick-off does both, with the targets.
         self.has_kicked_off = False
 
         # Set to initial 'empty' values, makes rendering of graph faster.
@@ -239,15 +262,20 @@ class V2Gliberty:
 
     async def kick_off_v2g_liberty(self, v2g_args=None):
         """Show the settings in the UI and kickoff set_next_action"""
-        self.has_kicked_off = True
-
-        charge_mode = await self.hass.get_state("input_select.charge_mode")
-        if charge_mode == "Stop":
-            self.__log("Charge_mode == 'Stop' -> Setting EVSE client to in_active!")
-            await self.evse_client_app.set_inactive()
-        else:
-            self.__log("Charge_mode != 'Stop' -> Setting EVSE client to active!")
-            await self.evse_client_app.set_active()
+        try:
+            charge_mode = await self.hass.get_state("input_select.charge_mode")
+            if charge_mode == "Stop":
+                self.__log("Charge_mode == 'Stop' -> Setting EVSE client to in_active!")
+                await self.evse_client_app.set_inactive()
+            else:
+                self.__log("Charge_mode != 'Stop' -> Setting EVSE client to active!")
+                await self.evse_client_app.set_active()
+        finally:
+            # Only now that the driver is (in)active as the charge mode asks:
+            # until here set_next_action does nothing (see there). Also when
+            # reading the mode or (de)activating fails, so the app still acts
+            # on the next change instead of staying silent.
+            self.has_kicked_off = True
 
         await self.hass.set_state(
             entity_id="sensor.optimisation_mode", state=c.OPTIMISATION_MODE
@@ -261,7 +289,8 @@ class V2Gliberty:
             state=get_local_now().strftime(c.DATE_TIME_FORMAT),
         )
 
-        await self.set_next_action(v2g_args=v2g_args)  # on initializing the app
+        # The settings savers in v2g_globals kick off without naming a source.
+        await self.set_next_action(v2g_args=v2g_args or "settings_change")
 
     async def set_next_action(self, v2g_args=None):
         """The function determines what action should be taken next based on
@@ -278,6 +307,15 @@ class V2Gliberty:
         - Every 15 minutes if none of the above
         """
         self.__log(f"Set next action called from source: {v2g_args}.", level="DEBUG")
+
+        if not self.has_kicked_off:
+            # The driver only takes commands once the kick-off has activated
+            # it. A boost to the minimum SoC started before that never ran,
+            # while its flag stayed up and kept it from starting again: the car
+            # stood below its minimum without charging and no schedule was
+            # asked for. The kick-off calls this method itself.
+            self.__log(f"Called by '{v2g_args}' before the kick-off, abort.")
+            return
 
         # Make sure this function gets called every x minutes to prevent a "frozen" app.
         self.timer_handle_set_next_action = await set_oneshot_timer(
@@ -349,6 +387,7 @@ class V2Gliberty:
                 # The flag goes up before the awaits: a schedule that acquires
                 # the timer lock after this point must see it and stand down.
                 self.in_boost_to_reach_min_soc = True
+                self.boost_checked_at = now
                 await self.__cancel_charging_timers()
                 await self.__start_max_charge_now()
 
@@ -397,6 +436,31 @@ class V2Gliberty:
                 )
                 return
 
+            if (
+                soc < c.CAR_MIN_SOC_IN_PERCENT
+                and self.in_boost_to_reach_min_soc
+                and await self.__boost_is_not_running(now)
+            ):
+                # The boost went out but the charger does not charge. The
+                # driver can drop a command without saying so: refused while
+                # inactive, or a 'start' skipped because the state it last
+                # polled still read charging. Its flag keeps the boost from
+                # starting again and the schedule from being asked for, so
+                # without this the car stays below its minimum.
+                self.__log(
+                    f"Boost to the minimum SoC is not running (SoC {soc}%), "
+                    "sending it again.",
+                    level="WARNING",
+                )
+                # 0 W first: the driver skips a setpoint it believes it holds
+                # and a 'start' while its state reads charging, so the boost
+                # alone could be dropped again.
+                await self.__set_charge_power(
+                    {"charge_power": 0, "source": "boost to min SoC not running"}
+                )
+                await self.__start_max_charge_now()
+                return
+
             if soc >= c.CAR_MIN_SOC_IN_PERCENT and self.in_boost_to_reach_min_soc:
                 self.__log(
                     f"SoC above minimum ({c.CAR_MIN_SOC_IN_PERCENT}%) again while in max_boost."
@@ -433,6 +497,12 @@ class V2Gliberty:
                 # Not checking > max charge (97%), we could also want to discharge based on schedule
                 soc_kwh = self.electric_vehicle.soc_kwh
                 schedule = None
+                sent_at = get_local_now()
+                # Read before the call, which changes them: without a client
+                # nothing goes out, and a request in flight makes fm_client
+                # refuse this one and remember it.
+                no_client = self.fm_client_app.client is None
+                in_flight = self.fm_client_app.fm_busy_getting_schedule is True
                 try:
                     schedule = await self.fm_client_app.get_new_schedule(
                         targets=self.calendar_targets,
@@ -443,9 +513,28 @@ class V2Gliberty:
                     self.__log(f"Exception getting schedule: {e}.")
                 if schedule is None:
                     self.__log("Schedule is None, not processing.")
+                    if no_client:
+                        outcome = "not_sent"
+                    elif (
+                        in_flight
+                        and self.fm_client_app.schedule_request_deferred is True
+                    ):
+                        # fm_client asks again once the one in flight is in.
+                        outcome = "waiting"
+                    else:
+                        outcome = "none"
+                    self.__report_schedule_request(v2g_args, sent_at, outcome)
                 else:
                     self.__log(f"New schedule: {schedule}")
-                    await self.__process_schedule(schedule=schedule)
+                    arrived_at = get_local_now()
+                    outcome = "error"  # unless the processing gets to its end
+                    try:
+                        in_force = await self.__process_schedule(schedule=schedule)
+                        outcome = "schedule" if in_force else "rejected"
+                    finally:
+                        self.__report_schedule_request(
+                            v2g_args, sent_at, outcome, arrived_at, schedule
+                        )
                     # A trigger that landed while this schedule was being
                     # fetched was refused, and this schedule does not know
                     # what it brought. Ask again, with the current data — also
@@ -665,8 +754,10 @@ class V2Gliberty:
     #                         PRIVATE METHODS                            #
     ######################################################################
 
-    async def log_versions(self):
-        """Log V2G Liberty and Home Assistant versions at startup."""
+    async def log_versions(self) -> tuple[str, str]:
+        """Log the V2G Liberty and Home Assistant versions at start-up and
+        return them, for write_versions_to_fm. Two local reads, so the line
+        comes early in the log, where support looks for it."""
         try:
             v2g_version = await self.hass.get_state(
                 "update.v2g_liberty_update", attribute="installed_version"
@@ -699,7 +790,10 @@ class V2Gliberty:
         self.__log(
             f"V2G Liberty version: {v2g_version}, Home Assistant version: {ha_version}"
         )
+        return v2g_version, ha_version
 
+    async def write_versions_to_fm(self, v2g_version: str, ha_version: str):
+        """Write the versions, as log_versions returned them, to FlexMeasures."""
         # Prefer the Mains Connection asset (site-level metadata fits there);
         # the helper falls back to the charger asset when grid is not yet
         # configured so the version info is still visible somewhere in FM.
@@ -778,6 +872,9 @@ class V2Gliberty:
 
         # Just to be sure, this also is done when disconnect ir requested
         self.in_boost_to_reach_min_soc = False
+        # No car, nothing for the fuse guard to re-apply.
+        self.requested_power_w = None
+        self.last_sent_power_w = None
 
         # There might be a notification to ask the user to dismiss an event or not,
         # if the car gets disconnected this notification can be removed.
@@ -1441,6 +1538,9 @@ class V2Gliberty:
                 "Stop charging (if in action) and give control based on charge_mode = Stop"
             )
             self.in_boost_to_reach_min_soc = False
+            # Nothing outstanding for the fuse guard to re-apply on Stop.
+            self.requested_power_w = None
+            self.last_sent_power_w = None
             await self.evse_client_app.set_inactive()
             # For monitoring
             await self.hass.set_state(
@@ -1522,6 +1622,8 @@ class V2Gliberty:
         # reactivating this mode when car does not get disconnected.
         # This also is set when car is actually disconnected
         self.in_boost_to_reach_min_soc = False
+        self.requested_power_w = None
+        self.last_sent_power_w = None
 
         await self.evse_client_app.stop_charging()
         # Control is not given to user, this is only relevant if charge_mode is "Off" (stop).
@@ -1684,24 +1786,60 @@ class V2Gliberty:
         async with self.scheduling_timers_lock:
             await self.__cancel_charging_timers_unlocked()
 
-    async def __cancel_charging_timers_unlocked(self):
-        """The cancel itself; the caller holds scheduling_timers_lock."""
+    async def __cancel_charging_timers_unlocked(self, clear_rules: bool = True):
+        """The cancel itself; the caller holds scheduling_timers_lock. A new
+        schedule passes ``clear_rules=False``: it hands the engine its own
+        rules, and the engine keeps the old ones until the new ones start."""
         count = len(self.scheduling_timer_handles)
         for h in self.scheduling_timer_handles:
             await cancel_timer_silent(self.hass, h)
         self.scheduling_timer_handles = []
         self.__log(f"Canceled all {count} charging timers.")
+        if clear_rules and self.reaction_engine is not None:
+            # The rules belong to the schedule whose timers just went.
+            await self.reaction_engine.clear()
 
     ######################################################################
     # PRIVATE FUNCTIONS FOR COMPOSING, GETTING AND PROCESSING SCHEDULES  #
     ######################################################################
 
-    async def __process_schedule(self, schedule: dict):
+    def __report_schedule_request(
+        self, v2g_args, sent_at, outcome, arrived_at=None, schedule=None
+    ):
+        """One ``schedule_request`` event per request for a schedule, for a
+        recorder (dev tools): when it went out, what asked for it and what
+        came of it. Only when something listens: the bus warns about an event
+        nobody hears, and a normal installation has no recorder."""
+        if not self.event_bus.listeners("schedule_request"):
+            return
+        if isinstance(v2g_args, str) and v2g_args:
+            reason = v2g_args
+        elif isinstance(v2g_args, dict):
+            # The 15-minute refresh: AppDaemon hands a timer its kwargs.
+            reason = "timer"
+        else:
+            reason = "unknown"
+        self.event_bus.emit_event(
+            "schedule_request",
+            sent_at=sent_at,
+            reason=reason,
+            outcome=outcome,
+            arrived_at=arrived_at,
+            schedule_start=schedule.get("start") if schedule is not None else None,
+            has_rules=schedule is not None
+            and schedule.get("reaction_rules") is not None,
+        )
+
+    async def __process_schedule(self, schedule: dict) -> bool:
         """Process a schedule by setting timers to start charging the car.
 
         If appropriate, also starts a charge directly.
         Finally, the expected SoC (given the schedule) is calculated and saved to
         sensor.soc_prognosis.
+
+        Returns whether the schedule was put in force: its timers set and its
+        reaction rules handed to the engine. False when it was turned away
+        before that, which leaves the timers and the rules as they were.
         """
 
         if await self.hass.get_state("input_select.charge_mode", None) != "Automatic":
@@ -1709,34 +1847,34 @@ class V2Gliberty:
             # (seconds) from Automatic (triggering a schedule to be fetched and this process is not
             # stopped by switching to an other charge_mode) to any other charge mode.
             self.__log("aborted: charge_mode is not automatic (any more).")
-            return
+            return False
 
         if not await self.evse_client_app.is_car_connected():
             self.__log("aborted: car is not connected")
-            return
+            return False
 
         if self.electric_vehicle.soc in self.EMPTY_STATES:
             self.__log("aborted: soc is 'unknown'")
-            return
+            return False
 
         if schedule is None:
             self.__log("aborted: no schedule found.")
-            return
+            return False
 
         values = schedule.get("values", None)
         if values is None:
             self.__log("aborted: no values found.")
-            return
+            return False
 
         duration = schedule.get("duration", None)
         if duration is None:
             self.__log("aborted: no duration found.")
-            return
+            return False
 
         start = schedule.get("start", None)
         if start is None:
             self.__log("aborted: no start datetime found.")
-            return
+            return False
 
         duration = isodate.parse_duration(duration)
         resolution = duration / len(values)
@@ -1749,7 +1887,7 @@ class V2Gliberty:
                 f"the set minimum ({c.EVENT_RESOLUTION})."
             )
             await self.handle_no_new_schedule("invalid_schedule", True)
-            return
+            return False
 
         # Detect invalid schedules
         # If a fallback schedule is sent assume that the schedule is invalid if all values
@@ -1763,7 +1901,7 @@ class V2Gliberty:
             )
             await self.handle_no_new_schedule("invalid_schedule", True)
             # Skip processing this schedule to keep the previous
-            return
+            return False
         else:
             await self.handle_no_new_schedule("invalid_schedule", False)
 
@@ -1786,20 +1924,20 @@ class V2Gliberty:
                 self.__log(
                     "aborted at the timer-lock re-check: charge_mode is not automatic (any more)."
                 )
-                return
+                return False
             if not await self.evse_client_app.is_car_connected():
                 self.__log(
                     "aborted at the timer-lock re-check: car is not connected (any more)."
                 )
-                return
+                return False
             if self.in_boost_to_reach_min_soc:
                 self.__log(
                     "aborted at the timer-lock re-check: in boost to reach min SoC."
                 )
-                return
+                return False
 
             # Cancel previous timers before creating new ones to prevent orphaned timers
-            await self.__cancel_charging_timers_unlocked()
+            await self.__cancel_charging_timers_unlocked(clear_rules=False)
 
             # Create new scheduling timers, to send a control signal for each value
             handles = []
@@ -1846,6 +1984,17 @@ class V2Gliberty:
                 await self.__set_charge_power(closing)
             self.scheduling_timer_handles = handles
 
+            # The reaction rules that came with this schedule. The charger
+            # holds the previous schedule's power until this one's first
+            # slot, so the engine keeps the previous rules until then; a
+            # schedule without rules takes them away at once.
+            rules = schedule.get("reaction_rules")
+            if self.reaction_engine is not None:
+                if rules is not None:
+                    await self.reaction_engine.install(rules)
+                else:
+                    await self.reaction_engine.clear()
+
         exp_soc_values = list(
             accumulate(
                 [self.electric_vehicle.soc]
@@ -1867,7 +2016,7 @@ class V2Gliberty:
             await self.set_records_in_chart(
                 chart_line_name=ChartLine.SCHEDULE, records=None
             )
-            return
+            return True
 
         exp_soc_datetimes = [start + i * resolution for i in range(len(exp_soc_values))]
         expected_soc_based_on_scheduled_charges = [
@@ -1878,6 +2027,7 @@ class V2Gliberty:
             chart_line_name=ChartLine.SCHEDULE,
             records=expected_soc_based_on_scheduled_charges,
         )
+        return True
 
     async def __set_charge_power(self, kwargs: dict):
         """Wrapper function for start_charge_with_power on the modbus_evse module.
@@ -1897,14 +2047,48 @@ class V2Gliberty:
         source = kwargs.get("source", "unknown source")
         self.__log(f"Charger power {charge_power_in_watt}W requested by {source}.")
 
-        await self.evse_client_app.start_charge_with_power(
-            charge_power=charge_power_in_watt,
-            source=source,
-        )
+        # Remembered unclipped: a wider fuse guard limit re-applies it in full.
+        self.requested_power_w = charge_power_in_watt
+        await self.__send_charge_power(charge_power_in_watt, source)
         # For monitoring
         await self.hass.set_state(
             "sensor.current_scheduled_charging_power",
             state=charge_power,
+        )
+
+    async def __send_charge_power(self, power_w: int, source: str):
+        """Hand a power to the driver, bounded by the fuse guard."""
+        allowed_w = power_w
+        if self.fuse_guard is not None:
+            result = await self.fuse_guard.clip(power_w, source=source)
+            allowed_w = result.allowed_w
+        self.last_sent_power_w = allowed_w
+        await self.evse_client_app.start_charge_with_power(
+            charge_power=allowed_w,
+            source=source,
+        )
+
+    async def __handle_fuse_guard_limit_change(
+        self, charge_limit_w, discharge_limit_w, phase=None, reason=""
+    ):
+        """The fuse guard moved a limit: re-apply the outstanding request
+        within the new bound. The driver skips a setpoint it already holds,
+        so this sends the clipped value, and only when it differs from what
+        went out last."""
+        if self.requested_power_w is None or self.fuse_guard is None:
+            return
+        requested = self.requested_power_w
+        source = f"fuse guard: {reason}"
+        result = await self.fuse_guard.clip(requested, source=source)
+        if result.allowed_w == self.last_sent_power_w:
+            return
+        self.__log(
+            f"Fuse guard limit changed ({reason}): re-applying {requested} W "
+            f"as {result.allowed_w} W."
+        )
+        self.last_sent_power_w = result.allowed_w
+        await self.evse_client_app.start_charge_with_power(
+            charge_power=result.allowed_w, source=source
         )
 
     async def __start_max_discharge_now(self):
@@ -1922,6 +2106,29 @@ class V2Gliberty:
                 "source": "__start_max_charge_now",
             }
         )
+
+    async def __boost_is_not_running(self, now: datetime) -> bool:
+        """Whether the boost to the minimum SoC, sent or checked on at least
+        BOOST_RECHECK_AFTER ago, has the charger standing still while the fuse
+        guard lets it charge. Checks at most once per BOOST_RECHECK_AFTER."""
+        if (
+            self.boost_checked_at is not None
+            and now - self.boost_checked_at < self.BOOST_RECHECK_AFTER
+        ):
+            return False
+        if self.fuse_guard is not None and self.fuse_guard.charge_limit_w <= 0:
+            # No room on the connection: standing still is right, and the fuse
+            # guard re-applies the boost once the room returns.
+            return False
+        # Claimed before the awaits (reading the state can wait on the
+        # charger): a concurrent call must not check, and send, as well.
+        self.boost_checked_at = now
+        if await self.evse_client_app.is_charging():
+            return False
+        # A discharge is the fail-safe's to stop, further on in set_next_action.
+        # Sent again here, the boost would be stopped by it straight away: the
+        # state it reads is the one polled before this boost went out.
+        return not await self.evse_client_app.is_discharging()
 
     ######################################################################
     #              PRIVATE METHODS FOR CALENDAR RESERVATIONS             #

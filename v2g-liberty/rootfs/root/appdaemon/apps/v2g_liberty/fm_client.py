@@ -5,11 +5,13 @@ import json
 import math
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
 from pyee.asyncio import AsyncIOEventEmitter
 import isodate
 from appdaemon.plugins.hass.hassapi import Hass
 from . import constants as c
 from .log_wrapper import get_class_method_logger
+from .recourse.rules import InvalidReactionError, parse_reaction
 from .event_bus import EventBus
 from .v2g_globals import time_round, time_ceil, get_local_now
 from .time_range_util import (
@@ -54,6 +56,93 @@ def _is_connection_error(exception: Exception) -> bool:
     if status == 401:
         return True
     return False
+
+
+# A test facility, switched on by a file and inert without it, so that a
+# test installation can run unattended against a FlexMeasures server that
+# serves the reaction rules. Nothing for a user to set; a release does not
+# ship the file. It is looked for in the add-on's own config folder first
+# (/config here, /addon_configs/<slug>/ on the host, reachable without
+# docker) and then in /data (the development container's bind mount).
+#
+# Present: the trigger carries ``react: true`` and the charger's operation
+# modes, the opt-in of the reaction rules, which a server without the
+# feature refuses as an unknown field, and the inflexible sensors whose
+# forecasts make each slot's reference. Absent: today's request.
+TEST_REACTION_OPT_IN_FILES = ("/config/fm_reaction_optin", "/data/fm_reaction_optin")
+# The charger's minimum power in its operation modes: the contract's value;
+# the Quasar's floor is 6 A, about 1380 W.
+REACTION_MIN_POWER_W = 1400
+
+
+def _test_file(candidates) -> Path | None:
+    """The first of the candidate paths that exists, or None."""
+    for candidate in candidates:
+        path = Path(candidate)
+        if path.exists():
+            return path
+    return None
+
+
+def reaction_opt_in_fields() -> dict:
+    """The flex-model fields of the reaction opt-in while the opt-in file is
+    present: ``react`` and the operation modes, a production range and a
+    consumption range from the minimum power to the charger's maximum with
+    idle between them. Empty otherwise."""
+    if _test_file(TEST_REACTION_OPT_IN_FILES) is None:
+        return {}
+    lo = REACTION_MIN_POWER_W
+    return {
+        "react": True,
+        "operation-modes": [
+            {"production-range": [f"{lo} W", f"{c.CHARGER_MAX_DISCHARGE_POWER} W"]},
+            {"consumption-range": ["0 W", "0 W"]},
+            {"consumption-range": [f"{lo} W", f"{c.CHARGER_MAX_CHARGE_POWER} W"]},
+        ],
+    }
+
+
+def reaction_opt_in_context() -> dict:
+    """The flex-context fields of the reaction opt-in while the opt-in file
+    is present: the inflexible sensors. FlexMeasures sums their forecasts
+    into each slot's ``reference``, the uncontrolled power the plan is
+    balanced against; without them the reference is 0. Each sensor goes
+    under the field that matches the sign it is stored with: the house's
+    Residential Load per phase (consumption positive) under
+    ``inflexible-consumption``, each solar panel's power (production
+    positive) under ``inflexible-production``. Empty without the file.
+
+    Only with the house: until the grid connection is provisioned, which
+    after a start completes just after the first schedule request, the
+    Residential Load sensors are unknown, and the panels alone would make a
+    reference of the sun without the house. Then nothing is sent, and the
+    reference stays 0 until the next request.
+
+    The plan may change with them: the scheduler then plans the site as a
+    whole, house and solar included, so with unequal consumption and
+    production prices it plans the car around the forecast surplus, and the
+    aggregate it writes covers the whole site, not only the car. That is
+    what the design asks (the reference is the uncontrolled power the plan
+    is balanced against), but it means the opt-in changes the plan as well
+    as the reference."""
+    if _test_file(TEST_REACTION_OPT_IN_FILES) is None:
+        return {}
+    consumption = [
+        {"sensor": sensor_id}
+        for _, sensor_id in sorted(c.FM_RESIDENTIAL_LOAD_SENSOR_IDS.items())
+        if sensor_id
+    ]
+    production = [
+        {"sensor": panel["fm_sensor_id"]}
+        for panel in c.SOLAR_PANELS
+        if panel.get("fm_sensor_id")
+    ]
+    if not consumption:
+        return {}
+    context = {"inflexible-consumption": consumption}
+    if production:
+        context["inflexible-production"] = production
+    return context
 
 
 class FMClient(AsyncIOEventEmitter):
@@ -112,9 +201,9 @@ class FMClient(AsyncIOEventEmitter):
     client = None
     # ID of the user's *charger* asset in FlexMeasures, resolved at FM
     # client init by name (c.FM_ASSET_NAME). Kept as a single-asset
-    # reference for backward compat — see TODO in todo.md for the full
-    # rename of c.FM_ASSET_NAME → c.FM_CHARGER_ASSET_NAME, which is
-    # deferred because it touches the on-disk settings + HA YAML.
+    # reference for backward compat. The full rename of c.FM_ASSET_NAME →
+    # c.FM_CHARGER_ASSET_NAME is deferred because it touches the on-disk
+    # settings + HA YAML.
     _charger_asset_id: int = None
     user_id: int | None = None
     _cached_account_id: int | None = None
@@ -123,6 +212,9 @@ class FMClient(AsyncIOEventEmitter):
     def __init__(self, hass: Hass, event_bus: EventBus):
         super().__init__()
         self.hass = hass
+        # The inflexible sensors last logged: a request logs them when they
+        # differ, so without the opt-in nothing is logged at all.
+        self._logged_opt_in_context: dict = {}
         self.__log = get_class_method_logger(module_name="fm_client")
 
         self.event_bus = event_bus
@@ -267,9 +359,13 @@ class FMClient(AsyncIOEventEmitter):
         if self.client.access_token is None:
             self.__log("access token is None", level="WARNING")
             return "Unknown error with FlexMeasures"
-        self.__log(
-            f"access token: {self.client.access_token}, returning 'Successfully connected'."
-        )
+        self.__log("access token received, returning 'Successfully connected'.")
+        if reaction_opt_in_fields():
+            self.__log(
+                f"{_test_file(TEST_REACTION_OPT_IN_FILES)} present: the schedule "
+                "trigger carries react, the charger's operation modes and the "
+                "inflexible sensors."
+            )
 
         # TODO: Anti-pattern — connection status is set here on success but callers are
         # responsible for setting it on failure. Ideally callers own the status update in
@@ -763,19 +859,23 @@ class FMClient(AsyncIOEventEmitter):
             return False
 
         try:
+            # FlexMeasures answers a post with 202 (Accepted) and ingests the
+            # data in a background job. From 0.10.0 the client waits for that
+            # job by default; the sender does not read the data back, so it
+            # returns as soon as the server has accepted the post, as before.
             await self.client.post_sensor_data(
                 sensor_id=sensor_id,
                 values=values,
                 start=start,
                 duration=duration,
                 unit=uom,
+                await_ingestion=False,
             )
         except Exception as e:
-            # flexmeasures-client raises on any status other than its single
-            # expected one. FlexMeasures returns 202 (Accepted) for sensor-data
-            # posts, which the client (0.8.1) does not whitelist. A 2xx status
-            # means the data was accepted, so treat it as success rather than a
-            # failure (which would otherwise retry forever and flag FM as down).
+            # Older clients raise on any status other than their single
+            # expected one, 202 (Accepted) included. A 2xx status means the
+            # data was accepted, so treat it as success rather than a failure
+            # (which would otherwise retry forever and flag FM as down).
             status = _fm_http_status(e)
             if status is not None and 200 <= status < 300:
                 self.__log(
@@ -788,10 +888,11 @@ class FMClient(AsyncIOEventEmitter):
 
             if _is_connection_error(e):
                 # Transport/timeout/5xx/401: the connection itself is down.
+                # The values are not logged: the sender retries every five
+                # minutes and a block holds up to 288 of them.
                 self.__log(
                     f"connection failed | sensor_id: '{sensor_id}', "
-                    f"values: '{values}', start: '{start}', duration: "
-                    f"'{duration}', unit: '{uom}', "
+                    f"start: '{start}', duration: '{duration}', unit: '{uom}', "
                     f"fm_client returned exception: '{e}'.",
                     level="WARNING",
                 )
@@ -804,17 +905,21 @@ class FMClient(AsyncIOEventEmitter):
             # "Error" that would wrongly mark the whole FM connection as down.
             self.__log(
                 f"rejected (HTTP {status}) | sensor_id: '{sensor_id}', "
-                f"values: '{values}', start: '{start}', duration: '{duration}', "
-                f"unit: '{uom}', fm_client returned exception: '{e}'.",
+                f"start: '{start}', duration: '{duration}', unit: '{uom}', "
+                f"fm_client returned exception: '{e}'.",
                 level="WARNING",
             )
-            self._sensors_with_data_issue.add(sensor_id)
-            self.emit(
-                "fm_data_issue",
-                active=True,
-                sensor_id=sensor_id,
-                detail=f"HTTP {status}",
-            )
+            if sensor_id not in self._sensors_with_data_issue:
+                # Raise the warning once per issue. The sender retries every
+                # five minutes; raising it on every retry would bring back a
+                # memo the user has dismissed.
+                self._sensors_with_data_issue.add(sensor_id)
+                self.emit(
+                    "fm_data_issue",
+                    active=True,
+                    sensor_id=sensor_id,
+                    detail=f"HTTP {status}",
+                )
             return False
 
         self._clear_data_issue(sensor_id)
@@ -845,6 +950,10 @@ class FMClient(AsyncIOEventEmitter):
         param: current_soc_kwh (float), the state of charge at the moment the schedule is requested
         param: back_to_max_soc (datetime) if current SoC > Max_SoC this setting informs the schedule
                when to be back at max soc. Can be None.
+
+        The returned schedule carries its reaction rules, parsed and in W,
+        under "reaction_rules": a ReactionSchedule, or None when FlexMeasures
+        served none (see recourse/rules.py).
         """
         self.__log("called.")
         now = get_local_now()
@@ -923,7 +1032,7 @@ class FMClient(AsyncIOEventEmitter):
         the trigger and get_schedule, and on FlexMeasures 0.33+ a wait for the
         scheduling job of up to job_polling_timeout, plus the status lookup
         that may start just before that deadline. Then the retries, with a
-        one-second pause between attempts. With the 0.9.6 defaults: 4202 s.
+        one-second pause between attempts. With the client's defaults: 4202 s.
 
         A request younger than this is still being worked on, so a second one
         would only duplicate it; the guard in get_new_schedule only treats a
@@ -1267,6 +1376,7 @@ class FMClient(AsyncIOEventEmitter):
         )
 
         flex_model = {
+            **reaction_opt_in_fields(),
             "power-capacity": f"{c.CHARGER_MAX_CHARGE_POWER} W",
             "soc-at-start": current_soc_kwh,
             "soc-unit": "kWh",
@@ -1284,6 +1394,18 @@ class FMClient(AsyncIOEventEmitter):
         if len(flex_model_str) > 1500:
             flex_model_str = flex_model_str[:1500] + "..."
         self.__log(f"flex_model: {flex_model_str}.")
+        # A new dict, so the opt-in never ends up in the shared context.
+        opt_in_context = reaction_opt_in_context()
+        flex_context = {**c.FM_OPTIMISATION_CONTEXT, **opt_in_context}
+        # Logged when the set changes, not on every request: it is known only
+        # once the grid connection is provisioned, and then stays the same.
+        if opt_in_context != self._logged_opt_in_context:
+            self._logged_opt_in_context = opt_in_context
+            self.__log(
+                "flex_context inflexible sensors: consumption "
+                f"{opt_in_context.get('inflexible-consumption', [])}, production "
+                f"{opt_in_context.get('inflexible-production', [])}."
+            )
         schedule = {}
         max_retries = self.SCHEDULE_MAX_RETRIES
         for attempt in range(max_retries + 1):
@@ -1296,7 +1418,7 @@ class FMClient(AsyncIOEventEmitter):
                     duration=self.FM_SCHEDULE_DURATION_STR,
                     start=rounded_now.isoformat(),
                     flex_model=flex_model,
-                    flex_context=c.FM_OPTIMISATION_CONTEXT,
+                    flex_context=flex_context,
                 )
                 break
             except Exception as e:
@@ -1329,7 +1451,37 @@ class FMClient(AsyncIOEventEmitter):
         self.emit("no_new_schedule", "timeouts_on_schedule", error_state=False)
         await self.wait_for_complete()
         await self.set_fm_connection_status(connected=True)
+        schedule["reaction_rules"] = self._parse_reaction(schedule)
+        # The parsed rules replace the raw array: 324 slots of it would
+        # otherwise land in the "New schedule" log line of every request.
+        schedule.pop("reaction", None)
         return schedule
+
+    def _parse_reaction(self, schedule: dict):
+        """The reaction rules of a schedule, or None.
+
+        No "reaction" array is today's normal case. An array that cannot be
+        parsed, for whatever reason, is dropped with a warning and the
+        schedule is kept: the rules only ever add to the plan, and a glitch in them must
+        not stop the car from charging.
+        """
+        try:
+            rules = parse_reaction(schedule, sensor_id=c.FM_ACCOUNT_POWER_SENSOR_ID)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            # Not only contract errors: a bug in the parser or an odd shape
+            # from the server must not take the schedule down with it.
+            reason = (
+                str(e)
+                if isinstance(e, InvalidReactionError)
+                else f"{type(e).__name__}: {e}"
+            )
+            self.__log(
+                f"Reaction rules dropped, schedule kept: {reason}.", level="WARNING"
+            )
+            return None
+        if rules is not None:
+            self.__log(f"The schedule carries reaction rules: {rules!r}.")
+        return rules
 
     async def set_fm_connection_status(self, connected: bool, error_message: str = ""):
         """Helper to set fm connection status in HA entity"""

@@ -1,4 +1,8 @@
-"""Unit tests for V2Gliberty.log_versions version-attribute routing."""
+"""Unit tests for V2Gliberty.log_versions and write_versions_to_fm.
+
+The versions go to the log at the start of the kick-off and to FlexMeasures
+after it, which can be minutes later, so these are two methods.
+"""
 
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
@@ -27,10 +31,24 @@ def v2g():
 
 class TestLogVersions:
     @pytest.mark.asyncio
+    async def test_logs_and_returns_the_versions_without_flexmeasures(self, v2g):
+        assert await v2g.log_versions() == ("1.2.3", "2026.5.0")
+
+        v2g.fm_client_app.set_asset_attributes.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_missing_version_becomes_unknown(self, v2g):
+        v2g.hass.get_state = AsyncMock(return_value=None)
+
+        assert await v2g.log_versions() == ("unknown", "unknown")
+
+
+class TestWriteVersionsToFm:
+    @pytest.mark.asyncio
     async def test_writes_to_mains_connection_and_clears_charger(self, v2g):
         """Mains Connection present → versions written there + charger cleanup."""
         with patch.object(c, "FM_MAINS_CONNECTION_ASSET_ID", 171):
-            await v2g.log_versions()
+            await v2g.write_versions_to_fm("1.2.3", "2026.5.0")
 
         calls = v2g.fm_client_app.set_asset_attributes.await_args_list
         assert len(calls) == 2
@@ -53,7 +71,7 @@ class TestLogVersions:
     async def test_falls_back_to_charger_without_mains_connection(self, v2g):
         """No Mains Connection → single write (falls back to charger), no cleanup."""
         with patch.object(c, "FM_MAINS_CONNECTION_ASSET_ID", None):
-            await v2g.log_versions()
+            await v2g.write_versions_to_fm("1.2.3", "2026.5.0")
 
         calls = v2g.fm_client_app.set_asset_attributes.await_args_list
         assert len(calls) == 1

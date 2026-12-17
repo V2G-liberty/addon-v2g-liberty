@@ -130,6 +130,41 @@ class EventBus(AsyncIOEventEmitter):
         - **Arguments**:
             - `state` (str): connected state.
 
+    - `schedule_request`:
+        - **Description**: One request for a schedule and what came of it, for
+          a recorder (dev tools). Emitted when the request is over, and only
+          when something listens: a normal installation has no recorder.
+        - **Emitted by** main_app
+        - **Arguments**:
+            - `sent_at` (datetime): when the request went out, local time.
+            - `reason` (str): what asked for it, the source named to
+              `set_next_action`: `timer` for the 15-minute refresh,
+              `significant_soc_change`, `settings_change`, `initialise`,
+              `handle_car_connect`, `deferred_schedule_request` (the request
+              that follows one refused while another was in flight) and so
+              on; `unknown` when no source was named.
+            - `outcome` (str): what came of it.
+                - `schedule`: a schedule came in and was put in force (its
+                  timers set, its reaction rules handed to the engine).
+                - `rejected`: a schedule came in and was turned away: the
+                  charge mode was no longer Automatic, the car was gone, the
+                  SoC was unknown, a boost to the minimum SoC was running, or
+                  the schedule was incomplete (no values, duration or start)
+                  or invalid. The timers and the rules stay as they were.
+                - `error`: a schedule came in and processing it raised;
+                  whether it is in force is not known (see the error log).
+                - `none`: the request went out and no schedule came of it:
+                  FlexMeasures gave none, or the request failed.
+                - `not_sent`: nothing went out, the FlexMeasures client was
+                  not ready (a start, before the login).
+                - `waiting`: nothing went out, another request was still in
+                  flight; fm_client asks again once that one is in.
+            - `arrived_at` (datetime | None): when the schedule came in, just
+              before it was processed.
+            - `schedule_start` (str | None): the schedule's start, as served.
+            - `has_rules` (bool): whether it carries reaction rules, put in
+              force or not.
+
     #### Data / stats related
 
     - `today_energy_update`:
@@ -155,6 +190,60 @@ class EventBus(AsyncIOEventEmitter):
           run (full or incremental). Used to trigger batch naive charging
           simulation over repaired/imported rows.
         - **Emitted by** data_repairer
+
+    #### Grid connection related
+
+    - `grid_power_sample`:
+        - **Description**: A fresh reading of the signed net power on one phase
+          of the grid connection, import positive, export negative. Emitted on
+          every state change of a grid consumption or production entity (a
+          DSMR 5 meter gives one per second per phase). Consumed by the fuse
+          guard and the reaction engine.
+        - **Emitted by** data_monitor
+        - **Arguments**:
+            - `phase` (int): 1, 2 or 3 (1 on a 1-phase grid).
+            - `net_power_w` (int): consumption minus production on that phase, in W.
+
+    - `fuse_guard_limit_change`:
+        - **Description**: The fuse guard moved a standing limit without being
+          asked: lowered on an overload of a phase the charger is on, raised
+          again when the headroom came back, bounded by the blind bound when
+          the meter went stale (a lower limit stays), or freed from it when
+          the meter came back. The main app re-applies its outstanding power
+          request within the new bound.
+        - **Emitted by** fuse_guard
+        - **Arguments**:
+            - `charge_limit_w` (int): the most the charger may charge with, in W.
+            - `discharge_limit_w` (int): the most it may discharge with, in W (magnitude).
+            - `phase` (int | None): the phase that binds, None when none does.
+            - `reason` (str): why, for logging.
+
+    #### Reaction engine related
+
+    - `reaction_sample`:
+        - **Description**: The reaction engine's verdict on one meter sample,
+          for a recorder (dev tools). Emitted on every `grid_power_sample` the
+          engine evaluates with rules installed, and only when something
+          listens: a normal installation has no recorder.
+        - **Emitted by** reaction_engine
+        - **Arguments**:
+            - `time` (datetime): when the engine evaluated the sample, local
+              time; milliseconds after the meter read it.
+            - `phase` (int): the phase whose sample this was; the other
+              phases still hold their previous values.
+            - `deviation_w` (int): (meter - charger) - reference.
+            - `raw_w` (int): the setpoint before the band.
+            - `setpoint_w` (int): the setpoint after the band.
+            - `plan_w`, `meter_w`, `charger_w` (int): the slot's plan, the
+              meter and the charger's realised power.
+            - `react` (float): the slot's share, 0 (follow the plan) to 1.
+            - `reference_w` (int): the uncontrolled power the plan is
+              balanced against, as served for the slot.
+            - `band_lo_w`, `band_hi_w` (int): the band's outer ends: the
+              lowest and highest power the slot allows.
+            - `band_w` (tuple of (int, int)): the whole band, its ranges in
+              ascending order, so the holes between them (the dead zone)
+              are known too.
 
     #### Settings related
 

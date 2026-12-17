@@ -79,9 +79,6 @@ input_select:
     icon: mdi:battery-charging-medium
 
 input_boolean:
-  quasar_loadbalancer_no_total_power:
-    name: Quasar loadbalancer no total power
-
   admin_settings_initialised:
     name: Administrator settings are initialised
 
@@ -248,13 +245,40 @@ template:
   # for a template sensor.
   # These are all to be set from Python code.
   - sensor:
-      # Only applicable for the situation where the loadbalancer is active for the Quasar 1 charger.
-      - default_entity_id: sensor.quasar_loadbalancer_limit
-        name: Quasar loadbalancer limit
+      # Written by the fuse guard: the most the charger may charge with right
+      # now, given the other load on its phase(s). Unavailable while the guard
+      # is not active (no grid sensors or no charger phase configured).
+      - default_entity_id: sensor.fuse_guard_limit
+        name: Fuse guard limit
         device_class: power
         unit_of_measurement: W
-        state: "{{ None }}" # Value 0 will be set at init to indicate the loadbalancer is active
-        icon: mdi:arrow-collapse-vertical
+        state: "{{ None }}"
+        icon: mdi:fuse
+
+      # Written by the reaction engine, in shadow: the power the reaction
+      # rules FlexMeasures served with the schedule would set right now,
+      # given the meter. Unavailable while no schedule with rules is in.
+      # The engine writes the name, device class, unit and icon below with
+      # every write (SENSOR_METADATA in recourse/engine.py); keep them equal.
+      - default_entity_id: sensor.reaction_setpoint
+        name: Reaction setpoint
+        device_class: power
+        unit_of_measurement: W
+        state: "{{ None }}"
+        icon: mdi:swap-vertical-bold
+
+      # Written by the charger driver: how long the charger took to follow a
+      # new setpoint. The state is the slowest median; the attributes hold the
+      # median and count per kind of transition, and a wait per kind is read
+      # from those, not from the state. Measured to the polling interval, so
+      # an upper bound. Unknown until the first transition has been timed
+      # since the add-on started.
+      - default_entity_id: sensor.charger_settle_time
+        name: Charger settle time
+        device_class: duration
+        unit_of_measurement: s
+        state: "{{ None }}"
+        icon: mdi:timer-sand
 
       - default_entity_id: sensor.car_state_of_charge
         name: Car state of charge
