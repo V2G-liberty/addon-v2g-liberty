@@ -1,3 +1,16 @@
+# After updating
+
+1. **Restart Home Assistant once**<br>
+   Only then does Home Assistant see the new entities; restarting the app alone is not enough.
+2. **Set up your grid connection.**<br>
+   In V2G Liberty's settings, if *Grid connection* shows "Not fully set up", click *Fix this*.
+   Enter the capacity per phase (the value of your main fuse, usually 25 A or 35 A) and
+   choose your charger's phase. Until then, charging is not limited to your connection's capacity.
+3. **Used the load balancer?**<br>
+   Check the host name or IP address under *Charger*: it should now be the address of the charger
+   itself. Then set up your grid connection (step 2). Until you do, there is no limit at all, not
+   even the load balancer's.
+
 # What's changed?
 
 ## 0.9.2 (unreleased)
@@ -25,7 +38,7 @@
 - ⬆️ Bump card-mod to 3.4.6, and version its URL so browsers load the update (#573)
 - ⬆️ Bump flexmeasures-client to 0.11.0 (#577)
 
-## 0.9.1 (unreleased)
+## 0.9.1 2026-12-17
 
 ### Added
 

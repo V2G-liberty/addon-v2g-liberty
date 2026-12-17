@@ -28,7 +28,7 @@ That file also contains possible changes that the next release might include.
 - ⬆️ Bump card-mod to 3.4.6, and version its URL so browsers load the update (#573)
 - ⬆️ Bump flexmeasures-client to 0.11.0 (#577)
 
-## 0.9.1 (unreleased)
+## 0.9.1 2026-12-17
 
 ### Added
 
