@@ -27,11 +27,13 @@ in 0.9.2 together with the request side and a mode setting.
   new setpoint reads as a deviation; the drivers measure those settle times.
   Shadow uses the realised power throughout.
 - A DSMR 5 meter gives a sample per second per phase, and Home Assistant
-  records every write. The sensor is rewritten when the setpoint moved by
-  COALESCE_W or more, at most once per MIN_WRITE_GAP_S; for a smaller move
-  at most once per HEARTBEAT_S; at once when the slot, the band-exit state
-  or the meter's health changes; never for the attributes alone, so a
-  follow-the-plan night writes nothing. The log gets band exits only.
+  records every write. The sensor is rewritten at once when the slot or the
+  meter's health changes, or whether there is a setpoint and, when there is
+  none, the reason; at most once per MIN_WRITE_GAP_S when the setpoint
+  moved by COALESCE_W or more or the band-exit state changed, which on the
+  band's edge flips on every sample; for a smaller move at most once per
+  HEARTBEAT_S; never for the attributes alone, so a follow-the-plan night
+  writes nothing. The log gets band exits only.
 - Every evaluated sample also goes out as ``reaction_sample`` on the event
   bus, when something listens: the dev tools' recorder writes those to a
   CSV a probe can follow live. The add-on ships no listener, so a normal
@@ -130,9 +132,10 @@ ATTRIBUTE_KEYS = (
 )
 REACTION_SAMPLE_EVENT = "reaction_sample"
 MODE = "shadow"
-# Rewrite the sensor for a setpoint move of at least this many watts, at most
-# once per MIN_WRITE_GAP_S; for a smaller move at most once per HEARTBEAT_S.
-# A change of slot, band-exit state or meter health goes at once.
+# Rewrite the sensor for a setpoint move of at least this many watts, or a
+# change of band-exit state, at most once per MIN_WRITE_GAP_S; for a smaller
+# move at most once per HEARTBEAT_S. A change of slot, meter health,
+# availability or the reason there is no setpoint goes at once.
 COALESCE_W = 50
 MIN_WRITE_GAP_S = 5
 HEARTBEAT_S = 60
@@ -224,6 +227,7 @@ class ReactionEngine:
         self._published: tuple | None = None
         self._published_setpoint: float | None = None
         self._published_at: datetime | None = None
+        self._published_transition: tuple | None = None
         self._published_flags: tuple | None = None
         self._tick_handle = None
 
@@ -565,17 +569,25 @@ class ReactionEngine:
             **SENSOR_METADATA,
             **{key: attributes.get(key) for key in ATTRIBUTE_KEYS},
         }
-        flags = (
+        # A change of these goes at once: each comes once in a while.
+        transition = (
             state == "unavailable",
             attributes.get("reason"),
+            attributes.get("meter_stale"),
+            attributes.get("slot_start"),
+        )
+        # A change of these waits for MIN_WRITE_GAP_S: on the band's edge
+        # outside_band flips on every sample. A change held back goes with the
+        # first sample after the gap, unless it has flipped back by then. A
+        # meter that falls silent first takes it to the write that finds the
+        # meter stale, up to STALE_AFTER_S plus STALE_CHECK_EVERY_S later.
+        flags = (
             attributes.get("outside_band"),
             attributes.get("band_exits"),
             # The end of an excursion is decided EXIT_END_DWELL_S after the
             # setpoint went inside, on a sample that changes nothing else.
             attributes.get("short_excursions"),
             attributes.get("last_exit_wh"),
-            attributes.get("meter_stale"),
-            attributes.get("slot_start"),
             # The drift grows without the setpoint moving; one write per step.
             # Steps of equal width centred on zero, so leaving zero is not a
             # write by itself; float noise rounded away.
@@ -584,20 +596,23 @@ class ReactionEngine:
         snapshot = (state, tuple(sorted((k, str(v)) for k, v in attributes.items())))
         if snapshot == self._published:
             return
-        if not force and self._published_at is not None:
+        if (
+            not force
+            and self._published_at is not None
+            and transition == self._published_transition
+        ):
             since_write = (now - self._published_at).total_seconds()
-            if flags != self._published_flags:
-                pass  # a change of state goes at once
-            elif since_write < MIN_WRITE_GAP_S:
+            if since_write < MIN_WRITE_GAP_S:
                 return
-            else:
-                # Same flags, so both setpoints are known.
+            if flags == self._published_flags:
+                # Same availability, so both setpoints are known or both None.
                 moved = abs((setpoint or 0.0) - (self._published_setpoint or 0.0))
                 if moved < COALESCE_W and (moved == 0 or since_write < HEARTBEAT_S):
                     return
         self._published = snapshot
         self._published_setpoint = setpoint
         self._published_at = now
+        self._published_transition = transition
         self._published_flags = flags
         try:
             await self.hass.set_state(
