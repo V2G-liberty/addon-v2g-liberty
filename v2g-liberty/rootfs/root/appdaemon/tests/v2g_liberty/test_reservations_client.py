@@ -282,3 +282,68 @@ async def test_a_later_poll_that_is_refused_as_invalid_reports_it(
         (True, ""),
         (False, "Could not read the calendar"),
     ]
+
+
+@pytest.mark.parametrize("password", ["s3cret-calendar-pw", ""])
+def test_the_connection_test_keeps_the_password_out_of_the_log(caplog, password):
+    """Users share their logs for support, so the calendar password must not
+    be in them. Whether one was given is enough to help."""
+    import logging
+
+    import requests
+
+    client = ReservationsClient(MagicMock(), event_bus=AsyncMock(spec=EventBus))
+    caplog.set_level(logging.INFO)
+    with patch(
+        "apps.v2g_liberty.reservations_client.caldav.DAVClient",
+        side_effect=requests.exceptions.ConnectionError,
+    ):
+        result = client.test_caldav_connection(
+            "https://calendar.example/dav", "someone", password
+        )
+
+    assert result == "Connection error"
+    assert "someone" in caplog.text
+    assert f"password {'given' if password else 'empty'}" in caplog.text
+    if password:
+        assert password not in caplog.text
+
+
+def test_the_connection_test_keeps_a_password_in_the_url_out_of_the_log(caplog):
+    """A user may type the username and password into the URL, and an error
+    may repeat that URL: neither may put the password in the log."""
+    import logging
+
+    client = ReservationsClient(MagicMock(), event_bus=AsyncMock(spec=EventBus))
+    caplog.set_level(logging.INFO)
+    url = "https://someone:s3cret-calendar-pw@calendar.example/dav"
+    with patch(
+        "apps.v2g_liberty.reservations_client.caldav.DAVClient",
+        side_effect=ValueError(f"cannot read {url}"),
+    ):
+        result = client.test_caldav_connection(url, "", "")
+
+    assert result == "Unknown error"
+    assert "s3cret-calendar-pw" not in caplog.text
+    assert "https://***@calendar.example/dav" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("https://user:pw@host/dav", "https://***@host/dav"),
+        # Not percent-encoded: the user info runs to the last @ before the path.
+        ("https://user:p@ss@host/dav", "https://***@host/dav"),
+        ("https://user@host", "https://***@host"),
+        ("https://host/dav", "https://host/dav"),
+        ("https://host/dav?mail=a@b.example", "https://host/dav?mail=a@b.example"),
+        (
+            "Max retries exceeded with url https://u:pw@host/dav (Caused by X)",
+            "Max retries exceeded with url https://***@host/dav (Caused by X)",
+        ),
+    ],
+)
+def test_without_credentials(text, expected):
+    from apps.v2g_liberty.reservations_client import _without_credentials
+
+    assert _without_credentials(text) == expected

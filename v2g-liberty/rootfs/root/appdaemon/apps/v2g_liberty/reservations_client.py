@@ -20,6 +20,18 @@ from .v2g_globals import get_local_now
 # refused it in a way that asking too early explains; see FIRST_POLL_ATTEMPTS.
 _ASKED_TOO_EARLY = object()
 CALENDAR_NOT_READ = "Could not read the calendar"
+# The user info of a URL (https://user:password@host/dav): everything from
+# "://" up to the last "@" before the path, so a password with an "@" in it
+# goes as a whole.
+_URL_USER_INFO = re.compile(r"(?<=://)[^/\s]*@")
+
+
+def _without_credentials(text) -> str:
+    """The text with the user info of any URL in it replaced by ***.
+
+    Logs are shared for support. A user may type the URL with the username
+    and password in it, and an error message may repeat the URL."""
+    return _URL_USER_INFO.sub("***@", str(text))
 
 
 class ReservationsClient(AsyncIOEventEmitter):
@@ -90,7 +102,11 @@ class ReservationsClient(AsyncIOEventEmitter):
         Returns:
             list: list of calendar names or caldav status
         """
-        self.__log(f"{url=}, {username=}, {password=}")
+        # Logs are shared for support, so the password stays out of them.
+        self.__log(
+            f"url={_without_credentials(url)!r}, {username=}, "
+            f"password {'given' if password else 'empty'}."
+        )
         try:
             with caldav.DAVClient(
                 url=url,
@@ -119,7 +135,7 @@ class ReservationsClient(AsyncIOEventEmitter):
             self.__log("Connection error", level="WARNING")
             return "Connection error"
         except Exception as e:
-            self.__log(f"Unknown error: '{e}'.", level="WARNING")
+            self.__log(f"Unknown error: '{_without_credentials(e)}'.", level="WARNING")
             return "Unknown error"
 
     async def initialise_calendar(self):
@@ -186,7 +202,7 @@ class ReservationsClient(AsyncIOEventEmitter):
                 )
                 return "Connection error"
             except Exception as e:
-                self.__log(f"Unknown error: '{e}'.")
+                self.__log(f"Unknown error: '{_without_credentials(e)}'.")
                 await self.__set_caldav_connection_status(
                     connected=False, error_message="Unknown error"
                 )
@@ -485,7 +501,9 @@ class ReservationsClient(AsyncIOEventEmitter):
             )
         except Exception as e:
             self.__log(
-                f"Could not retrieve caldav items. Exception: '{e}'.", level="WARNING"
+                "Could not retrieve caldav items. "
+                f"Exception: '{_without_credentials(e)}'.",
+                level="WARNING",
             )
             await self.__set_caldav_connection_status(connected=False)
             return
