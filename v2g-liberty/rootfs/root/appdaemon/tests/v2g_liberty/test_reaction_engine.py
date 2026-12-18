@@ -198,6 +198,13 @@ class TestWrites:
             clock.tick(1)
             await sample(engine, 3100 if second % 2 else 2980)
         assert writes(engine) - before <= 60 / eng.MIN_WRITE_GAP_S
+        # What was held back does go out, in both directions.
+        clock.tick(eng.MIN_WRITE_GAP_S)
+        await sample(engine, 3100)
+        assert sensor(engine)[1]["outside_band"] is True
+        clock.tick(eng.MIN_WRITE_GAP_S)
+        await sample(engine, 2980)
+        assert sensor(engine)[1]["outside_band"] is False
 
     @pytest.mark.asyncio
     async def test_an_unchanged_verdict_is_not_rewritten(self, engine, clock):
