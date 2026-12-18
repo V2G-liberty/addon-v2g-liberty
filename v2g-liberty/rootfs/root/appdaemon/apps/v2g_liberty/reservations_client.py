@@ -90,7 +90,8 @@ class ReservationsClient(AsyncIOEventEmitter):
         Returns:
             list: list of calendar names or caldav status
         """
-        self.__log(f"{url=}, {username=}, {password=}")
+        # Logs are shared for support, so the password stays out of them.
+        self.__log(f"{url=}, {username=}, password {'given' if password else 'empty'}.")
         try:
             with caldav.DAVClient(
                 url=url,

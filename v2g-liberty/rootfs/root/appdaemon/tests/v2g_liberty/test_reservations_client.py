@@ -282,3 +282,28 @@ async def test_a_later_poll_that_is_refused_as_invalid_reports_it(
         (True, ""),
         (False, "Could not read the calendar"),
     ]
+
+
+@pytest.mark.parametrize("password", ["s3cret-calendar-pw", ""])
+def test_the_connection_test_keeps_the_password_out_of_the_log(caplog, password):
+    """Users share their logs for support, so the calendar password must not
+    be in them. Whether one was given is enough to help."""
+    import logging
+
+    import requests
+
+    client = ReservationsClient(MagicMock(), event_bus=AsyncMock(spec=EventBus))
+    caplog.set_level(logging.INFO)
+    with patch(
+        "apps.v2g_liberty.reservations_client.caldav.DAVClient",
+        side_effect=requests.exceptions.ConnectionError,
+    ):
+        result = client.test_caldav_connection(
+            "https://calendar.example/dav", "someone", password
+        )
+
+    assert result == "Connection error"
+    assert "someone" in caplog.text
+    assert f"password {'given' if password else 'empty'}" in caplog.text
+    if password:
+        assert password not in caplog.text

@@ -32,6 +32,7 @@
 - 🪲 BUG: Charging to the minimum SoC could fail to start, e.g. after saving a setting (#578)
 - 🪲 BUG: Detecting the charger's phase tested at full power and could overload a phase (#579)
 - 🪲 BUG: Phase detection's discharge check passed on the charge test, and kW meters failed (#580)
+- 🪲 BUG: Setting up a CalDAV calendar wrote its password to the log (#585)
 
 ### Changed
 
