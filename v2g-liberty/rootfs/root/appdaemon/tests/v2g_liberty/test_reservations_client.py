@@ -3,6 +3,7 @@
 from datetime import timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import caldav
 import pytest
 from apps.v2g_liberty.event_bus import EventBus
 from apps.v2g_liberty.reservations_client import ReservationsClient
@@ -157,11 +158,13 @@ async def _initialise_with_answers(monkeypatch, answers):
     client = ReservationsClient(hass, event_bus=AsyncMock(spec=EventBus))
     sleep = AsyncMock()
     status = AsyncMock()
+    # Kept on the client for the tests that look at the polling timer.
+    client.recurring_timer_mock = AsyncMock(return_value="timer-1")
 
     with (
         patch(
             "apps.v2g_liberty.reservations_client.set_recurring_timer",
-            AsyncMock(return_value="timer-1"),
+            client.recurring_timer_mock,
         ),
         patch.object(
             client, "_ReservationsClient__set_caldav_connection_status", status
@@ -347,3 +350,239 @@ def test_without_credentials(text, expected):
     from apps.v2g_liberty.reservations_client import _without_credentials
 
     assert _without_credentials(text) == expected
+
+
+# ── The calendar must never stop the start-up of the app ───────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_first_read_that_raises_does_not_stop_the_start(
+    mock_log_wrapper, monkeypatch
+):
+    """AppDaemon raises when it does not know the calendar domain, as when Home
+    Assistant's only calendar integration failed to load. kick_off_settings
+    awaits the first read, so the exception ended the app's initialize(): no
+    kick-off, no schedules, no charging."""
+    domain_missing = Exception("domain 'calendar' does not exist in namespace")
+    _, hass, sleep, status, result = await _initialise_with_answers(
+        monkeypatch, [domain_missing]
+    )
+
+    assert result == "Could not read the calendar"
+    assert hass.call_service.await_count == 1
+    sleep.assert_not_awaited()
+    assert _statuses(status) == [(False, "Could not read the calendar")]
+
+
+@pytest.mark.asyncio
+async def test_a_later_poll_that_raises_reports_it(mock_log_wrapper, monkeypatch):
+    client, hass, _, status, _ = await _initialise_with_answers(monkeypatch, [_EVENTS])
+    hass.call_service.side_effect = Exception("domain 'calendar' does not exist")
+
+    with patch.object(
+        client, "_ReservationsClient__set_caldav_connection_status", status
+    ):
+        assert await client._ReservationsClient__poll_calendar_integration() is False
+
+    assert _statuses(status) == [(True, ""), (False, "Could not read the calendar")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [_OTHER_REFUSAL],
+        [_TOO_EARLY] * ReservationsClient.FIRST_POLL_ATTEMPTS,
+        [Exception("domain 'calendar' does not exist")],
+    ],
+)
+async def test_a_first_read_that_fails_is_tried_again_soon(
+    mock_log_wrapper, monkeypatch, answers
+):
+    """The retries cover a few seconds, while AppDaemon refreshes its service
+    list once a minute. A first read that still fails was retried only by the
+    poll five minutes later; the first schedules missed the reservations."""
+    client, _, _, _, _ = await _initialise_with_answers(monkeypatch, answers)
+
+    recurring = client.recurring_timer_mock
+    assert recurring.await_count == 2
+    soon = recurring.await_args_list[-1].kwargs
+    assert soon["start"] == f"now+{client.FIRST_POLL_FALLBACK_SECONDS}"
+    assert soon["interval"] == client.POLLING_INTERVAL_SECONDS
+    # The poll of the timer, not the first read with its retry handling.
+    assert recurring.await_args_list[-1].args[2] == (
+        client._ReservationsClient__poll_calendar_integration
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_first_read_that_works_keeps_the_regular_poll(
+    mock_log_wrapper, monkeypatch
+):
+    client, _, _, _, _ = await _initialise_with_answers(monkeypatch, [_EVENTS])
+
+    client.recurring_timer_mock.assert_awaited_once()
+    assert client.recurring_timer_mock.await_args.kwargs["start"] == "now"
+
+
+# ── CalDAV ─────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def caldav_settings(monkeypatch):
+    from apps.v2g_liberty import constants as c
+
+    monkeypatch.setattr(c, "TZ", timezone(timedelta(hours=1)), raising=False)
+    monkeypatch.setattr(c, "CAR_MAX_SOC_IN_PERCENT", 80, raising=False)
+    monkeypatch.setattr(c, "CAR_MAX_CAPACITY_IN_PERCENT", 97, raising=False)
+    monkeypatch.setattr(c, "CAR_MIN_SOC_IN_PERCENT", 20, raising=False)
+    monkeypatch.setattr(c, "CAR_CALENDAR_SOURCE", "remoteCaldav", raising=False)
+    monkeypatch.setattr(
+        c, "CALENDAR_ACCOUNT_INIT_URL", "https://dav.example/", raising=False
+    )
+    monkeypatch.setattr(c, "CALENDAR_ACCOUNT_USERNAME", "me", raising=False)
+    monkeypatch.setattr(c, "CALENDAR_ACCOUNT_PASSWORD", "pw", raising=False)
+    monkeypatch.setattr(c, "CAR_CALENDAR_NAME", "Car", raising=False)
+    monkeypatch.setattr(ReservationsClient, "events_dismissed_statuses", {})
+
+
+def _caldav_item(body: str):
+    """A CalDAV item two days ahead; ``{day}`` in the body is that date."""
+    from apps.v2g_liberty.v2g_globals import get_local_now
+
+    day = (get_local_now() + timedelta(days=2)).strftime("%Y%m%d")
+    ics = (
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//x//y//EN\nBEGIN:VEVENT\nUID:1\n"
+        "DTSTAMP:20261218T100000Z\n" + body.format(day=day) + "\nSUMMARY:Trip\n"
+        "END:VEVENT\nEND:VCALENDAR\n"
+    )
+    return caldav.Event(client=None, data=ics)
+
+
+async def _read_caldav(items):
+    """Initialise a CalDAV calendar that holds these items. Returns the
+    result, the reservations sent and the DAVClient mock."""
+    calendar = MagicMock()
+    calendar.search = MagicMock(return_value=items)
+    dav = MagicMock()
+    dav.principal.return_value.calendar.return_value = calendar
+    dav_class = MagicMock(return_value=dav)
+    hass = AsyncMock()
+    client = ReservationsClient(hass, event_bus=AsyncMock(spec=EventBus))
+    sent = []
+
+    async def record(v2g_events=None, v2g_args=None):
+        sent.append(v2g_events)
+
+    client.on("calendar_change", record)
+    with (
+        patch("apps.v2g_liberty.reservations_client.caldav.DAVClient", dav_class),
+        patch(
+            "apps.v2g_liberty.reservations_client.set_recurring_timer",
+            AsyncMock(return_value="timer-1"),
+        ),
+    ):
+        result = await client.initialise_calendar()
+    return result, sent, dav_class
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body, duration",
+    [
+        # RFC 5545 allows an item without DTEND: a start date alone is that
+        # one day (shown until 23:59), a DURATION gives the end, and a start
+        # time alone is a moment, stretched to the minimum of 30 minutes.
+        ("DTSTART;VALUE=DATE:{day}", timedelta(hours=23, minutes=59)),
+        ("DTSTART:{day}T090000Z\nDURATION:PT2H", timedelta(hours=2)),
+        ("DTSTART:{day}T090000Z", timedelta(minutes=30)),
+        # A moment at local midnight is no whole day either: it must not end
+        # a minute before it starts.
+        ("DTSTART;TZID=Europe/Amsterdam:{day}T000000", timedelta(minutes=30)),
+        (
+            (
+                "DTSTART;TZID=Europe/Amsterdam:{day}T000000\n"
+                "DTEND;TZID=Europe/Amsterdam:{day}T000000"
+            ),
+            timedelta(minutes=30),
+        ),
+    ],
+)
+async def test_a_caldav_item_without_dtend_is_read(
+    mock_log_wrapper, caldav_settings, body, duration
+):
+    """Reading DTEND without a guard raised a KeyError, which ended the app's
+    initialize() and, later, made every poll fail."""
+    result, sent, _ = await _read_caldav([_caldav_item(body)])
+
+    assert result == "Successfully connected"
+    (event,) = sent[-1]
+    assert event["end"] - event["start"] == duration
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_caldav_item_does_not_cost_the_others(
+    mock_log_wrapper, caldav_settings
+):
+    broken = MagicMock()
+    broken.icalendar_component = {}  # no DTSTART at all
+    good = _caldav_item("DTSTART:{day}T090000Z\nDTEND:{day}T110000Z")
+
+    result, sent, _ = await _read_caldav([broken, good])
+
+    assert result == "Successfully connected"
+    assert len(sent[-1]) == 1
+
+
+@pytest.mark.asyncio
+async def test_caldav_requests_have_a_time_out(mock_log_wrapper, caldav_settings):
+    """Without one, a server that stops answering blocked the whole app: the
+    CalDAV calls are synchronous, on AppDaemon's event loop."""
+    _, _, dav_class = await _read_caldav([])
+    assert (
+        dav_class.call_args.kwargs["timeout"]
+        == ReservationsClient.CALDAV_TIMEOUT_SECONDS
+    )
+
+    client = ReservationsClient(AsyncMock(), event_bus=AsyncMock(spec=EventBus))
+    with patch(
+        "apps.v2g_liberty.reservations_client.caldav.DAVClient", dav_class
+    ) as tested:
+        client.test_caldav_connection("https://dav.example/", "me", "pw")
+    assert tested.call_args.kwargs["timeout"] == client.CALDAV_TIMEOUT_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_switching_source_ends_the_old_poll(
+    mock_log_wrapper, caldav_settings, monkeypatch
+):
+    """From an HA calendar to a CalDAV account that fails: the HA calendar's
+    poll kept running, kept sending its items as the reservations and, at
+    every poll, reported "Successfully connected" over the CalDAV error."""
+    from apps.v2g_liberty import constants as c
+
+    hass = AsyncMock()
+    hass.call_service = AsyncMock(return_value=_EVENTS)
+    client = ReservationsClient(hass, event_bus=AsyncMock(spec=EventBus))
+    dav = MagicMock()
+    dav.principal.side_effect = caldav.lib.error.AuthorizationError
+    monkeypatch.setattr(
+        c, "INTEGRATION_CALENDAR_ENTITY_NAME", "calendar.car", raising=False
+    )
+    with (
+        patch(
+            "apps.v2g_liberty.reservations_client.set_recurring_timer",
+            AsyncMock(return_value="timer-ha"),
+        ),
+        patch(
+            "apps.v2g_liberty.reservations_client.caldav.DAVClient", return_value=dav
+        ),
+    ):
+        monkeypatch.setattr(c, "CAR_CALENDAR_SOURCE", "localIntegration", raising=False)
+        assert await client.initialise_calendar() == "Successfully connected"
+
+        monkeypatch.setattr(c, "CAR_CALENDAR_SOURCE", "remoteCaldav", raising=False)
+        assert await client.initialise_calendar() == "Authorization error"
+
+    hass.cancel_timer.assert_awaited_once_with("timer-ha", silent=True)
+    assert client.poll_timer_id == ""

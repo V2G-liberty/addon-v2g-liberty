@@ -2663,7 +2663,21 @@ class V2GLibertyGlobals:
                 setting_object=self.SETTING_INTEGRATION_CALENDAR_ENTITY_NAME,
             )
 
-        res = await self.calendar_client.initialise_calendar()
+        try:
+            res = await self.calendar_client.initialise_calendar()
+        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            # The start-up of the whole app waits on this; a calendar that
+            # fails in a way nobody foresaw must not stop it. The calendar
+            # client catches what it knows; this is the last net.
+            # Late import: reservations_client imports from this module.
+            from .reservations_client import _without_credentials
+
+            self.__log(
+                "Calendar could not be initialised: "
+                f"{type(e).__name__}: {_without_credentials(e)}",
+                level="WARNING",
+            )
+            return
         self.__log(f"init reservations_calendar result: '{res}'.")
 
         self.__log("completed")
