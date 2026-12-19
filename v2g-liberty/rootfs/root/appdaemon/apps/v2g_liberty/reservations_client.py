@@ -527,7 +527,11 @@ class ReservationsClient(AsyncIOEventEmitter):
                 self.hass,
                 self.poll_timer_id,
                 timer_poll,
-                start=f"now+{self.FIRST_POLL_FALLBACK_SECONDS}",
+                # A moment, not "now+90": AppDaemon 4.5.11 adds that offset
+                # to the interval (first tick after 390 s), later versions
+                # to now. A moment means the same in both.
+                start=get_local_now()
+                + dt.timedelta(seconds=self.FIRST_POLL_FALLBACK_SECONDS),
                 interval=self.POLLING_INTERVAL_SECONDS,
             )
         return outcome

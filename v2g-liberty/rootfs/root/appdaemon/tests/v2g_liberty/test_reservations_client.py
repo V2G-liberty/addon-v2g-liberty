@@ -407,7 +407,13 @@ async def test_a_first_read_that_fails_is_tried_again_soon(
     recurring = client.recurring_timer_mock
     assert recurring.await_count == 2
     soon = recurring.await_args_list[-1].kwargs
-    assert soon["start"] == f"now+{client.FIRST_POLL_FALLBACK_SECONDS}"
+    # A moment 90 s ahead. "now+90" meant 90 s plus the 300 s interval in
+    # AppDaemon 4.5.11, so the retry came after six and a half minutes.
+    from apps.v2g_liberty.v2g_globals import get_local_now
+
+    wait = (soon["start"] - get_local_now()).total_seconds()
+    assert client.FIRST_POLL_FALLBACK_SECONDS - 5 < wait
+    assert wait <= client.FIRST_POLL_FALLBACK_SECONDS
     assert soon["interval"] == client.POLLING_INTERVAL_SECONDS
     # The poll of the timer, not the first read with its retry handling.
     assert recurring.await_args_list[-1].args[2] == (
