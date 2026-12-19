@@ -93,33 +93,73 @@ def _test_file(candidates) -> Path | None:
 
 # Whether the server of the last connection takes the opt-in. False until a
 # connection has read the server's version, so a request made before that
-# is today's request. Set back to False until the next connection when the
-# server refuses a request with the opt-in and takes it without.
+# is today's request.
 _server_takes_reaction = False
+# When the server last refused a request with the opt-in and took it
+# without. The opt-in then stays off for REACTION_RETRY_AFTER_REFUSAL, not
+# until the next connection: the version is only read again at a restart or
+# when the user saves the FlexMeasures settings, often weeks away, and a
+# refusal may pass (a deploy on the server) or be a misreading.
+_reaction_refused_at: datetime | None = None
+REACTION_RETRY_AFTER_REFUSAL = timedelta(hours=1)
 
 
 def _set_server_takes_reaction(value: bool) -> None:
-    global _server_takes_reaction  # pylint: disable=global-statement
+    """From the server's version, read at connecting; a fresh start for the
+    opt-in, so it also forgets an earlier refusal."""
+    global _server_takes_reaction, _reaction_refused_at  # pylint: disable=global-statement
     _server_takes_reaction = value
+    _reaction_refused_at = None
+
+
+def _set_reaction_refused_at(moment: datetime | None) -> None:
+    global _reaction_refused_at  # pylint: disable=global-statement
+    _reaction_refused_at = moment
+
+
+def _reaction_refusal_in_force() -> bool:
+    """Whether a refusal of the opt-in is less than
+    REACTION_RETRY_AFTER_REFUSAL ago."""
+    return (
+        _reaction_refused_at is not None
+        and get_local_now() - _reaction_refused_at < REACTION_RETRY_AFTER_REFUSAL
+    )
 
 
 def reaction_opt_in_on() -> bool:
     """Whether the schedule trigger carries the reaction opt-in: when the
-    server takes it and no test file switches it off."""
-    return _server_takes_reaction and _test_file(TEST_REACTION_OFF_FILES) is None
+    server takes it, it has not refused it within the last hour, and no test
+    file switches it off."""
+    return (
+        _server_takes_reaction
+        and not _reaction_refusal_in_force()
+        and _test_file(TEST_REACTION_OFF_FILES) is None
+    )
 
 
-_SERVER_ERROR = re.compile(r"status code 5\d\d")
+_STATUS_CODE = re.compile(r"status code (\d{3})")
+# The answers of a server that will not take the request as it is.
+_REFUSAL_STATUSES = {"400", "422"}
 
 
 def _refused_by_the_server(error: Exception) -> bool:
     """Whether the server refused the request itself, as it does with HTTP
-    422 for a field it does not take. The client raises a ValueError for
-    every 4xx or 5xx answer that carries a message. A 5xx is the server's
-    own trouble and says nothing about the fields, so it does not count:
-    otherwise a passing hiccup would switch the opt-in off until the next
-    connection."""
-    return isinstance(error, ValueError) and not _SERVER_ERROR.search(str(error))
+    422 for a field it does not take.
+
+    The client raises a ValueError for every 4xx or 5xx answer that carries
+    a message, and the call it makes covers more than the trigger: the job
+    lookup and fetching the schedule too. So a ValueError counts only when
+    the status it names is 400 or 422. Any other status says nothing about
+    the fields: a 5xx is the server's own trouble, a 401 or 403 is about
+    logging in, a 404, 409 or 429 about something else again. An answer
+    whose body is a list of errors names no status; it still counts, as a
+    refusal of the fields may come that way. A body that is not JSON (a
+    JSONDecodeError is a ValueError) does not count. A misreading costs at
+    most an hour without the opt-in, see REACTION_RETRY_AFTER_REFUSAL."""
+    if not isinstance(error, ValueError) or isinstance(error, json.JSONDecodeError):
+        return False
+    status = _STATUS_CODE.search(str(error))
+    return status is None or status.group(1) in _REFUSAL_STATUSES
 
 
 def reaction_opt_in_fields() -> dict:
@@ -129,13 +169,19 @@ def reaction_opt_in_fields() -> dict:
     them. Empty otherwise."""
     if not reaction_opt_in_on():
         return {}
-    lo = REACTION_MIN_POWER_W
+    discharge_max = c.CHARGER_MAX_DISCHARGE_POWER
+    charge_max = c.CHARGER_MAX_CHARGE_POWER
+    # A user may limit the charger to 1380 W, below the minimum: then the
+    # range is that one power, as idle's is, never a minimum above its
+    # maximum.
+    discharge_min = min(REACTION_MIN_POWER_W, discharge_max)
+    charge_min = min(REACTION_MIN_POWER_W, charge_max)
     return {
         "react": True,
         "operation-modes": [
-            {"production-range": [f"{lo} W", f"{c.CHARGER_MAX_DISCHARGE_POWER} W"]},
+            {"production-range": [f"{discharge_min} W", f"{discharge_max} W"]},
             {"consumption-range": ["0 W", "0 W"]},
-            {"consumption-range": [f"{lo} W", f"{c.CHARGER_MAX_CHARGE_POWER} W"]},
+            {"consumption-range": [f"{charge_min} W", f"{charge_max} W"]},
         ],
     }
 
@@ -1123,7 +1169,10 @@ class FMClient(AsyncIOEventEmitter):
         the trigger and get_schedule, and on FlexMeasures 0.33+ a wait for the
         scheduling job of up to job_polling_timeout, plus the status lookup
         that may start just before that deadline. Then the retries, with a
-        one-second pause between attempts. With the client's defaults: 4202 s.
+        one-second pause between them, and once the same attempt again
+        without the reaction opt-in, without a pause. Before all of it, for
+        the generic Dutch contract, one request for the prices. With the
+        client's defaults: 5802 s.
 
         A request younger than this is still being worked on, so a second one
         would only duplicate it; the guard in get_new_schedule only treats a
@@ -1131,8 +1180,10 @@ class FMClient(AsyncIOEventEmitter):
         """
         one_request = self.client.request_retry_timeout
         one_attempt = 3 * one_request + self.client.job_polling_timeout + one_request
-        attempts = self.SCHEDULE_MAX_RETRIES + 1
-        return int(attempts * one_attempt + (attempts - 1))
+        # The first attempt, the retries and the one without the opt-in.
+        attempts = 1 + self.SCHEDULE_MAX_RETRIES + 1
+        prices = one_request
+        return int(prices + attempts * one_attempt + self.SCHEDULE_MAX_RETRIES)
 
     async def __get_new_schedule_while_busy(
         self, targets: list, current_soc_kwh: float, back_to_max_soc: datetime, now
@@ -1467,6 +1518,13 @@ class FMClient(AsyncIOEventEmitter):
         )
 
         opt_in_fields = reaction_opt_in_fields()
+        if opt_in_fields and _reaction_refused_at is not None:
+            # The hour after a refusal has passed: this request tries again.
+            _set_reaction_refused_at(None)
+            self.__log(
+                "An hour since FlexMeasures refused the reaction opt-in: the "
+                "schedule trigger carries it again."
+            )
         flex_model = {
             **opt_in_fields,
             "power-capacity": f"{c.CHARGER_MAX_CHARGE_POWER} W",
@@ -1571,11 +1629,11 @@ class FMClient(AsyncIOEventEmitter):
             # the request with it and took the same request without it. Any
             # other refusal, of the state of charge say, fails both ways and
             # leaves the opt-in on.
-            _set_server_takes_reaction(False)
+            _set_reaction_refused_at(get_local_now())
             self.__log(
                 "The request without the reaction opt-in was accepted, so the "
-                "opt-in stays off until the next connection reads the server's "
-                "version again.",
+                "opt-in stays off for an hour; the first request after that "
+                "carries it again.",
                 level="WARNING",
             )
 

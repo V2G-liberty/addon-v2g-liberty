@@ -198,7 +198,7 @@ class V2GLibertyGlobals:
         "factory_default": 1380,
         "min": 1380,
         "max": 25000,
-    }  # min is not used yet...
+    }
     SETTING_CHARGER_MAX_DISCHARGE_POWER = {
         "entity_name": "charger_max_discharging_power",
         "entity_type": "input_number",
@@ -206,7 +206,7 @@ class V2GLibertyGlobals:
         "factory_default": 1380,
         "min": 1380,
         "max": 25000,
-    }  # min is not used yet...
+    }
 
     # Settings related to car.
     # The values live in the "cars" list in the settings file (one car in this

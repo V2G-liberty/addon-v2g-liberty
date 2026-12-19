@@ -67,6 +67,7 @@ def _reaction_off_until_a_test_says_so(monkeypatch, tmp_path):
     read, so no opt-in, and no off file. The connection sets the flag
     itself, so monkeypatch restores it after the test."""
     monkeypatch.setattr(fm_module, "_server_takes_reaction", False)
+    monkeypatch.setattr(fm_module, "_reaction_refused_at", None)
     monkeypatch.setattr(
         fm_module, "TEST_REACTION_OFF_FILES", (str(tmp_path / "absent_off"),)
     )
@@ -78,14 +79,16 @@ def _server_takes_reaction(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_budget_comes_from_the_clients_own_limits():
-    """With the 0.9.6 defaults: 3 attempts of (3 requests + job wait + one lookup)."""
+    """With the client's defaults: the price request, then 4 attempts of
+    (3 requests + job wait + one lookup): the first, two retries and the one
+    without the opt-in."""
     fm = FMClient(AsyncMock(), MagicMock())
     # A real client, so a change of defaults in a future version shows up here.
     fm.client = FlexMeasuresClient(
         host="localhost:5000", email="a@b.cd", password="x", ssl=False
     )
     try:
-        assert fm._FMClient__schedule_request_budget() == 4202
+        assert fm._FMClient__schedule_request_budget() == 5802
     finally:
         await fm.client.close()
 
@@ -395,6 +398,25 @@ async def test_a_server_with_the_feature_gets_react_and_the_modes_in_the_trigger
 
 
 @pytest.mark.asyncio
+async def test_a_charger_limited_below_the_minimum_gets_a_range_of_its_limit(
+    fm, monkeypatch
+):
+    """A user may limit the charger to 1380 W, below the minimum of 1400 W.
+    A range from 1400 W to 1380 W makes no sense to the server; the range is
+    then that one power, as idle's is."""
+    _server_takes_reaction(monkeypatch)
+    monkeypatch.setattr(c, "CHARGER_MAX_CHARGE_POWER", 1380, raising=False)
+    monkeypatch.setattr(c, "CHARGER_MAX_DISCHARGE_POWER", 1390, raising=False)
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_model"]
+    assert sent["operation-modes"] == [
+        {"production-range": ["1390 W", "1390 W"]},
+        {"consumption-range": ["0 W", "0 W"]},
+        {"consumption-range": ["1380 W", "1380 W"]},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_the_opt_in_names_the_inflexible_sensors_in_the_context(fm, monkeypatch):
     """FlexMeasures sums the forecasts of the inflexible sensors into the
     reference: the Residential Load per phase as consumption, each panel's
@@ -466,8 +488,7 @@ async def test_a_refused_opt_in_is_asked_again_at_once_without_it(
     """A server of 1.2.0 or newer may still refuse the opt-in: a build from
     before the feature, a sensor it does not know, a later change of the
     contract. The request then goes again at once without it, so the user
-    gets a schedule as before, and the opt-in stays off until the next
-    connection reads the version again."""
+    gets a schedule as before, and the opt-in stays off for an hour."""
     _with_the_house(monkeypatch)
     fm.client.trigger_and_get_schedule = AsyncMock(
         side_effect=[REFUSED, _fixture("schedule_without_reaction")]
@@ -487,11 +508,57 @@ async def test_a_refused_opt_in_is_asked_again_at_once_without_it(
     fm.hass.sleep.assert_not_awaited()
     assert "refused the schedule request with the reaction opt-in" in caplog.text
     assert "'react': ['Unknown field.']" in caplog.text
-    assert "opt-in stays off until the next connection" in caplog.text
-    assert fm_module.reaction_opt_in_on() is False
+    assert "opt-in stays off for an hour" in caplog.text
+    with patch("apps.v2g_liberty.fm_client.get_local_now", return_value=TEST_NOW):
+        assert fm_module.reaction_opt_in_on() is False
 
     await _get(fm)
     assert not _carries_the_opt_in(fm.client.trigger_and_get_schedule.await_args)
+
+
+async def _get_at(fm, moment):
+    with patch("apps.v2g_liberty.fm_client.get_local_now", return_value=moment):
+        return await fm.get_new_schedule(
+            targets=[], current_soc_kwh=20.0, back_to_max_soc=None
+        )
+
+
+@pytest.mark.asyncio
+async def test_an_hour_after_a_refusal_the_opt_in_is_tried_again(
+    fm, monkeypatch, caplog
+):
+    """The version is read again only at a restart or a save of the
+    FlexMeasures settings, often weeks away. A refusal that passes (a
+    deploy on the server) or a misreading must not last that long."""
+    _with_the_house(monkeypatch)
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        side_effect=[REFUSED, _fixture("schedule_without_reaction")]
+    )
+    await _get(fm)
+
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        return_value=_fixture("schedule_without_reaction")
+    )
+    await _get_at(fm, TEST_NOW + timedelta(minutes=59))
+    assert not _carries_the_opt_in(fm.client.trigger_and_get_schedule.await_args)
+
+    with caplog.at_level(logging.INFO):
+        await _get_at(fm, TEST_NOW + timedelta(hours=1))
+    assert _carries_the_opt_in(fm.client.trigger_and_get_schedule.await_args)
+    assert "the schedule trigger carries it again" in caplog.text
+    assert fm_module._reaction_refused_at is None
+
+
+@pytest.mark.asyncio
+async def test_reading_the_version_forgets_a_refusal(fm, monkeypatch):
+    """A save of the FlexMeasures settings, for another account say, starts
+    afresh: the version decides, not a refusal by the previous server."""
+    _with_the_house(monkeypatch)
+    fm_module._set_reaction_refused_at(TEST_NOW)
+    with patch("apps.v2g_liberty.fm_client.get_local_now", return_value=TEST_NOW):
+        assert fm_module.reaction_opt_in_on() is False
+        await _read_reaction_support(fm, takes=True)
+        assert fm_module.reaction_opt_in_on() is True
 
 
 @pytest.mark.asyncio
@@ -544,12 +611,28 @@ async def test_a_refusal_that_is_not_the_opt_ins_leaves_it_on(fm, monkeypatch, c
         JobTimeoutError("job did not finish in time"),
         JobFailedError("job failed"),
         ConnectionError("Error occurred while communicating with the API"),
+        ValueError("Request failed with status code 401: Unauthorized"),
+        ValueError("Request failed with status code 403: Forbidden"),
+        ValueError("Request failed with status code 409: Conflict"),
+        ValueError("Request failed with status code 429: Too many requests"),
+        json.JSONDecodeError("Expecting value", "<html>", 0),
     ],
-    ids=["server error", "job timeout", "job failed", "connection"],
+    ids=[
+        "server error",
+        "job timeout",
+        "job failed",
+        "connection",
+        "unauthorised",
+        "forbidden",
+        "conflict",
+        "rate limit",
+        "body not json",
+    ],
 )
 async def test_a_failure_that_is_no_refusal_keeps_the_opt_in(fm, monkeypatch, error):
     """These say nothing about the fields: an ordinary retry, opt-in kept.
-    Otherwise a passing hiccup would switch it off until the next connection."""
+    The client's call covers the job lookup and the fetch of the schedule
+    too, so only a 400 or 422 counts as a refusal of the fields."""
     _with_the_house(monkeypatch)
     fm.client.trigger_and_get_schedule = AsyncMock(
         side_effect=[error, _fixture("schedule_without_reaction")]
@@ -558,6 +641,20 @@ async def test_a_failure_that_is_no_refusal_keeps_the_opt_in(fm, monkeypatch, er
     calls = fm.client.trigger_and_get_schedule.await_args_list
     assert [_carries_the_opt_in(call) for call in calls] == [True, True]
     assert fm_module.reaction_opt_in_on() is True
+
+
+@pytest.mark.asyncio
+async def test_an_answer_with_a_list_of_errors_counts_as_a_refusal(fm, monkeypatch):
+    """The client raises the errors of such an answer without the status, so
+    it may be a refusal of the fields: asked again without the opt-in."""
+    _with_the_house(monkeypatch)
+    errors = ValueError("flex-model: unknown field 'react'")
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        side_effect=[errors, _fixture("schedule_without_reaction")]
+    )
+    assert await _get(fm) is not None
+    calls = fm.client.trigger_and_get_schedule.await_args_list
+    assert [_carries_the_opt_in(call) for call in calls] == [True, False]
 
 
 @pytest.mark.asyncio
@@ -850,3 +947,34 @@ async def test_the_off_file_keeps_it_off_on_a_new_server(
         await _read_reaction_support(fm, takes=True)
     assert not fm_module.reaction_opt_in_on()
     assert "fm_reaction_off present" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_successful_connection_reads_whether_the_server_takes_the_opt_in(
+    monkeypatch,
+):
+    """The one line that switches this release's opt-in on for an
+    installation: without it every request would go as in 0.9.1, and
+    nothing would look wrong."""
+    monkeypatch.setattr(c, "TZ", TEST_TZ, raising=False)
+    monkeypatch.setattr(c, "FM_BASE_URL", "https://ems.example.com", raising=False)
+    monkeypatch.setattr(c, "FM_ACCOUNT_USERNAME", "user@example.com", raising=False)
+    monkeypatch.setattr(c, "FM_ACCOUNT_PASSWORD", "secret", raising=False)
+    monkeypatch.setattr(c, "FM_ASSET_NAME", "charger", raising=False)
+    client = MagicMock(
+        access_token="token",
+        server_version="1.2.0",
+        get_access_token=AsyncMock(),
+        server_version_at_least=AsyncMock(return_value=True),
+        get_assets=AsyncMock(return_value=[]),
+        get_user=AsyncMock(return_value={"id": 1}),
+        close=AsyncMock(),
+    )
+    fm = FMClient(AsyncMock(), MagicMock())
+    fm.set_fm_connection_status = AsyncMock()
+    with patch("flexmeasures_client.FlexMeasuresClient", return_value=client):
+        result = await fm.initialise_and_test_fm_client()
+
+    assert result == "Successfully connected"
+    client.server_version_at_least.assert_awaited_once_with("1.2.0")
+    assert fm_module.reaction_opt_in_on() is True
