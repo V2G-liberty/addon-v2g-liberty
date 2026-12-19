@@ -56,6 +56,8 @@ def instance(monkeypatch):
     obj._forecast_switch_offs = []
     obj.fm_client_app = MagicMock()
     obj.v2g_settings = FakeSettings()
+    obj.hass = AsyncMock()
+    obj.hass.run_in.return_value = "retry-timer"
     return obj
 
 
@@ -271,3 +273,52 @@ async def test_a_missing_or_odd_stored_value_reads_as_the_ids_it_holds(
 
     expected = {89} if isinstance(stored, list) else set()
     assert ensure.await_args.kwargs["switched_off"] == expected
+
+
+@pytest.mark.asyncio
+async def test_an_unfinished_run_is_done_again_after_an_hour_a_few_times(
+    instance, monkeypatch
+):
+    """One failed read at start-up waited for the next restart, while the log
+    said the automations would wait for the next run."""
+    opt_in(monkeypatch, True)
+    ensure = AsyncMock(return_value=True)
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+    run_in = instance.hass.run_in
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+    for _ in range(3):
+        assert run_in.await_args.kwargs["delay"] == 3600
+        callback = run_in.await_args.args[0]
+        await callback({})
+        await settle()
+
+    # The first run and three retries; then it stops trying.
+    assert ensure.await_count == 4
+    assert run_in.await_count == 3
+    log = instance._V2GLibertyGlobals__log
+    assert "after 3 retries" in log.call_args.args[0]
+    assert log.call_args.kwargs.get("level") == "WARNING"
+
+
+@pytest.mark.asyncio
+async def test_a_finished_run_plans_no_retry_and_resets_the_count(
+    instance, monkeypatch
+):
+    opt_in(monkeypatch, True)
+    ensure = AsyncMock(side_effect=[True, False, True])
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+    run_in = instance.hass.run_in
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+    await run_in.await_args.args[0]({})
+    await settle()
+    assert run_in.await_count == 1  # the retry finished the run
+
+    # A later failure starts counting from the first retry again.
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+    assert run_in.await_count == 2
+    assert instance._forecast_retries == 1

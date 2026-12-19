@@ -201,8 +201,12 @@ async def ensure_forecast_automations(
     log: Callable,
     *,
     switched_off: set[int],
-) -> None:
+) -> bool:
     """Give every target sensor a forecasting automation. Never raises.
+
+    Returns whether the run is unfinished: the automations could not be
+    read, a sensor's creation or switch-on failed, or a panel waits for the
+    weather station lookup. The caller can then try again later.
 
     ``switched_off`` holds the ids of the automations the app switched off
     itself; only those are switched back on, and leave the set when they are.
@@ -212,15 +216,15 @@ async def ensure_forecast_automations(
     longer exists.
     """
     if client is None or mains_asset_id is None or not targets:
-        return
+        return False
     try:
         by_sensor = await _automations_by_sensor(client, mains_asset_id)
     except InsufficientServerVersionError as e:
         log(f"No forecasting automations: {e}")
-        return
+        return False
     except Exception as e:
         log(f"Reading the forecasting automations failed: {e}", level="WARNING")
-        return
+        return True
     # Keep only the ids among the automations just read. One not among them
     # was deleted, or its sensor has an active automation besides it (which
     # wins, and forecasts the sensor already), or its sensor cannot be read:
@@ -285,6 +289,7 @@ async def ensure_forecast_automations(
         f"{f', {postponed} postponed' if postponed else ''}"
         f"{f', {failed} failed' if failed else ''}."
     )
+    return bool(failed or postponed)
 
 
 async def _create(client, target: ForecastTarget, irradiance, log: Callable) -> None:

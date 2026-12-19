@@ -27,6 +27,7 @@ from .grid_connection.grid_entity_detector import detect_grid_entities
 from .grid_connection.meter_register_detector import detect_meter_registers
 from .chargers.factory import DEFAULT_CHARGER_TYPE, create_evse_client
 from .settings_manager import SettingsManager
+from .timer_utils import TIMER_PENDING, cancel_timer_silent, set_oneshot_timer
 from .util.conversion_util import parse_to_int  # noqa: F401  re-exported for main_app
 
 
@@ -377,6 +378,21 @@ class V2GLibertyGlobals:
     # off itself (a removed panel's). Only those are switched back on; one
     # paused on the server by someone else stays paused.
     _FORECAST_SWITCHED_OFF_KEY = "forecast_automations_switched_off"
+    # A forecast run that could not finish (FlexMeasures not reachable, a
+    # refusal, the weather station lookup failed) is done again after an
+    # hour, at most this many times in a row.
+    _FORECAST_RETRY_DELAY: int = 3600
+    _FORECAST_RETRY_MAX: int = 3
+    _forecast_retry_timer: str = ""
+    _forecast_retries: int = 0
+    # FlexMeasures not reachable when the client is initialised (at start-up,
+    # say after a power cut with the router still booting): tried again after
+    # one minute, then twice as long each time, up to fifteen minutes, until
+    # it works. Not for settings the user has to correct.
+    _FM_START_RETRY_FIRST_DELAY: int = 60
+    _FM_START_RETRY_MAX_DELAY: int = 900
+    _fm_start_retry_timer: str = ""
+    _fm_start_retry_delay: int = _FM_START_RETRY_FIRST_DELAY
 
     def __init__(self, hass: Hass, notifier: Notifier, event_bus=None):
         self.hass = hass
@@ -1740,6 +1756,7 @@ class V2GLibertyGlobals:
         switched off in the next round, after the creation. Switching off
         first also means a panel removed and added again ends up switched on.
         """
+        unfinished = False
         try:
             switched_off = self.__forecast_switched_off()
             while self._forecast_switch_offs or self._forecast_automations_wanted:
@@ -1756,7 +1773,7 @@ class V2GLibertyGlobals:
                     self.__store_forecast_switched_off(switched_off)
                 if self._forecast_automations_wanted:
                     self._forecast_automations_wanted = False
-                    await ensure_forecast_automations(
+                    unfinished = await ensure_forecast_automations(
                         self.fm_client_app.client,
                         c.FM_MAINS_CONNECTION_ASSET_ID,
                         self.__forecast_targets(),
@@ -1768,6 +1785,42 @@ class V2GLibertyGlobals:
                     self.__store_forecast_switched_off(switched_off)
         finally:
             self._forecast_automations_running = False
+        await self.__plan_forecast_retry(unfinished)
+
+    async def __plan_forecast_retry(self, unfinished: bool):
+        """After a run that could not finish, plan one more an hour later, at
+        most _FORECAST_RETRY_MAX times in a row. Otherwise a failure at
+        start-up waited for the next restart."""
+        if not unfinished:
+            self._forecast_retries = 0
+            return
+        if self._forecast_retries >= self._FORECAST_RETRY_MAX:
+            self.__log(
+                f"Forecasting automations still unfinished after "
+                f"{self._FORECAST_RETRY_MAX} retries; the next try is at the "
+                f"next start of the app or the next change of the panels.",
+                level="WARNING",
+            )
+            self._forecast_retries = 0
+            return
+        self._forecast_retries += 1
+        self.__log(
+            f"Forecasting automations unfinished; trying again in an hour "
+            f"(retry {self._forecast_retries} of {self._FORECAST_RETRY_MAX})."
+        )
+        handle = self._forecast_retry_timer
+        self._forecast_retry_timer = TIMER_PENDING
+        self._forecast_retry_timer = await set_oneshot_timer(
+            self.hass,
+            handle,
+            self.__retry_forecast_automations,
+            delay=self._FORECAST_RETRY_DELAY,
+        )
+
+    async def __retry_forecast_automations(self, kwargs: dict | None = None):
+        """Timer callback for __plan_forecast_retry."""
+        self._forecast_retry_timer = ""
+        self.__ensure_forecast_automations_soon()
 
     def __forecast_switched_off(self) -> set[int]:
         """The ids of the forecasting automations the app switched off."""
@@ -2682,9 +2735,17 @@ class V2GLibertyGlobals:
 
         self.__log("completed")
 
-    async def __initialise_fm_client_settings(self):
-        # Split for future when the python lib fm_client_app is used: that needs to be re-inited
+    async def __initialise_fm_client_settings(self) -> bool:
+        """Read the FlexMeasures settings, connect and read the sensors.
+
+        Returns whether the client is ready. When FlexMeasures cannot be
+        reached, it is tried again on a timer; without that, the sensor ids
+        stayed 0 and every schedule request failed until a restart."""
         self.__log("called")
+        # A save of the settings, or the retry itself, replaces a retry that
+        # is still waiting. Taken before the first await.
+        handle, self._fm_start_retry_timer = self._fm_start_retry_timer, ""
+        await cancel_timer_silent(self.hass, handle)
 
         is_initialised = await self.__process_setting(
             setting_object=self.SCHEDULE_SETTINGS_INITIALISED
@@ -2693,7 +2754,7 @@ class V2GLibertyGlobals:
             self.hass.log(
                 "Historical import: skipping, FM client settings not yet configured."
             )
-            return
+            return False
 
         c.FM_ACCOUNT_USERNAME = await self.__process_setting(
             setting_object=self.SETTING_FM_ACCOUNT_USERNAME,
@@ -2715,16 +2776,40 @@ class V2GLibertyGlobals:
             setting_object=self.SETTING_FM_ASSET
         )
 
-        init_result = await self.fm_client_app.initialise_and_test_fm_client()
+        try:
+            init_result = await self.fm_client_app.initialise_and_test_fm_client()
+        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            # Not foreseen: treated as not reachable, so it is tried again
+            # and the start-up of the app goes on.
+            init_result = f"{type(e).__name__}: {e}"
         if init_result != "Successfully connected":
-            self.__log(
-                f"FlexMeasures client initialisation failed: {init_result}",
-                level="WARNING",
-            )
             await self.fm_client_app.set_fm_connection_status(
                 connected=False, error_message=str(init_result)
             )
-            return
+            if isinstance(init_result, Exception):
+                # A refused login or a malformed setting: trying again does
+                # not help. Saving corrected settings initialises again. A
+                # server that does not answer (a str result) may be back
+                # later, so that is tried again.
+                self.__log(
+                    f"FlexMeasures client initialisation failed: {init_result}",
+                    level="WARNING",
+                )
+                self._fm_start_retry_delay = self._FM_START_RETRY_FIRST_DELAY
+                return False
+            delay = self._fm_start_retry_delay
+            self.__log(
+                f"FlexMeasures client initialisation failed: {init_result}. "
+                f"Trying again in {delay} s.",
+                level="WARNING",
+            )
+            self._fm_start_retry_delay = min(2 * delay, self._FM_START_RETRY_MAX_DELAY)
+            self._fm_start_retry_timer = TIMER_PENDING
+            self._fm_start_retry_timer = await set_oneshot_timer(
+                self.hass, None, self.__retry_fm_client_settings, delay=delay
+            )
+            return False
+        self._fm_start_retry_delay = self._FM_START_RETRY_FIRST_DELAY
         sensors = await self.fm_client_app.get_fm_sensors_by_asset_name(c.FM_ASSET_NAME)
         await self.__process_fm_sensors(sensors)
         await self.__set_fm_optimisation_context()
@@ -2738,6 +2823,15 @@ class V2GLibertyGlobals:
         asyncio.ensure_future(self.__provision_grid_assets_best_effort())
 
         self.__log("completed")
+        return True
+
+    async def __retry_fm_client_settings(self, kwargs: dict | None = None):
+        """Timer callback: initialise the FlexMeasures client again, and on
+        success ask for a schedule now instead of at the next 15-minute
+        check."""
+        if await self.__initialise_fm_client_settings():
+            self.__log("FlexMeasures client initialised on a retry.")
+            await self.v2g_main_app.set_next_action(v2g_args="fm_client_initialised")
 
     def __set_fm_user_id(self, user_id: int):
         """Persist the FM user_id and reset account-derived values if it changed.

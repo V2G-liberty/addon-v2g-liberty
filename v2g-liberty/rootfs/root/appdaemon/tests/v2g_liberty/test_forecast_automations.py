@@ -492,3 +492,48 @@ def test_names_and_minutes():
     assert cron_for(583) == "43 * * * *"
     assert cron_for(584) == "44 * * * *"
     assert cron_for(60) == "0 * * * *"
+
+
+def _unreadable(client):
+    client.list_error = ValueError("Request failed with status code 500")
+
+
+def _one_refused(client):
+    client.fail_on_sensor = 584
+
+
+def _no_station(client):
+    client.lookup_error = TimeoutError("no answer")
+
+
+def _no_automations_on_server(client):
+    client.list_error = InsufficientServerVersionError("server of 1.1.0 or above")
+
+
+@pytest.mark.parametrize(
+    "setup, unfinished",
+    [
+        (lambda client: None, False),
+        (_unreadable, True),
+        (_one_refused, True),
+        (_no_station, True),
+        (_no_automations_on_server, False),
+    ],
+    ids=["all-made", "read-fails", "one-refused", "lookup-fails", "no-automations"],
+)
+@pytest.mark.asyncio
+async def test_the_run_says_whether_it_is_unfinished(setup, unfinished):
+    """The caller tries an unfinished run again later; a server that has no
+    automations will not get them by trying again."""
+    client = FakeClient()
+    setup(client)
+    result = await ensure_forecast_automations(
+        client,
+        MAINS,
+        house(583, 584) + [panel(179, 512, "SolarEdge (set 2)")],
+        *HOME,
+        Mock(),
+        switched_off=set(),
+    )
+
+    assert result is unfinished
