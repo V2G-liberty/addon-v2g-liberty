@@ -23,6 +23,8 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: Detecting the charger's phase tested at full power and could overload a phase (#579)
 - 🪲 BUG: Phase detection's discharge check passed on the charge test, and kW meters failed (#580)
 - 🪲 BUG: Setting up a CalDAV calendar wrote its password to the log (#585)
+- 🪲 BUG: A calendar item without an end time, or a missing calendar, stopped V2G Liberty (#586)
+- 🪲 BUG: A CalDAV server that stopped answering could freeze V2G Liberty (#586)
 
 ### Changed
 
