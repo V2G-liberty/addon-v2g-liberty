@@ -56,6 +56,8 @@ def v2g(monkeypatch):
     hass = AsyncMock()
     hass.log = MagicMock()
     app = V2Gliberty(hass=hass, event_bus=MagicMock(), notifier=AsyncMock())
+    # As it is: not async.
+    app.notifier.clear_notification = MagicMock()
 
     app.mode = "Automatic"
     hass.get_state = AsyncMock(side_effect=lambda *a, **k: app.mode)
@@ -502,3 +504,39 @@ async def test_disconnecting_the_charger_from_the_ui_clears_it(stalled):
         await stalled._V2Gliberty__disconnect_charger()
 
     assert "boost_not_running" in _cleared(stalled)
+
+
+@pytest.mark.asyncio
+async def test_a_boost_ended_while_it_is_sent_again_tells_nothing(stalled):
+    """A Stop or a disconnect while the boost is sent again ends it; "keeps
+    trying" is then no longer true."""
+    await _look(stalled, 0)
+    await _look(stalled, 5)
+
+    async def stop_meanwhile(*_args, **_kwargs):
+        stalled.in_boost_to_reach_min_soc = False
+
+    stalled.evse_client_app.start_charge_with_power = AsyncMock(
+        side_effect=stop_meanwhile
+    )
+    await _look(stalled, 10)
+
+    assert "boost_not_running" not in _told(stalled)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("in_boost", "cleared"),
+    [(False, ["boost_not_running"]), (True, [])],
+    ids=["restart", "settings save during a boost"],
+)
+async def test_the_kick_off_clears_a_notification_left_from_before(
+    v2g, in_boost, cleared
+):
+    """After a restart no boost runs, so the notification is left over. A
+    settings save during a boost kicks off too; then it may still be true."""
+    v2g.notifier.clear_notification = MagicMock()
+    v2g.in_boost_to_reach_min_soc = in_boost
+    with patch.object(v2g, "set_next_action", AsyncMock()):
+        await v2g.kick_off_v2g_liberty(v2g_args="initialise")
+    assert _cleared(v2g) == cleared

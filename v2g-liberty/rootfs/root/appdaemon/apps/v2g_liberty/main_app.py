@@ -286,6 +286,12 @@ class V2Gliberty:
             # on the next change instead of staying silent.
             self.has_kicked_off = True
 
+        if not self.in_boost_to_reach_min_soc:
+            # After a restart no boost runs, so a notification that it does
+            # not start is left over from before. A settings save during a
+            # boost also kicks off; then the notification may still be true.
+            self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
+
         await self.hass.set_state(
             entity_id="sensor.optimisation_mode", state=c.OPTIMISATION_MODE
         )
@@ -472,7 +478,13 @@ class V2Gliberty:
                     {"charge_power": 0, "source": "boost to min SoC not running"}
                 )
                 await self.__start_max_charge_now()
-                if resends == self.BOOST_RESENDS_BEFORE_TELLING:
+                # Only while the boost still stands: a Stop or a disconnect
+                # during the awaits ended it, and "keeps trying" is then no
+                # longer true.
+                if (
+                    resends == self.BOOST_RESENDS_BEFORE_TELLING
+                    and self.in_boost_to_reach_min_soc
+                ):
                     await self.__notify_boost_not_running(soc)
                 return
 
@@ -1523,6 +1535,29 @@ class V2Gliberty:
         old_state = old.get("state", None)
         self.__log(f"Charge mode has changed from '{old_state}' to '{new_state}'")
 
+        # The driver first, before any await: when the user switches modes in
+        # quick succession, each handler then reaches the driver in the order
+        # of the switches, and the driver's last call wins. A Stop handler that
+        # first waited for its timers to be cancelled was overtaken by the
+        # Automatic handler after it, and left the driver inactive under
+        # Automatic.
+        if old_state != "Stop" and new_state == "Stop":
+            self.__log(
+                "Stop charging (if in action) and give control based on charge_mode = Stop"
+            )
+            self.in_boost_to_reach_min_soc = False
+            # Nothing outstanding for the fuse guard to re-apply on Stop.
+            self.requested_power_w = None
+            self.last_sent_power_w = None
+            await self.evse_client_app.set_inactive()
+        elif old_state == "Stop" and new_state != "Stop":
+            # Leaving Stop also ends a Stop this app forced for an unusable
+            # charger (set_active cancels the recovery probe). Forget it, or the
+            # next problem would be ignored, or restore the mode from this one.
+            self.charger_problem_is_handled = False
+            self.charge_mode_before_charger_problem = None
+            await self.evse_client_app.set_active()
+
         await self.__clear_all_soc_chart_lines()
 
         if old_state == "Automatic":
@@ -1553,28 +1588,11 @@ class V2Gliberty:
             )
 
         if old_state != "Stop" and new_state == "Stop":
-            # New mode "Stop" is handled by set_next_action
-            self.__log(
-                "Stop charging (if in action) and give control based on charge_mode = Stop"
-            )
-            self.in_boost_to_reach_min_soc = False
-            # Nothing outstanding for the fuse guard to re-apply on Stop.
-            self.requested_power_w = None
-            self.last_sent_power_w = None
-            await self.evse_client_app.set_inactive()
             # For monitoring
             await self.hass.set_state(
                 "sensor.current_scheduled_charging_power",
                 state="unavailable",
             )
-
-        if old_state == "Stop" and new_state != "Stop":
-            # Leaving Stop also ends a Stop this app forced for an unusable
-            # charger (set_active cancels the recovery probe). Forget it, or the
-            # next problem would be ignored, or restore the mode from this one.
-            self.charger_problem_is_handled = False
-            self.charge_mode_before_charger_problem = None
-            await self.evse_client_app.set_active()
 
         await self.set_next_action(v2g_args="__handle_charge_mode_change")
         return

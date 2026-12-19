@@ -27,6 +27,7 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: A CalDAV server that stopped answering could freeze V2G Liberty (#586)
 - 🪲 BUG: FlexMeasures not reachable at start-up meant no schedules until a restart (#587)
 - 🪲 BUG: No reminder when the generic Dutch contract had a markup of 0 (#589)
+- 🪲 BUG: Stop and Automatic in quick succession could leave the charger in the wrong mode (#592)
 
 ### Changed
 
