@@ -868,7 +868,8 @@ async def test_with_the_opt_in_a_refusal_drops_the_opt_in_before_the_series(
 ):
     """A server of 1.2.0 or newer takes the series; a refusal there is the
     opt-in's first. Only when the request without it is refused too do the
-    sensors take the place of the series."""
+    sensors take the place of the series. Then the opt-in may not have been
+    the cause, so it stays on."""
     _with_the_house(monkeypatch)
     monkeypatch.setattr(c, "FM_OPTIMISATION_CONTEXT", dict(PRICE_CONTEXT))
     fm.client.get_sensor_data = AsyncMock(return_value={"values": [10.0]})
@@ -881,6 +882,8 @@ async def test_with_the_opt_in_a_refusal_drops_the_opt_in_before_the_series(
     assert [_carries_the_opt_in(call) for call in calls] == [True, False, False]
     prices = [call.kwargs["flex_context"]["consumption-price"] for call in calls]
     assert [isinstance(price, list) for price in prices] == [True, True, False]
+    with patch("apps.v2g_liberty.fm_client.get_local_now", return_value=TEST_NOW):
+        assert fm_module.reaction_opt_in_on() is True
 
 
 @pytest.mark.asyncio

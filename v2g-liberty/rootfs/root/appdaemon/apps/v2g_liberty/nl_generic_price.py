@@ -21,6 +21,15 @@ on over midnight without a jump; only the price of feeding in drops to bare,
 as feeding in on 31 December still counts in the netting over 2026. The chart
 and the local price log show the same prices, so they show what FlexMeasures
 plans with.
+
+Until 1 January the price of feeding in is an approximation, chosen on
+purpose: a kWh fed in earns what a kWh taken costs only while the household
+takes more from the grid over the year than it feeds in, and only without a
+fee per kWh fed in. A household that feeds in more over the year earns just
+the supplier's feed-in tariff for each extra kWh, and many Dutch suppliers
+charged a feed-in fee in 2025 and 2026. For them discharging to the grid is
+too attractive in the plan. It is a matter of weeks, and closer than the
+bare price; from 1 January feeding in is bare and the question is gone.
 """
 
 from datetime import UTC, datetime, timedelta

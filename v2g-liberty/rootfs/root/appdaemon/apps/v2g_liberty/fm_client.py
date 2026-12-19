@@ -1574,6 +1574,8 @@ class FMClient(AsyncIOEventEmitter):
         attempt = 0
         # Whether this request was refused with the opt-in and goes without it.
         without_opt_in = False
+        # Whether it then went with the price sensors instead of the series.
+        without_series = False
         while True:
             # Preferably the retry mechanism would be incorporated in the flexmeasures_client.
             # But this seems to make the system much more reliable so it is implemented here
@@ -1625,6 +1627,7 @@ class FMClient(AsyncIOEventEmitter):
                         **{k: c.FM_OPTIMISATION_CONTEXT[k] for k in price_series},
                     }
                     price_series = {}
+                    without_series = True
                     continue
                 if attempt < max_retries:
                     self.__log(
@@ -1652,7 +1655,15 @@ class FMClient(AsyncIOEventEmitter):
                     await self.wait_for_complete()
                     return
 
-        if without_opt_in:
+        if without_opt_in and without_series:
+            # Taken only without the price series as well: the opt-in may not
+            # have been the cause, so it stays on.
+            self.__log(
+                "The request was accepted only without the price series too, so "
+                "the reaction opt-in may not have been the cause: the next "
+                "request carries it again."
+            )
+        elif without_opt_in:
             # Only now is the opt-in known to be the cause: the server refused
             # the request with it and took the same request without it. Any
             # other refusal, of the state of charge say, fails both ways and
