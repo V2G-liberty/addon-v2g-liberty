@@ -2669,8 +2669,12 @@ class V2GLibertyGlobals:
             # The start-up of the whole app waits on this; a calendar that
             # fails in a way nobody foresaw must not stop it. The calendar
             # client catches what it knows; this is the last net.
+            # Late import: reservations_client imports from this module.
+            from .reservations_client import _without_credentials
+
             self.__log(
-                f"Calendar could not be initialised: {type(e).__name__}.",
+                "Calendar could not be initialised: "
+                f"{type(e).__name__}: {_without_credentials(e)}",
                 level="WARNING",
             )
             return

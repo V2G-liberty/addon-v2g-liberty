@@ -496,6 +496,16 @@ async def _read_caldav(items):
         ("DTSTART;VALUE=DATE:{day}", timedelta(hours=23, minutes=59)),
         ("DTSTART:{day}T090000Z\nDURATION:PT2H", timedelta(hours=2)),
         ("DTSTART:{day}T090000Z", timedelta(minutes=30)),
+        # A moment at local midnight is no whole day either: it must not end
+        # a minute before it starts.
+        ("DTSTART;TZID=Europe/Amsterdam:{day}T000000", timedelta(minutes=30)),
+        (
+            (
+                "DTSTART;TZID=Europe/Amsterdam:{day}T000000\n"
+                "DTEND;TZID=Europe/Amsterdam:{day}T000000"
+            ),
+            timedelta(minutes=30),
+        ),
     ],
 )
 async def test_a_caldav_item_without_dtend_is_read(

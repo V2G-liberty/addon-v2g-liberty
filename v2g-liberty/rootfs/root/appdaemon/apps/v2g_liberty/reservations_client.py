@@ -635,9 +635,11 @@ class ReservationsClient(AsyncIOEventEmitter):
         :param description:
         :return: v2g_event
         """
-        if is_all_day:
+        if is_all_day and end > start:
             # Practical solution, normally the end is 00:00 the next day.
             # By subtracting a minute the date is today and time becomes 23:59 in the UI.
+            # A moment at midnight (end equal to start) is no whole day: it
+            # would end before it starts, so it gets the minimum duration.
             end = end + dt.timedelta(minutes=-1)
         elif (end - start).total_seconds() < self.MIN_EVENT_DURATION_IN_MINUTES * 60:
             end = start + dt.timedelta(minutes=self.MIN_EVENT_DURATION_IN_MINUTES)
