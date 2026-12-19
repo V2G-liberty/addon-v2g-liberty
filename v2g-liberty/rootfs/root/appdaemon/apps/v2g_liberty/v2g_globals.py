@@ -398,6 +398,8 @@ class V2GLibertyGlobals:
     # app's initialize() still runs, and with FlexMeasures and the calendar
     # timing out that can take longer than the first wait. The next tick then
     # still comes; each try replaces the timer.
+    # The memo that asks for the markup of the generic Dutch contract.
+    _MARKUP_ZERO_MEMO_ID = "nl_generic_markup_zero"
     _FM_START_RETRY_FIRST_DELAY: int = 60
     _FM_START_RETRY_MAX_DELAY: int = 900
     _fm_start_retry_timer: str = ""
@@ -2435,6 +2437,12 @@ class V2GLibertyGlobals:
                 )
                 stored_setting_value = None
             else:
+                if has_changed:
+                    # Store the value within the limits, or the memo about
+                    # it came back at every start.
+                    self.__store_setting(
+                        entity_id=entity_id, setting_value=return_value
+                    )
                 # Write that to HA for UI and return this value to set in constants
                 await self.__write_setting_to_ha(
                     setting=setting_object,
@@ -3112,8 +3120,52 @@ class V2GLibertyGlobals:
         # For the price of taking from the grid that fm_client sends.
         c.ENERGY_PRICE_VAT = self.energy_price_vat
         c.ENERGY_PRICE_MARKUP_PER_KWH = self.energy_price_markup_per_kwh
+        self.__remind_of_a_markup_of_zero()
 
         await self.__set_fm_optimisation_context()
+
+    def __remind_of_a_markup_of_zero(self):
+        """A memo while the generic Dutch contract has a markup of 0.
+
+        The dialog of 0.9.1 filled in 0 and said it could stay 0, so many
+        users have it. From 1 January 2027 the markup and VAT make the price
+        of taking from the grid; with 0 the schedules count that energy at
+        the bare market price, while every kWh costs at least the energy tax.
+        Nothing on the dashboard shows it, so the memo stays until fixed."""
+        if self.use_vat_and_markup and not self.energy_price_markup_per_kwh:
+            self.__log(
+                "Generic Dutch contract with a markup of 0: posting a memo.",
+                level="WARNING",
+            )
+            # Dutch first: only users of a Dutch contract see this memo. The
+            # English below is for those whose Home Assistant is in English.
+            self.notifier.post_sticky_memo(
+                message=(
+                    "Je energiecontract heeft een opslag van 0. Vanaf 1 januari "
+                    "2027, als de salderingsregeling stopt, rekent V2G Liberty met "
+                    "de opslag en de btw uit wat stroom van het net je kost. Met "
+                    "een opslag van 0 rekenen je schema's met de kale marktprijs, "
+                    "en die is te laag: elke kWh kost minstens de energiebelasting."
+                    "\n\n"
+                    "Vul bij de instellingen van het energiecontract in V2G Liberty "
+                    "je opslag excl. btw in (de inkoopvergoeding van je leverancier "
+                    "plus de energiebelasting, per kWh) en de btw.\n\n"
+                    "---\n\n"
+                    "Your electricity contract has a markup of 0. From 1 January "
+                    "2027, when net metering (saldering) ends, V2G Liberty uses the "
+                    "markup and the VAT to work out what taking electricity from "
+                    "the grid costs you. With a markup of 0 your schedules count "
+                    "that at the bare market price, which is too low: every kWh "
+                    "costs at least the energy tax.\n\n"
+                    "Please enter your markup excl. VAT (your supplier's fee plus "
+                    "the energy tax, per kWh) and the VAT in the electricity "
+                    "contract settings of V2G Liberty."
+                ),
+                title="Vul de opslag van je energiecontract in",
+                memo_id=self._MARKUP_ZERO_MEMO_ID,
+            )
+        else:
+            self.notifier.dismiss_sticky_memo(self._MARKUP_ZERO_MEMO_ID)
 
     async def __set_fm_optimisation_context(self):
         is_electricity_contract_initialised = await self.__process_setting(
@@ -3181,11 +3233,15 @@ class V2GLibertyGlobals:
         max_value = setting_object.get("max", None)
         if value_type == "float":
             return_value = float(value_to_convert)
+            if not math.isfinite(return_value):
+                # nan or inf, from a hand-edited file: unreadable, like "".
+                # Clamping would have turned an inf markup into the maximum.
+                raise ValueError(f"not a finite number: {value_to_convert}")
             rv = return_value
-            if min_value:
+            if min_value is not None:
                 min_value = float(min_value)
                 rv = max(min_value, return_value)
-            if max_value:
+            if max_value is not None:
                 max_value = float(max_value)
                 # rv, not return_value: comparing the original again undid
                 # the minimum, so a value below it passed unchanged.
@@ -3197,10 +3253,10 @@ class V2GLibertyGlobals:
             # Assume int
             return_value = int(float(value_to_convert))
             rv = return_value
-            if min_value:
+            if min_value is not None:
                 min_value = int(float(min_value))
                 rv = max(min_value, return_value)
-            if max_value:
+            if max_value is not None:
                 max_value = int(float(max_value))
                 # rv, not return_value: comparing the original again undid
                 # the minimum, so a value below it passed unchanged.

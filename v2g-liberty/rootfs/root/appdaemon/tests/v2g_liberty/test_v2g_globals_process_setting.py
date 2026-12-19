@@ -118,6 +118,10 @@ def _known_number_entity(instance):
         (_MARKUP, "abc"),
         (_VAT, "inf"),  # int(float("inf")) raises OverflowError, not ValueError
         (_MARKUP, []),  # TypeError
+        # Clamping made an inf markup the maximum of 200 ct/kWh; nan passed
+        # every comparison. Both are unreadable, like "".
+        (_MARKUP, "inf"),
+        (_MARKUP, float("nan")),
     ],
 )
 @pytest.mark.asyncio
@@ -155,3 +159,26 @@ async def test_valid_stored_number_is_kept(globals_instance, log_mock):
     globals_instance.v2g_settings.store_setting.assert_not_called()
     assert not any(c.kwargs.get("level") == "WARNING" for c in log_mock.call_args_list)
     globals_instance.notifier.post_sticky_memo.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "setting, stored, expected",
+    [(_VAT, -3, 0), (_MARKUP, "-2.5", 0.0), (_MARKUP, 250, 200.0)],
+    ids=["negative-vat", "negative-markup", "markup-above-max"],
+)
+@pytest.mark.asyncio
+async def test_a_stored_value_outside_the_limits_is_clamped_and_stored(
+    globals_instance, setting, stored, expected
+):
+    """A minimum of 0 was skipped (`if min_value:`), so a negative value, as
+    the dialog of 0.9.1 accepted, passed. A clamped value was not stored, so
+    its memo came back at every start."""
+    _known_number_entity(globals_instance)
+    globals_instance.v2g_settings.get = Mock(return_value=stored)
+    entity_id = f"{setting['entity_type']}.{setting['entity_name']}"
+
+    assert await _process(globals_instance, setting) == expected
+    globals_instance.v2g_settings.store_setting.assert_called_once_with(
+        entity_id, expected
+    )
+    globals_instance.notifier.post_sticky_memo.assert_called_once()
