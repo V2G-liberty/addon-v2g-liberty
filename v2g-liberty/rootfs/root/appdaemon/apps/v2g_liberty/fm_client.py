@@ -14,7 +14,11 @@ from .log_wrapper import get_class_method_logger
 from .recourse.rules import InvalidReactionError, parse_reaction
 from .event_bus import EventBus
 from .v2g_globals import time_round, time_ceil, time_floor, get_local_now
-from .nl_generic_price import NET_METERING_END, consumption_price_segments
+from .nl_generic_price import (
+    NET_METERING_END,
+    consumption_price_segments,
+    production_price_segments,
+)
 from .time_range_util import (
     consolidate_time_ranges,
     convert_dates_to_iso_format,
@@ -320,6 +324,10 @@ class FMClient(AsyncIOEventEmitter):
         # The inflexible sensors last logged: a request logs them when they
         # differ, so without the opt-in nothing is logged at all.
         self._logged_opt_in_context: dict = {}
+        # The last prices read for the generic Dutch contract, as
+        # (first slot, resolution, prices): a request whose reading fails
+        # uses the part of them that still lies ahead.
+        self._last_good_prices: tuple[datetime, timedelta, list] | None = None
         self.__log = get_class_method_logger(module_name="fm_client")
 
         self.event_bus = event_bus
@@ -1169,10 +1177,11 @@ class FMClient(AsyncIOEventEmitter):
         the trigger and get_schedule, and on FlexMeasures 0.33+ a wait for the
         scheduling job of up to job_polling_timeout, plus the status lookup
         that may start just before that deadline. Then the retries, with a
-        one-second pause between them, and once the same attempt again
-        without the reaction opt-in, without a pause. Before all of it, for
-        the generic Dutch contract, one request for the prices. With the
-        client's defaults: 5802 s.
+        one-second pause between them, and without a pause once the same
+        attempt again without the reaction opt-in and once with the price
+        sensors instead of the price series. Before all of it, for the
+        generic Dutch contract, one request for the prices. With the
+        client's defaults: 7202 s.
 
         A request younger than this is still being worked on, so a second one
         would only duplicate it; the guard in get_new_schedule only treats a
@@ -1180,8 +1189,9 @@ class FMClient(AsyncIOEventEmitter):
         """
         one_request = self.client.request_retry_timeout
         one_attempt = 3 * one_request + self.client.job_polling_timeout + one_request
-        # The first attempt, the retries and the one without the opt-in.
-        attempts = 1 + self.SCHEDULE_MAX_RETRIES + 1
+        # The first attempt, the retries, the one without the opt-in and the
+        # one with the price sensors.
+        attempts = 1 + self.SCHEDULE_MAX_RETRIES + 2
         prices = one_request
         return int(prices + attempts * one_attempt + self.SCHEDULE_MAX_RETRIES)
 
@@ -1557,14 +1567,15 @@ class FMClient(AsyncIOEventEmitter):
                 f"{opt_in_context.get('inflexible-production', [])}; site capacity "
                 f"{opt_in_context.get('site-power-capacity')}."
             )
-        consumption_price = await self._nl_generic_consumption_price(rounded_now)
-        if consumption_price is not None:
-            flex_context["consumption-price"] = consumption_price
+        price_series = await self._nl_generic_prices(rounded_now)
+        flex_context.update(price_series)
         schedule = {}
         max_retries = self.SCHEDULE_MAX_RETRIES
         attempt = 0
         # Whether this request was refused with the opt-in and goes without it.
         without_opt_in = False
+        # Whether it then went with the price sensors instead of the series.
+        without_series = False
         while True:
             # Preferably the retry mechanism would be incorporated in the flexmeasures_client.
             # But this seems to make the system much more reliable so it is implemented here
@@ -1598,6 +1609,26 @@ class FMClient(AsyncIOEventEmitter):
                     }
                     opt_in_fields = {}
                     continue
+                if price_series and not opt_in_fields and _refused_by_the_server(e):
+                    # A server older than 1.2.0 gets no opt-in, and there the
+                    # price series are the only new fields. Not remembered:
+                    # each request tries the series again, so a server that
+                    # is upgraded gets them without a restart. Not counted as
+                    # an attempt either, as with the opt-in.
+                    self.__log(
+                        "FlexMeasures refused the schedule request with the price "
+                        f"series ({e}). Asking again at once with the price "
+                        "sensors: markup and VAT do not count in this schedule.",
+                        level="WARNING",
+                    )
+                    # A new dict, so the refused request stays as it was sent.
+                    flex_context = {
+                        **flex_context,
+                        **{k: c.FM_OPTIMISATION_CONTEXT[k] for k in price_series},
+                    }
+                    price_series = {}
+                    without_series = True
+                    continue
                 if attempt < max_retries:
                     self.__log(
                         f"trigger_and_get_schedule attempt {attempt + 1} failed, retrying. "
@@ -1624,7 +1655,15 @@ class FMClient(AsyncIOEventEmitter):
                     await self.wait_for_complete()
                     return
 
-        if without_opt_in:
+        if without_opt_in and without_series:
+            # Taken only without the price series as well: the opt-in may not
+            # have been the cause, so it stays on.
+            self.__log(
+                "The request was accepted only without the price series too, so "
+                "the reaction opt-in may not have been the cause: the next "
+                "request carries it again."
+            )
+        elif without_opt_in:
             # Only now is the opt-in known to be the cause: the server refused
             # the request with it and took the same request without it. Any
             # other refusal, of the state of charge say, fails both ways and
@@ -1679,17 +1718,24 @@ class FMClient(AsyncIOEventEmitter):
             self.__log(f"The schedule carries reaction rules: {rules!r}.")
         return rules
 
-    async def _nl_generic_consumption_price(self, start: datetime) -> list | None:
-        """The price of taking from the grid for the generic Dutch contract.
+    async def _nl_generic_prices(self, start: datetime) -> dict:
+        """The prices of the generic Dutch contract, as flex-context fields.
 
-        Fetched from the price sensor at every request, so FlexMeasures plans
+        Read from the price sensor at every request, so FlexMeasures plans
         with the prices it holds now, its forecasts included; see
-        nl_generic_price.py for how markup and VAT come in. None for every
-        other contract and in emissions mode, and when the prices cannot be
-        fetched: the flex-context then keeps the sensor, as before.
+        nl_generic_price.py for how markup and VAT come in. The price of
+        taking from the grid always goes as a series. The price of feeding
+        in goes as a series while the schedule starts before net metering
+        ends; from then on it is the bare price, which the sensor already
+        gives.
+
+        When the reading fails, the part of the last good reading that still
+        lies ahead is used. Without that: no fields, and the flex-context
+        keeps the sensors, without markup and VAT. Empty for every other
+        contract and in emissions mode.
         """
         if c.ELECTRICITY_PROVIDER != "nl_generic" or c.OPTIMISATION_MODE != "price":
-            return None
+            return {}
         resolution = timedelta(minutes=c.PRICE_RESOLUTION_MINUTES)
         first_slot = time_floor(start, resolution)
         sensor_id = c.FM_PRICE_CONSUMPTION_SENSOR_ID
@@ -1701,28 +1747,52 @@ class FMClient(AsyncIOEventEmitter):
             uom=f"c{c.CURRENCY}/kWh",
             resolution=isodate.duration_isoformat(resolution),
         )
-        segments = consumption_price_segments(
-            start=first_slot,
-            prices=(data or {}).get("values") or [],
-            resolution=resolution,
-            vat=c.ENERGY_PRICE_VAT,
-            markup=c.ENERGY_PRICE_MARKUP_PER_KWH,
-        )
-        if not segments:
+        prices = (data or {}).get("values") or []
+        read_now = any(price is not None for price in prices)
+        if read_now:
+            self._last_good_prices = (first_slot, resolution, prices)
+        else:
+            prices = self.__prices_still_ahead(first_slot, resolution)
+        args = {
+            "start": first_slot,
+            "prices": prices,
+            "resolution": resolution,
+            "vat": c.ENERGY_PRICE_VAT,
+            "markup": c.ENERGY_PRICE_MARKUP_PER_KWH,
+        }
+        consumption = consumption_price_segments(**args)
+        if not consumption:
             self.__log(
-                f"No prices from sensor {sensor_id}: the request sends the sensor "
-                "as the price of taking from the grid, without markup and VAT.",
+                f"No prices from sensor {sensor_id}, nor from an earlier reading: "
+                "the request sends the sensor as the price of taking from the grid "
+                "and of feeding in, without markup and VAT.",
                 level="WARNING",
             )
-            return None
+            return {}
+        fields = {"consumption-price": consumption}
+        feeding_in = "the sensor, bare"
+        if first_slot < NET_METERING_END:
+            fields["production-price"] = production_price_segments(**args)
+            feeding_in = f"a series, bare from {NET_METERING_END:%Y-%m-%d}"
+        source = f"sensor {sensor_id}" if read_now else "the last good reading"
         self.__log(
-            f"Price of taking from the grid: {len(segments)} slots from sensor "
-            f"{sensor_id}, first {segments[0]['value']}, last "
-            f"{segments[-1]['value']}; markup {c.ENERGY_PRICE_MARKUP_PER_KWH} "
-            f"ct/kWh and VAT {c.ENERGY_PRICE_VAT}% from "
-            f"{NET_METERING_END:%Y-%m-%d}."
+            f"Prices from {source}: {len(consumption)} slots, taking from the grid "
+            f"first {consumption[0]['value']}, last {consumption[-1]['value']}; "
+            f"feeding in as {feeding_in}; markup {c.ENERGY_PRICE_MARKUP_PER_KWH} "
+            f"ct/kWh and VAT {c.ENERGY_PRICE_VAT}%.",
+            level="INFO" if read_now else "WARNING",
         )
-        return segments
+        return fields
+
+    def __prices_still_ahead(self, first_slot: datetime, resolution: timedelta) -> list:
+        """The prices of the last good reading from first_slot on; empty when
+        there is none, or when it is of another resolution."""
+        if self._last_good_prices is None:
+            return []
+        read_from, read_resolution, prices = self._last_good_prices
+        if read_resolution != resolution or first_slot < read_from:
+            return []
+        return prices[int((first_slot - read_from) / resolution) :]
 
     async def set_fm_connection_status(self, connected: bool, error_message: str = ""):
         """Helper to set fm connection status in HA entity"""

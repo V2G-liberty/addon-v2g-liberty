@@ -79,16 +79,16 @@ def _server_takes_reaction(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_budget_comes_from_the_clients_own_limits():
-    """With the client's defaults: the price request, then 4 attempts of
-    (3 requests + job wait + one lookup): the first, two retries and the one
-    without the opt-in."""
+    """With the client's defaults: the price request, then 5 attempts of
+    (3 requests + job wait + one lookup): the first, two retries, the one
+    without the opt-in and the one with the price sensors."""
     fm = FMClient(AsyncMock(), MagicMock())
     # A real client, so a change of defaults in a future version shows up here.
     fm.client = FlexMeasuresClient(
         host="localhost:5000", email="a@b.cd", password="x", ssl=False
     )
     try:
-        assert fm._FMClient__schedule_request_budget() == 5802
+        assert fm._FMClient__schedule_request_budget() == 7202
     finally:
         await fm.client.close()
 
@@ -516,13 +516,6 @@ async def test_a_refused_opt_in_is_asked_again_at_once_without_it(
     assert not _carries_the_opt_in(fm.client.trigger_and_get_schedule.await_args)
 
 
-async def _get_at(fm, moment):
-    with patch("apps.v2g_liberty.fm_client.get_local_now", return_value=moment):
-        return await fm.get_new_schedule(
-            targets=[], current_soc_kwh=20.0, back_to_max_soc=None
-        )
-
-
 @pytest.mark.asyncio
 async def test_an_hour_after_a_refusal_the_opt_in_is_tried_again(
     fm, monkeypatch, caplog
@@ -726,8 +719,8 @@ async def test_without_solar_panels_there_is_no_inflexible_production(
     assert "inflexible-production" not in sent
 
 
-# The price of taking from the grid for the generic Dutch contract: the app
-# fetches the bare prices and sends them with markup and VAT from 2027 on.
+# The prices of the generic Dutch contract: the app fetches the bare prices and
+# sends them with markup and VAT, feeding in bare from 2027 on.
 PRICE_CONTEXT = {
     "consumption-price": {"sensor": 14},
     "production-price": {"sensor": 14},
@@ -792,11 +785,105 @@ async def test_nl_generic_sends_the_price_of_taking_from_the_grid(fm, nl_generic
 
 
 @pytest.mark.asyncio
-async def test_before_2027_nl_generic_sends_the_bare_price(fm, nl_generic):
+async def test_before_2027_both_prices_carry_markup_and_vat(fm, nl_generic):
+    """Net metering offsets a kWh fed in against a kWh taken at the full
+    price, so a kWh lost to charging and discharging costs the full price
+    too. With bare prices the plan would cycle on differences that cost the
+    user money."""
     fm.client.get_sensor_data = AsyncMock(return_value={"values": [10.0]})
     await _get(fm)
     sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
-    assert [s["value"] for s in sent["consumption-price"]] == ["100.0 EUR/MWh"]
+    # (10 + 15) x 1.21 = 30.25 ct/kWh.
+    assert [s["value"] for s in sent["consumption-price"]] == ["302.5 EUR/MWh"]
+    assert [s["value"] for s in sent["production-price"]] == ["302.5 EUR/MWh"]
+    assert c.FM_OPTIMISATION_CONTEXT == PRICE_CONTEXT
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reading_uses_what_lies_ahead_of_the_last_good_one(
+    fm, nl_generic, caplog
+):
+    """Otherwise that one schedule would plan as under net metering, at the
+    bare price."""
+    fm.client.get_sensor_data = AsyncMock(
+        return_value={"values": [10.0, 11.0, 12.0, 13.0]}
+    )
+    await _get_at(fm, datetime(2027, 1, 5, 12, 7, tzinfo=TEST_TZ))
+
+    fm.client.get_sensor_data = AsyncMock(return_value=None)
+    with caplog.at_level(logging.WARNING):
+        await _get_at(fm, datetime(2027, 1, 5, 12, 37, tzinfo=TEST_TZ))
+
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    # From the 12:30 slot on: (12 + 15) x 1.21 and (13 + 15) x 1.21.
+    assert sent["consumption-price"] == [
+        {
+            "start": "2027-01-05T12:30:00+01:00",
+            "end": "2027-01-05T12:45:00+01:00",
+            "value": "326.7 EUR/MWh",
+        },
+        {
+            "start": "2027-01-05T12:45:00+01:00",
+            "end": "2027-01-05T13:00:00+01:00",
+            "value": "338.8 EUR/MWh",
+        },
+    ]
+    assert "Prices from the last good reading: 2 slots" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_refused_price_series_is_asked_again_with_the_sensors(
+    fm, nl_generic, caplog
+):
+    """A server older than 1.2.0 gets no opt-in, and there the series are the
+    only new fields. If it refuses them, every attempt with them would fail
+    and the user would get no schedule at all."""
+    fm.client.get_sensor_data = AsyncMock(return_value={"values": [10.0]})
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        side_effect=[REFUSED, _fixture("schedule_without_reaction")]
+    )
+    with caplog.at_level(logging.WARNING):
+        assert await _get(fm) is not None
+
+    first, second = fm.client.trigger_and_get_schedule.await_args_list
+    assert isinstance(first.kwargs["flex_context"]["consumption-price"], list)
+    assert isinstance(first.kwargs["flex_context"]["production-price"], list)
+    assert second.kwargs["flex_context"]["consumption-price"] == {"sensor": 14}
+    assert second.kwargs["flex_context"]["production-price"] == {"sensor": 14}
+    fm.hass.sleep.assert_not_awaited()
+    assert "refused the schedule request with the price series" in caplog.text
+
+    # Not remembered: the next request tries the series again.
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        return_value=_fixture("schedule_without_reaction")
+    )
+    await _get(fm)
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    assert isinstance(sent["consumption-price"], list)
+
+
+@pytest.mark.asyncio
+async def test_with_the_opt_in_a_refusal_drops_the_opt_in_before_the_series(
+    fm, nl_generic, monkeypatch
+):
+    """A server of 1.2.0 or newer takes the series; a refusal there is the
+    opt-in's first. Only when the request without it is refused too do the
+    sensors take the place of the series. Then the opt-in may not have been
+    the cause, so it stays on."""
+    _with_the_house(monkeypatch)
+    monkeypatch.setattr(c, "FM_OPTIMISATION_CONTEXT", dict(PRICE_CONTEXT))
+    fm.client.get_sensor_data = AsyncMock(return_value={"values": [10.0]})
+    fm.client.trigger_and_get_schedule = AsyncMock(
+        side_effect=[REFUSED, REFUSED, _fixture("schedule_without_reaction")]
+    )
+    assert await _get(fm) is not None
+
+    calls = fm.client.trigger_and_get_schedule.await_args_list
+    assert [_carries_the_opt_in(call) for call in calls] == [True, False, False]
+    prices = [call.kwargs["flex_context"]["consumption-price"] for call in calls]
+    assert [isinstance(price, list) for price in prices] == [True, True, False]
+    with patch("apps.v2g_liberty.fm_client.get_local_now", return_value=TEST_NOW):
+        assert fm_module.reaction_opt_in_on() is True
 
 
 @pytest.mark.asyncio
@@ -834,6 +921,7 @@ async def test_without_prices_nl_generic_keeps_the_sensor(
     assert schedule is not None
     sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
     assert sent["consumption-price"] == {"sensor": 14}
+    assert sent["production-price"] == {"sensor": 14}
     assert "No prices from sensor 14" in caplog.text
 
 

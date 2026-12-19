@@ -58,3 +58,16 @@ async def test_otherwise_the_memo_is_taken_away(instance, provider, markup):
 
     instance.notifier.post_sticky_memo.assert_not_called()
     instance.notifier.dismiss_sticky_memo.assert_called_once_with(MEMO_ID)
+
+
+@pytest.mark.asyncio
+async def test_the_stored_markup_and_vat_reach_the_schedule_request(
+    instance, monkeypatch
+):
+    """The two lines that hand markup and VAT to fm_client: without them every
+    request would go at the bare price, and nothing would look wrong."""
+    monkeypatch.setattr(c, "ENERGY_PRICE_VAT", 0, raising=False)
+    monkeypatch.setattr(c, "ENERGY_PRICE_MARKUP_PER_KWH", 0, raising=False)
+    await load_contract(instance, "nl_generic", vat=21, markup=15.5)
+    assert c.ENERGY_PRICE_VAT == 21
+    assert c.ENERGY_PRICE_MARKUP_PER_KWH == 15.5
