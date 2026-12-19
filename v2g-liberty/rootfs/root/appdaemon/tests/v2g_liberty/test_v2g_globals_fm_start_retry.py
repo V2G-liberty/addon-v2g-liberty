@@ -23,7 +23,7 @@ def instance(monkeypatch):
     obj = object.__new__(V2GLibertyGlobals)
     setattr(obj, P + "log", Mock())
     obj.hass = AsyncMock()
-    obj.hass.run_in.return_value = "retry-timer"
+    obj.hass.run_every.return_value = "retry-timer"
     obj.hass.timer_running.return_value = True
     obj.fm_client_app = MagicMock()
     obj.fm_client_app.initialise_and_test_fm_client = AsyncMock(
@@ -58,14 +58,14 @@ async def test_a_start_without_flexmeasures_is_tried_again(instance):
     assert await initialise(instance) is False
 
     getattr(instance, P + "process_fm_sensors").assert_not_awaited()
-    assert instance.hass.run_in.await_args.kwargs["delay"] == 60
+    assert instance.hass.run_every.await_args.args[1:] == ("now", 60)
     assert "Trying again in 60 s" in warnings(instance)[-1]
 
     # FlexMeasures is back when the timer fires.
     instance.fm_client_app.initialise_and_test_fm_client.return_value = (
         "Successfully connected"
     )
-    retry = instance.hass.run_in.await_args.args[0]
+    retry = instance.hass.run_every.await_args.args[0]
     await retry({})
 
     getattr(instance, P + "process_fm_sensors").assert_awaited_once()
@@ -73,7 +73,19 @@ async def test_a_start_without_flexmeasures_is_tried_again(instance):
     instance.v2g_main_app.set_next_action.assert_awaited_once_with(
         v2g_args="fm_client_initialised"
     )
-    assert instance.hass.run_in.await_count == 1
+    assert instance.hass.run_every.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_discarded_first_try_is_caught_by_the_next_tick(instance):
+    """AppDaemon discards timer callbacks that fire while initialize() still
+    runs. A one-shot retry lost that way left the app as before the fix, so
+    the retry timer recurs until a try replaces it."""
+    await initialise(instance)
+
+    instance.hass.run_in.assert_not_awaited()
+    # First tick after the wait, then again every wait.
+    assert instance.hass.run_every.await_args.args[1:] == ("now", 60)
 
 
 @pytest.mark.asyncio
@@ -81,7 +93,7 @@ async def test_the_wait_doubles_up_to_fifteen_minutes(instance):
     delays = []
     for _ in range(6):
         await initialise(instance)
-        delays.append(instance.hass.run_in.await_args.kwargs["delay"])
+        delays.append(instance.hass.run_every.await_args.args[2])
 
     assert delays == [60, 120, 240, 480, 900, 900]
 
@@ -99,7 +111,7 @@ async def test_the_wait_starts_again_after_a_success(instance):
     )
     await initialise(instance)
 
-    assert instance.hass.run_in.await_args.kwargs["delay"] == 60
+    assert instance.hass.run_every.await_args.args[2] == 60
 
 
 @pytest.mark.asyncio
@@ -112,7 +124,7 @@ async def test_wrong_credentials_are_not_tried_again(instance):
 
     assert await initialise(instance) is False
 
-    instance.hass.run_in.assert_not_awaited()
+    instance.hass.run_every.assert_not_awaited()
     instance.fm_client_app.set_fm_connection_status.assert_awaited_once()
 
 
@@ -124,7 +136,7 @@ async def test_an_unforeseen_error_does_not_stop_the_start(instance):
 
     assert await initialise(instance) is False
 
-    assert instance.hass.run_in.await_args.kwargs["delay"] == 60
+    assert instance.hass.run_every.await_args.args[2] == 60
     assert "RuntimeError: boom" in warnings(instance)[-1]
 
 

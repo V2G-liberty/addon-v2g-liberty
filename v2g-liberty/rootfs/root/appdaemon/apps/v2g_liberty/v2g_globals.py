@@ -27,7 +27,12 @@ from .grid_connection.grid_entity_detector import detect_grid_entities
 from .grid_connection.meter_register_detector import detect_meter_registers
 from .chargers.factory import DEFAULT_CHARGER_TYPE, create_evse_client
 from .settings_manager import SettingsManager
-from .timer_utils import TIMER_PENDING, cancel_timer_silent, set_oneshot_timer
+from .timer_utils import (
+    TIMER_PENDING,
+    cancel_timer_silent,
+    set_oneshot_timer,
+    set_recurring_timer,
+)
 from .util.conversion_util import parse_to_int  # noqa: F401  re-exported for main_app
 
 
@@ -388,7 +393,11 @@ class V2GLibertyGlobals:
     # FlexMeasures not reachable when the client is initialised (at start-up,
     # say after a power cut with the router still booting): tried again after
     # one minute, then twice as long each time, up to fifteen minutes, until
-    # it works. Not for settings the user has to correct.
+    # it works. Not for settings the user has to correct. A recurring timer,
+    # not a one-shot: AppDaemon discards timer callbacks that fire while the
+    # app's initialize() still runs, and with FlexMeasures and the calendar
+    # timing out that can take longer than the first wait. The next tick then
+    # still comes; each try replaces the timer.
     _FM_START_RETRY_FIRST_DELAY: int = 60
     _FM_START_RETRY_MAX_DELAY: int = 900
     _fm_start_retry_timer: str = ""
@@ -2804,9 +2813,16 @@ class V2GLibertyGlobals:
                 level="WARNING",
             )
             self._fm_start_retry_delay = min(2 * delay, self._FM_START_RETRY_MAX_DELAY)
+            handle = self._fm_start_retry_timer
             self._fm_start_retry_timer = TIMER_PENDING
-            self._fm_start_retry_timer = await set_oneshot_timer(
-                self.hass, None, self.__retry_fm_client_settings, delay=delay
+            self._fm_start_retry_timer = await set_recurring_timer(
+                self.hass,
+                handle,
+                self.__retry_fm_client_settings,
+                # "now": the first tick after one interval. AppDaemon adds
+                # an offset in "now+N" to the interval, not to now.
+                start="now",
+                interval=delay,
             )
             return False
         self._fm_start_retry_delay = self._FM_START_RETRY_FIRST_DELAY
