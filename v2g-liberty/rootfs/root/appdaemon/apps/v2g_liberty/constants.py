@@ -89,7 +89,7 @@ CURRENCY: str = "EUR"
 PRICE_RESOLUTION_MINUTES: int = 15  # For some ELECTRICITY_PROVIDER-s this can be 30
 # Only for ELECTRICITY_PROVIDER nl_generic, 0 for the others: the VAT in percent
 # and the markup in ct/kWh (energy tax included) the user entered. The app adds
-# them to the price of taking from the grid, see nl_generic_price.py.
+# them to the prices it sends FlexMeasures, see nl_generic_price.py.
 ENERGY_PRICE_VAT: int = 0
 ENERGY_PRICE_MARKUP_PER_KWH: float = 0
 

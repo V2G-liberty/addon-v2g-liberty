@@ -1,7 +1,9 @@
-"""The price of taking from the grid for the generic Dutch contract.
+"""The prices of the generic Dutch contract.
 
-Before 1 January 2027 it is the bare day-ahead price; from then on markup and
-VAT come on top. The segments go to FlexMeasures as a time series.
+Taking from the grid costs the day-ahead price with markup and VAT, before 1
+January 2027 and after. Feeding in earns the same until then, as net metering
+offsets it against taking; from then on it earns the bare price. The segments
+go to FlexMeasures as time series.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -11,6 +13,7 @@ from zoneinfo import ZoneInfo
 from apps.v2g_liberty.nl_generic_price import (
     NET_METERING_END,
     consumption_price_segments,
+    production_price_segments,
 )
 
 NL = ZoneInfo("Europe/Amsterdam")
@@ -26,7 +29,8 @@ def test_net_metering_ends_at_midnight_dutch_time():
     assert NET_METERING_END.astimezone(UTC) == datetime(2026, 12, 31, 23, tzinfo=UTC)
 
 
-def test_before_the_end_of_net_metering_the_bare_price_is_sent():
+def test_before_the_end_of_net_metering_markup_and_vat_count_too():
+    # (10 + 15) x 1.21 = 30.25 ct/kWh; (12.5 + 15) x 1.21 = 33.275 ct/kWh.
     segments = consumption_price_segments(
         start=datetime(2026, 12, 10, 14, 0, tzinfo=NL),
         prices=[10.0, 12.5],
@@ -38,12 +42,12 @@ def test_before_the_end_of_net_metering_the_bare_price_is_sent():
         {
             "start": "2026-12-10T14:00:00+01:00",
             "end": "2026-12-10T14:15:00+01:00",
-            "value": "100.0 EUR/MWh",
+            "value": "302.5 EUR/MWh",
         },
         {
             "start": "2026-12-10T14:15:00+01:00",
             "end": "2026-12-10T14:30:00+01:00",
-            "value": "125.0 EUR/MWh",
+            "value": "332.75 EUR/MWh",
         },
     ]
 
@@ -60,19 +64,36 @@ def test_from_the_end_of_net_metering_markup_and_vat_come_on_top():
     assert _values(segments) == ["302.5 EUR/MWh"]
 
 
-def test_a_series_across_new_year_switches_at_midnight():
-    segments = consumption_price_segments(
-        start=datetime(2026, 12, 31, 23, 45, tzinfo=NL),
-        prices=[10.0, 10.0],
+def test_across_new_year_only_the_price_of_feeding_in_drops_to_bare():
+    """Taking from the grid runs on without a jump, so the plan has no reason
+    to buy before midnight what the car needs after it."""
+    args = {
+        "start": datetime(2026, 12, 31, 23, 45, tzinfo=NL),
+        "prices": [10.0, 10.0],
+        "resolution": QUARTER,
+        "vat": 21,
+        "markup": 15.0,
+    }
+    consumption = consumption_price_segments(**args)
+    production = production_price_segments(**args)
+    for segments in (consumption, production):
+        assert [s["start"] for s in segments] == [
+            "2026-12-31T23:45:00+01:00",
+            "2027-01-01T00:00:00+01:00",
+        ]
+    assert _values(consumption) == ["302.5 EUR/MWh", "302.5 EUR/MWh"]
+    assert _values(production) == ["302.5 EUR/MWh", "100.0 EUR/MWh"]
+
+
+def test_after_new_year_feeding_in_earns_the_bare_price():
+    segments = production_price_segments(
+        start=datetime(2027, 1, 2, 12, 0, tzinfo=NL),
+        prices=[10.0, -5.0],
         resolution=QUARTER,
         vat=21,
         markup=15.0,
     )
-    assert [s["start"] for s in segments] == [
-        "2026-12-31T23:45:00+01:00",
-        "2027-01-01T00:00:00+01:00",
-    ]
-    assert _values(segments) == ["100.0 EUR/MWh", "302.5 EUR/MWh"]
+    assert _values(segments) == ["100.0 EUR/MWh", "-50.0 EUR/MWh"]
 
 
 def test_a_negative_price_gets_markup_and_vat_too():
@@ -125,23 +146,23 @@ def test_an_unknown_price_repeats_the_last_known_one():
         "2026-12-10T15:00:00+01:00",
     ]
     assert _values(segments) == [
-        "100.0 EUR/MWh",
-        "100.0 EUR/MWh",
-        "120.0 EUR/MWh",
-        "120.0 EUR/MWh",
+        "302.5 EUR/MWh",
+        "302.5 EUR/MWh",
+        "326.7 EUR/MWh",
+        "326.7 EUR/MWh",
     ]
 
 
-def test_a_repeated_price_gets_markup_and_vat_after_new_year():
-    # The price carried over midnight is bare; markup and VAT come on top.
-    segments = consumption_price_segments(
+def test_a_price_carried_over_midnight_is_bare_for_feeding_in():
+    # The bare price is carried over, and each slot then gets its own rule.
+    segments = production_price_segments(
         start=datetime(2026, 12, 31, 23, 45, tzinfo=NL),
         prices=[10.0, None],
         resolution=QUARTER,
         vat=21,
         markup=15.0,
     )
-    assert _values(segments) == ["100.0 EUR/MWh", "302.5 EUR/MWh"]
+    assert _values(segments) == ["302.5 EUR/MWh", "100.0 EUR/MWh"]
 
 
 def test_no_known_prices_give_no_segments():
