@@ -36,6 +36,7 @@
 - 🪲 BUG: A calendar item without an end time, or a missing calendar, stopped V2G Liberty (#586)
 - 🪲 BUG: A CalDAV server that stopped answering could freeze V2G Liberty (#586)
 - 🪲 BUG: FlexMeasures not reachable at start-up meant no schedules until a restart (#587)
+- 🪲 BUG: No reminder when the generic Dutch contract had a markup of 0 (#589)
 
 ### Changed
 
