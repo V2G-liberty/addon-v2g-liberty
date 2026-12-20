@@ -254,12 +254,11 @@ async def test_the_drivers_own_start_still_goes_out_while_inactive(real_writes):
 
 
 @pytest.mark.asyncio
-async def test_the_quasar_forgets_its_setpoint_at_a_stop(charger):
+async def test_the_driver_forgets_its_setpoint_at_a_stop(charger):
     """A set_active that takes over before the 0 W goes out must still get
-    its setpoint written: the Quasar would otherwise resume with a 'start'
-    only, skipping a setpoint it believes it holds."""
-    if not isinstance(charger, WallboxQuasar1Client):
-        pytest.skip("the EVtec's stop writes the setpoint 0 itself")
+    its setpoint written: the driver would otherwise skip a setpoint it
+    believes the charger holds (the Quasar resuming with a 'start' only, the
+    EVtec after a stop whose write of 0 W failed)."""
     charger.requested_charge_power = 3900
     release = _hold_at(charger, "action:stop")
     stopping = asyncio.ensure_future(charger.set_inactive())
@@ -267,3 +266,14 @@ async def test_the_quasar_forgets_its_setpoint_at_a_stop(charger):
     assert charger.requested_charge_power is None
     release.set()
     await stopping
+
+
+@pytest.mark.asyncio
+async def test_a_power_report_after_a_stop_is_no_deviation(charger):
+    """Between the stop and the next setpoint that lands, nothing is
+    requested: a power report then has nothing to deviate from, and must not
+    trip over the forgotten setpoint."""
+    charger.requested_charge_power = None
+    charger._is_power_deviating = False
+    await charger._handle_charge_power_change(new_power=4400)
+    assert charger._is_power_deviating is False

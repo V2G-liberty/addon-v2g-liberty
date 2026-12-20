@@ -1587,7 +1587,12 @@ class V2Gliberty:
                 }
             )
 
-        if old_state != "Stop" and new_state == "Stop":
+        if (
+            old_state != "Stop"
+            and new_state == "Stop"
+            # A switch back made meanwhile has had its say already.
+            and await self.hass.get_state("input_select.charge_mode") == "Stop"
+        ):
             # For monitoring
             await self.hass.set_state(
                 "sensor.current_scheduled_charging_power",

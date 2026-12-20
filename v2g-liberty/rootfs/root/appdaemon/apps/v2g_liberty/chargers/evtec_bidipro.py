@@ -468,6 +468,10 @@ class EVtecBiDiProClient(BidirectionalEVSE):
         # that landed meanwhile can take over: the rest of this stop must
         # not land behind its commands.
         self._am_i_active = False
+        # Forgotten before the awaits, as in the Quasar driver: the first
+        # command after this stop writes its setpoint, also when the stop's
+        # write of 0 W fails or a set_active takes over meanwhile.
+        self.requested_charge_power = None
         await self._set_charger_action("stop", reason="set_inactive")
         if self._am_i_active:
             return

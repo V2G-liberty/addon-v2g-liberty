@@ -100,7 +100,9 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     hass = None  # the AppDaemon handle; each driver sets its own
     event_bus: EventBus = None
     _am_i_active: bool = None  # whether the app is driving the charger
-    requested_charge_power: int = 0
+    # None after a stop (Quasar and EVtec), until the next setpoint lands: the
+    # first command after it is then written, never skipped as already set.
+    requested_charge_power: int | None = 0
     # A setpoint whose write failed, written again on every base poll until
     # it lands, a newer request replaces it or the car is gone.
     _failed_setpoint: int | None = None
@@ -260,7 +262,9 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
             self._log(f"Charge power is not a number: '{new_power}', treating as 0W.")
             new_power = 0
         self.event_bus.emit_event("charge_power_change", new_power=new_power)
-        is_deviating = abs(new_power - self.requested_charge_power) > 500
+        requested = self.requested_charge_power
+        # Nothing requested since a stop: nothing to deviate from.
+        is_deviating = requested is not None and abs(new_power - requested) > 500
         if is_deviating and not self._is_power_deviating:
             self._log(
                 f"Actual charge power ({new_power}W) deviates > 500W from "
