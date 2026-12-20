@@ -443,7 +443,16 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             )
             return
 
+        # A set_inactive that lands during an await here must have the last
+        # word: checked again after each await that precedes a write, and the
+        # 'start' and the setpoint check it themselves just before they go
+        # out. Otherwise they would land behind its stop, and the charger
+        # would be left under "user" control with a 'start' and a setpoint.
+        if not self._am_i_active:
+            return
         await self._set_charger_control("take")
+        if not self._am_i_active:
+            return
         if charge_power == 0:
             await self._set_charger_action(
                 action="stop",
@@ -453,11 +462,13 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             await self._set_charger_action(
                 action="start",
                 reason=f"called from {source} with {charge_power=}",
+                only_while_active=True,
             )
 
         await self._set_charge_power(
             charge_power=charge_power,
             source=f"{source} => start_charge_with_power",
+            only_while_active=True,
         )
 
     async def set_inactive(self):
@@ -474,6 +485,10 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         # that landed meanwhile can take over: the rest of this stop must
         # not land behind its commands.
         self._am_i_active = False
+        # Forgotten before the awaits: the first command after this stop
+        # writes its setpoint, also when a set_active takes over before the
+        # 0 W below goes out.
+        self.requested_charge_power = None
         await self._set_charger_action("stop", reason="set_inactive")
         if self._am_i_active:
             return
@@ -719,7 +734,9 @@ class WallboxQuasar1Client(BidirectionalEVSE):
     #                    PRIVATE FUNCTIONAL METHODS                      #
     ######################################################################
 
-    async def _set_charger_action(self, action: str, reason: str = ""):
+    async def _set_charger_action(
+        self, action: str, reason: str = "", only_while_active: bool = False
+    ):
         """Set action to start/stop charging the charger.
            To be called from both this module and v2g-liberty.
            Restart is not implemented.
@@ -727,6 +744,9 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         Args:
             action (str): Action to perform on the charger. One of 'start', 'stop'
             reason (str), optional: for debugging
+            only_while_active (bool), optional: a 'start' is not written when
+                the driver was made inactive while it waited, see
+                start_charge_with_power.
 
         Raises:
             ValueError: If another action than 'start' or 'stop' is sent.
@@ -752,6 +772,12 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             is_running = await self._is_charging_or_discharging()
             if is_running and self._last_charger_action == "start":
                 self._log("Not performing charger action 'start': already started.")
+                return
+            if only_while_active and not self._am_i_active:
+                self._log(
+                    "Not performing charger action 'start': made inactive while "
+                    f"it was on its way. {reason}"
+                )
                 return
             # Recorded before the write's await: the record follows the order
             # in which the writes go out.
@@ -1036,6 +1062,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         skip_min_soc_check: bool = False,
         source: str = None,
         retry_of: int | None = None,
+        only_while_active: bool = False,
     ):
         """Private function to set desired (dis-)charge power in Watt in the charger.
            Check in place not to discharge below the set minimum.
@@ -1099,6 +1126,13 @@ class WallboxQuasar1Client(BidirectionalEVSE):
                 f"New-charge-power-setting from {source=} is same as "
                 f"current-charge-power-setting: {charge_power} W. Not writing to charger.",
                 level="DEBUG",
+            )
+            return
+
+        if only_while_active and not self._am_i_active:
+            self._log(
+                f"Not writing {charge_power} W from {source}: made inactive while "
+                "it was on its way."
             )
             return
 

@@ -179,3 +179,101 @@ async def test_a_command_during_the_stop_is_refused_out_loud(charger):
     ]
     assert len(refusals) == 1
     assert refusals[0].kwargs.get("level") == "WARNING"
+
+
+@pytest.mark.asyncio
+async def test_a_command_past_the_check_does_not_land_behind_a_stop(charger):
+    """A command that passed the check waits for the car's connection (and
+    the Quasar's taking control); a set_inactive landing then must have the
+    last word. The 'start' and the setpoint used to follow the stop."""
+    release = asyncio.Event()
+
+    async def connected():
+        await release.wait()
+        return True
+
+    charger.is_car_connected = AsyncMock(side_effect=connected)
+    command = asyncio.ensure_future(
+        charger.start_charge_with_power(3900, source="a schedule in flight")
+    )
+    await _settle()  # past the check, waiting for the connection
+
+    stopping = asyncio.ensure_future(charger.set_inactive())
+    await _settle()
+    release.set()
+    await asyncio.gather(command, stopping)
+
+    assert charger._am_i_active is False
+    assert charger.writes == [
+        "action:stop",
+        "power:0",
+        *_quasar_only(charger, "control:give"),
+    ]
+
+
+@pytest.fixture(
+    params=[WallboxQuasar1Client, EVtecBiDiProClient], ids=["quasar", "evtec"]
+)
+def real_writes(request):
+    """A driver whose own _set_charger_action and _set_charge_power run, down
+    to the Modbus write."""
+    evse = request.param(MagicMock(), MagicMock(), MagicMock())
+    evse._log = MagicMock()
+    evse.is_car_connected = AsyncMock(return_value=True)
+    evse._is_charging_or_discharging = AsyncMock(return_value=False)
+    evse._clamp_to_charge_window = AsyncMock(side_effect=lambda power, _source: power)
+    evse._modbus_write = AsyncMock(return_value=MagicMock(isError=lambda: False))
+    evse._modbus_write_mbr = AsyncMock(return_value=True)
+    evse.requested_charge_power = None
+    evse._am_i_active = False
+    return evse
+
+
+def _written(evse) -> int:
+    return evse._modbus_write.await_count + evse._modbus_write_mbr.await_count
+
+
+@pytest.mark.asyncio
+async def test_a_start_and_a_setpoint_from_a_command_are_not_written_while_inactive(
+    real_writes,
+):
+    """The last check, just before they go out: the driver may have been made
+    inactive while they waited for their reads."""
+    await real_writes._set_charger_action("start", only_while_active=True)
+    await real_writes._set_charge_power(3900, source="test", only_while_active=True)
+    assert _written(real_writes) == 0
+
+
+@pytest.mark.asyncio
+async def test_the_drivers_own_start_still_goes_out_while_inactive(real_writes):
+    """The Quasar reads the SoC with a short charge, also in Stop: its own
+    'start' and setpoint are not commands from the app."""
+    await real_writes._set_charger_action("start")
+    await real_writes._set_charge_power(1, skip_min_soc_check=True, source="get soc")
+    assert _written(real_writes) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_driver_forgets_its_setpoint_at_a_stop(charger):
+    """A set_active that takes over before the 0 W goes out must still get
+    its setpoint written: the driver would otherwise skip a setpoint it
+    believes the charger holds (the Quasar resuming with a 'start' only, the
+    EVtec after a stop whose write of 0 W failed)."""
+    charger.requested_charge_power = 3900
+    release = _hold_at(charger, "action:stop")
+    stopping = asyncio.ensure_future(charger.set_inactive())
+    await _settle()
+    assert charger.requested_charge_power is None
+    release.set()
+    await stopping
+
+
+@pytest.mark.asyncio
+async def test_a_power_report_after_a_stop_is_no_deviation(charger):
+    """Between the stop and the next setpoint that lands, nothing is
+    requested: a power report then has nothing to deviate from, and must not
+    trip over the forgotten setpoint."""
+    charger.requested_charge_power = None
+    charger._is_power_deviating = False
+    await charger._handle_charge_power_change(new_power=4400)
+    assert charger._is_power_deviating is False
