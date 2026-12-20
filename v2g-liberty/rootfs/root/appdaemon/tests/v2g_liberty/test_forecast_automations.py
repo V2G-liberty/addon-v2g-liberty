@@ -7,6 +7,7 @@ from flexmeasures_client.exceptions import InsufficientServerVersionError
 
 from apps.v2g_liberty.forecast_automations import (
     AUTOMATION_NAME_MAX,
+    EnsureOutcome,
     ForecastTarget,
     automation_name,
     cron_for,
@@ -585,20 +586,21 @@ def _no_automations_on_server(client):
 
 
 @pytest.mark.parametrize(
-    "setup, unfinished",
+    "setup, outcome",
     [
-        (lambda client: None, False),
-        (_unreadable, True),
-        (_one_refused, True),
-        (_no_station, True),
-        (_no_automations_on_server, False),
+        (lambda client: None, EnsureOutcome()),
+        (_unreadable, EnsureOutcome(unfinished=True)),
+        (_one_refused, EnsureOutcome(unfinished=True)),
+        (_no_station, EnsureOutcome(unfinished=True, waiting_for_station=True)),
+        (_no_automations_on_server, EnsureOutcome()),
     ],
     ids=["all-made", "read-fails", "one-refused", "lookup-fails", "no-automations"],
 )
 @pytest.mark.asyncio
-async def test_the_run_says_whether_it_is_unfinished(setup, unfinished):
+async def test_the_run_says_whether_it_is_unfinished(setup, outcome):
     """The caller tries an unfinished run again later; a server that has no
-    automations will not get them by trying again."""
+    automations will not get them by trying again. Only a panel waiting for
+    the station counts towards its last try."""
     client = FakeClient()
     setup(client)
     result = await ensure_forecast_automations(
@@ -610,4 +612,4 @@ async def test_the_run_says_whether_it_is_unfinished(setup, unfinished):
         switched_off=set(),
     )
 
-    assert result is unfinished
+    assert result == outcome

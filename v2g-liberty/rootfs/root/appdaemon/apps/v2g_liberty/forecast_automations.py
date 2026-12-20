@@ -25,7 +25,8 @@ What it never does:
 - create a panel's automation while the weather station lookup failed: its
   regressor cannot be added later, so the panel waits for the next run. No
   public station at all counts as a failed lookup: the stations may not be
-  public yet. Only the last try of a series creates it without irradiance,
+  public yet. Only after a few failed lookups in a row (the caller counts
+  them and says when it is the last try) is it created without irradiance,
   with a WARNING, so a lookup that keeps failing still leaves the panel a
   forecast;
 - let a failure stop anything else: a server without automations, a refusal
@@ -70,6 +71,19 @@ class IrradianceSensor:
     sensor_id: int
     station: str
     distance_km: float
+
+
+@dataclass(frozen=True)
+class EnsureOutcome:
+    """How a run of ensure_forecast_automations ended.
+
+    ``unfinished``: the caller can try again later. ``waiting_for_station``:
+    a panel waits because the weather station lookup failed; the caller
+    counts these runs to know when a panel stops waiting (``last_try``),
+    apart from failures of any other kind."""
+
+    unfinished: bool = False
+    waiting_for_station: bool = False
 
 
 def automation_name(label: str) -> str:
@@ -212,13 +226,14 @@ async def ensure_forecast_automations(
     *,
     switched_off: set[int],
     last_try: bool = False,
-) -> bool:
+) -> EnsureOutcome:
     """Give every target sensor a forecasting automation. Never raises.
 
-    Returns whether the run is unfinished: the automations could not be
-    read, a sensor's creation or switch-on failed, or a panel waits for the
-    weather station lookup. The caller can then try again later. On its
-    ``last_try`` a panel no longer waits: it is created without irradiance.
+    The outcome says whether the run is unfinished (the automations could
+    not be read, a sensor's creation or switch-on failed, or a panel waits
+    for the weather station lookup), and whether a panel waits for that
+    lookup. On ``last_try`` a panel no longer waits: it is created without
+    irradiance.
 
     ``switched_off`` holds the ids of the automations the app switched off
     itself; only those are switched back on, and leave the set when they are.
@@ -228,15 +243,15 @@ async def ensure_forecast_automations(
     longer exists.
     """
     if client is None or mains_asset_id is None or not targets:
-        return False
+        return EnsureOutcome()
     try:
         by_sensor = await _automations_by_sensor(client, mains_asset_id)
     except InsufficientServerVersionError as e:
         log(f"No forecasting automations: {e}")
-        return False
+        return EnsureOutcome()
     except Exception as e:
         log(f"Reading the forecasting automations failed: {e}", level="WARNING")
-        return True
+        return EnsureOutcome(unfinished=True)
     # Keep only the ids among the automations just read. One not among them
     # was deleted, or its sensor has an active automation besides it (which
     # wins, and forecasts the sensor already), or its sensor cannot be read:
@@ -310,7 +325,9 @@ async def ensure_forecast_automations(
         f"{f', {postponed} postponed' if postponed else ''}"
         f"{f', {failed} failed' if failed else ''}."
     )
-    return bool(failed or postponed)
+    return EnsureOutcome(
+        unfinished=bool(failed or postponed), waiting_for_station=bool(postponed)
+    )
 
 
 async def _create(client, target: ForecastTarget, irradiance, log: Callable) -> None:

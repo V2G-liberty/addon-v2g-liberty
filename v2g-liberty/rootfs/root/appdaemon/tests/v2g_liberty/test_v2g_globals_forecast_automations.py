@@ -9,7 +9,7 @@ import pytest
 from apps.v2g_liberty import constants as c
 from apps.v2g_liberty import fm_client
 from apps.v2g_liberty import v2g_globals as globals_module
-from apps.v2g_liberty.forecast_automations import ForecastTarget
+from apps.v2g_liberty.forecast_automations import EnsureOutcome, ForecastTarget
 from apps.v2g_liberty.v2g_globals import V2GLibertyGlobals
 
 
@@ -31,6 +31,7 @@ class FakeSettings:
 
 SWITCHED_OFF_KEY = "forecast_automations_switched_off"
 TO_SWITCH_OFF_KEY = "forecast_automations_to_switch_off"
+RESIDENTIAL_KEY = "fm_residential_load_sensor_ids"
 
 
 @pytest.fixture
@@ -118,6 +119,7 @@ async def test_calls_close_together_start_one_run_and_a_late_one_one_more(
         at_once["most"] = max(at_once["most"], at_once["now"])
         await release.wait()
         at_once["now"] -= 1
+        return EnsureOutcome()
 
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", slow_ensure)
     soon = instance._V2GLibertyGlobals__ensure_forecast_automations_soon
@@ -164,6 +166,7 @@ async def test_a_panel_removed_during_a_run_is_switched_off_after_it(
     async def slow_ensure(*args, **kwargs):
         order.append("ensure")
         await release.wait()
+        return EnsureOutcome()
 
     async def switch_off(*args, **kwargs):
         order.append("switch off")
@@ -194,6 +197,7 @@ async def test_a_panel_removed_and_added_again_ends_up_switched_on(
 
     async def ensure(*args, **kwargs):
         order.append("ensure")
+        return EnsureOutcome()
 
     async def switch_off(*args, **kwargs):
         order.append("switch off")
@@ -227,6 +231,7 @@ async def test_the_automations_the_app_switched_off_are_kept_in_the_settings(
     async def ensure(*args, switched_off, last_try=False):
         seen.append(set(switched_off))
         switched_off.discard(77)
+        return EnsureOutcome()
 
     monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
@@ -277,7 +282,7 @@ async def test_an_unfinished_run_is_done_again_after_an_hour_a_few_times(
     """One failed read at start-up waited for the next restart, while the log
     said the automations would wait for the next run."""
     opt_in(monkeypatch, True)
-    ensure = AsyncMock(return_value=True)
+    ensure = AsyncMock(return_value=EnsureOutcome(unfinished=True))
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
     run_in = instance.hass.run_in
 
@@ -302,7 +307,8 @@ async def test_a_finished_run_plans_no_retry_and_resets_the_count(
     instance, monkeypatch
 ):
     opt_in(monkeypatch, True)
-    ensure = AsyncMock(side_effect=[True, False, True])
+    unfinished, finished = EnsureOutcome(unfinished=True), EnsureOutcome()
+    ensure = AsyncMock(side_effect=[unfinished, finished, unfinished])
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
     run_in = instance.hass.run_in
 
@@ -388,7 +394,8 @@ async def test_the_last_retry_no_longer_waits_for_the_weather_station(
     instance, monkeypatch
 ):
     opt_in(monkeypatch, True)
-    ensure = AsyncMock(return_value=True)
+    waiting = EnsureOutcome(unfinished=True, waiting_for_station=True)
+    ensure = AsyncMock(return_value=waiting)
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
     run_in = instance.hass.run_in
 
@@ -404,6 +411,83 @@ async def test_the_last_retry_no_longer_waits_for_the_weather_station(
         False,
         True,
     ]
+
+
+@pytest.mark.asyncio
+async def test_only_failed_station_lookups_count_towards_the_last_try(
+    instance, monkeypatch
+):
+    """FlexMeasures not reachable for three hours used up the retries, so the
+    first real lookup after it was already the last try: a panel went
+    without irradiance without ever having waited for the station."""
+    opt_in(monkeypatch, True)
+    unreachable = EnsureOutcome(unfinished=True)
+    waiting = EnsureOutcome(unfinished=True, waiting_for_station=True)
+    ensure = AsyncMock(side_effect=[unreachable] * 3 + [waiting])
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+    run_in = instance.hass.run_in
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+    for _ in range(3):
+        await run_in.await_args.args[0]({})
+        await settle()
+
+    assert [call.kwargs["last_try"] for call in ensure.await_args_list] == [False] * 4
+
+
+@pytest.mark.asyncio
+async def test_a_panel_saved_during_the_retries_gets_a_series_of_its_own(
+    instance, monkeypatch
+):
+    """Saved after two retries, the panel would otherwise have had one more
+    try and then waited for the next start of the app."""
+    opt_in(monkeypatch, True)
+    unreachable = EnsureOutcome(unfinished=True)
+    waiting = EnsureOutcome(unfinished=True, waiting_for_station=True)
+    ensure = AsyncMock(side_effect=[unreachable] * 2 + [waiting] * 4)
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+    run_in = instance.hass.run_in
+    soon = instance._V2GLibertyGlobals__ensure_forecast_automations_soon
+
+    soon()
+    await settle()
+    await run_in.await_args.args[0]({})
+    await settle()
+    soon()  # the user saves a panel
+    await settle()
+    fired = 2
+    while run_in.await_count > fired:  # each retry the app planned, no more
+        fired = run_in.await_count
+        await run_in.await_args.args[0]({})
+        await settle()
+
+    assert run_in.await_count == 2 + 3
+    assert [call.kwargs["last_try"] for call in ensure.await_args_list] == [
+        False,
+        False,
+        False,
+        False,
+        False,
+        True,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_finished_run_resets_the_count_of_failed_station_lookups(
+    instance, monkeypatch
+):
+    opt_in(monkeypatch, True)
+    waiting = EnsureOutcome(unfinished=True, waiting_for_station=True)
+    ensure = AsyncMock(side_effect=[waiting, waiting, EnsureOutcome(), waiting])
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+    soon = instance._V2GLibertyGlobals__ensure_forecast_automations_soon
+
+    for _ in range(4):
+        soon()
+        await settle()
+
+    assert instance._station_lookups_failed == 1
 
 
 def _provisioning(instance, monkeypatch, phases: int, residential: dict):
@@ -467,3 +551,23 @@ async def test_from_three_phases_to_one_the_others_forecasts_are_switched_off(
         (584, "Residential Load L2"),
         (585, "Residential Load L3"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_phase_that_is_gone_is_also_recognised_after_a_restart(
+    instance, monkeypatch
+):
+    """The provisioning right after going to one phase failed and the app
+    restarted: the sensors in memory are empty, the stored ones are not."""
+    opt_in(monkeypatch, True)
+    instance.v2g_settings.objects[RESIDENTIAL_KEY] = {"1": 583, "2": 584, "3": 585}
+    _provisioning(instance, monkeypatch, phases=1, residential={})
+    switch_off = AsyncMock(return_value=True)
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", AsyncMock())
+
+    await instance._V2GLibertyGlobals__provision_grid_assets()
+    await settle()
+
+    assert [call.args[2] for call in switch_off.await_args_list] == [584, 585]
+    assert instance.v2g_settings.objects[RESIDENTIAL_KEY] == {"1": 583}

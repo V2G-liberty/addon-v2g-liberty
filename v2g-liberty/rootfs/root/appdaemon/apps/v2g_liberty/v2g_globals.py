@@ -389,14 +389,23 @@ class V2GLibertyGlobals:
     # the opt-in: once the sensor is gone from the settings, no later run
     # knows it.
     _FORECAST_TO_SWITCH_OFF_KEY = "forecast_automations_to_switch_off"
+    # Settings key of the Residential Load sensors of the last provisioning
+    # of the grid connection, phase → sensor id. A phase that is gone is
+    # then also recognised after a restart, when a provisioning failed
+    # (FlexMeasures not reachable) between the change and the restart.
+    _RESIDENTIAL_LOAD_SENSORS_KEY = "fm_residential_load_sensor_ids"
     # A forecast run that could not finish (FlexMeasures not reachable, a
     # refusal, the weather station lookup failed) is done again after an
-    # hour, at most this many times in a row. The last of them no longer
-    # waits for the weather station: a panel then goes without irradiance.
+    # hour, at most this many times in a row.
     _FORECAST_RETRY_DELAY: int = 3600
     _FORECAST_RETRY_MAX: int = 3
     _forecast_retry_timer: str = ""
     _forecast_retries: int = 0
+    # Runs in a row in which a panel waited because the weather station
+    # lookup failed; failures of another kind (FlexMeasures not reachable)
+    # do not count. After _FORECAST_RETRY_MAX of them a panel no longer
+    # waits: it goes without irradiance. Back to 0 once a run finishes.
+    _station_lookups_failed: int = 0
     # FlexMeasures not reachable when the client is initialised (at start-up,
     # say after a power cut with the router still booting): tried again after
     # one minute, then twice as long each time, up to fifteen minutes, until
@@ -1658,7 +1667,7 @@ class V2GLibertyGlobals:
         )
 
         # All FM calls succeeded — publish the ids atomically.
-        previous_residential_ids = dict(c.FM_RESIDENTIAL_LOAD_SENSOR_IDS)
+        previous_residential_ids = self.__stored_residential_load_ids()
         c.FM_MAINS_CONNECTION_ASSET_ID = mains_asset_id
         c.FM_GRID_CONSUMPTION_SENSOR_IDS = consumption_ids
         c.FM_GRID_PRODUCTION_SENSOR_IDS = production_ids
@@ -1688,6 +1697,12 @@ class V2GLibertyGlobals:
         for phase, sensor_id in sorted(previous_residential_ids.items()):
             if sensor_id and sensor_id not in residential_ids.values():
                 self.__switch_off_forecast_soon(sensor_id, f"Residential Load L{phase}")
+        # Stored after the switch-offs are: a restart in between still knows
+        # either the phases that are gone or the switch-offs to do.
+        self.v2g_settings.store_object(
+            self._RESIDENTIAL_LOAD_SENSORS_KEY,
+            {str(phase): sensor_id for phase, sensor_id in residential_ids.items()},
+        )
         # Only now do the Residential Load sensors exist (the panels' exist
         # since they were saved), so their forecasts can be set up.
         self.__ensure_forecast_automations_soon()
@@ -1741,13 +1756,17 @@ class V2GLibertyGlobals:
                 targets.append(ForecastTarget(asset_id, sensor_id, label, solar=True))
         return targets
 
-    def __ensure_forecast_automations_soon(self):
+    def __ensure_forecast_automations_soon(self, from_retry: bool = False):
         """Give the house and the panels their forecasting automations in
         FlexMeasures, in the background, with the reaction opt-in only.
-        Switch-offs still to do are done also without it."""
+        Switch-offs still to do are done also without it. A run not started
+        by a retry (a saved panel, the grid connection provisioned) gets its
+        own series of retries."""
         # Late import: fm_client imports this module.
         from .fm_client import reaction_opt_in_on
 
+        if not from_retry:
+            self._forecast_retries = 0
         if reaction_opt_in_on():
             self._forecast_automations_wanted = True
         elif not self.__forecast_to_switch_off():
@@ -1765,6 +1784,19 @@ class V2GLibertyGlobals:
             pending.append({"sensor": sensor_id, "label": label})
             self.v2g_settings.store_object(self._FORECAST_TO_SWITCH_OFF_KEY, pending)
         self.__start_forecast_automations_run()
+
+    def __stored_residential_load_ids(self) -> dict[int, int]:
+        """The Residential Load sensors of the last provisioning, per phase,
+        as stored; also from before a restart. Before anything is stored
+        (the first start after the update), the ones in memory."""
+        stored = self.v2g_settings.get_object(self._RESIDENTIAL_LOAD_SENSORS_KEY)
+        if not isinstance(stored, dict):
+            return dict(c.FM_RESIDENTIAL_LOAD_SENSOR_IDS)
+        return {
+            int(phase): sensor_id
+            for phase, sensor_id in stored.items()
+            if str(phase).isdigit() and isinstance(sensor_id, int)
+        }
 
     def __forecast_to_switch_off(self) -> list[dict]:
         """The sensors whose forecasting automation is still to be switched
@@ -1830,7 +1862,7 @@ class V2GLibertyGlobals:
                         switch_off_failed = True
                 elif self._forecast_automations_wanted:
                     self._forecast_automations_wanted = False
-                    creating_unfinished = await ensure_forecast_automations(
+                    outcome = await ensure_forecast_automations(
                         self.fm_client_app.client,
                         c.FM_MAINS_CONNECTION_ASSET_ID,
                         self.__forecast_targets(),
@@ -1838,9 +1870,15 @@ class V2GLibertyGlobals:
                         c.HA_LONGITUDE,
                         self.__log,
                         switched_off=switched_off,
-                        last_try=self._forecast_retries >= self._FORECAST_RETRY_MAX,
+                        last_try=self._station_lookups_failed
+                        >= self._FORECAST_RETRY_MAX,
                     )
                     self.__store_forecast_switched_off(switched_off)
+                    creating_unfinished = outcome.unfinished
+                    if outcome.waiting_for_station:
+                        self._station_lookups_failed += 1
+                    elif not outcome.unfinished:
+                        self._station_lookups_failed = 0
                 else:
                     break
         finally:
@@ -1880,7 +1918,7 @@ class V2GLibertyGlobals:
     async def __retry_forecast_automations(self, kwargs: dict | None = None):
         """Timer callback for __plan_forecast_retry."""
         self._forecast_retry_timer = ""
-        self.__ensure_forecast_automations_soon()
+        self.__ensure_forecast_automations_soon(from_retry=True)
 
     def __forecast_switched_off(self) -> set[int]:
         """The ids of the forecasting automations the app switched off."""
