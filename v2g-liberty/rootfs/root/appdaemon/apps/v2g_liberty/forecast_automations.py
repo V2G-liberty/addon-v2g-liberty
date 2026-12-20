@@ -25,8 +25,9 @@ What it never does:
 - create a panel's automation while the weather station lookup failed: its
   regressor cannot be added later, so the panel waits for the next run. No
   public station at all counts as a failed lookup: the stations may not be
-  public yet. Only after a few failed lookups in a row (the caller counts
-  them and says when it is the last try) is it created without irradiance,
+  public yet. Only once the lookup has kept failing for a few hours (the
+  caller keeps the time and says when it is the last try) is it created
+  without irradiance,
   with a WARNING, so a lookup that keeps failing still leaves the panel a
   forecast;
 - let a failure stop anything else: a server without automations, a refusal
@@ -78,9 +79,9 @@ class EnsureOutcome:
     """How a run of ensure_forecast_automations ended.
 
     ``unfinished``: the caller can try again later. ``waiting_for_station``:
-    a panel waits because the weather station lookup failed; the caller
-    counts these runs to know when a panel stops waiting (``last_try``),
-    apart from failures of any other kind."""
+    a panel waits because the weather station lookup failed; from these
+    the caller knows how long panels have waited, and so when a panel
+    stops waiting (``last_try``), apart from failures of any other kind."""
 
     unfinished: bool = False
     waiting_for_station: bool = False

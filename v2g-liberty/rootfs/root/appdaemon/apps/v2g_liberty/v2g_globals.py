@@ -401,11 +401,14 @@ class V2GLibertyGlobals:
     _FORECAST_RETRY_MAX: int = 3
     _forecast_retry_timer: str = ""
     _forecast_retries: int = 0
-    # Runs in a row in which a panel waited because the weather station
-    # lookup failed; failures of another kind (FlexMeasures not reachable)
-    # do not count. After _FORECAST_RETRY_MAX of them a panel no longer
-    # waits: it goes without irradiance. Back to 0 once a run finishes.
-    _station_lookups_failed: int = 0
+    # The start of the first run in a row in which a panel waited because
+    # the weather station lookup failed; failures of another kind
+    # (FlexMeasures not reachable) do not count. The stations may not be
+    # public yet, so a panel waits for time, not for a number of runs: once
+    # this is _FORECAST_RETRY_MAX retries ago, it goes without irradiance.
+    # Panels saved one after the other in a few minutes all wait. Cleared
+    # once a run finishes.
+    _station_lookup_failing_since: datetime | None = None
     # FlexMeasures not reachable when the client is initialised (at start-up,
     # say after a power cut with the router still booting): tried again after
     # one minute, then twice as long each time, up to fifteen minutes, until
@@ -1862,6 +1865,7 @@ class V2GLibertyGlobals:
                         switch_off_failed = True
                 elif self._forecast_automations_wanted:
                     self._forecast_automations_wanted = False
+                    started = get_local_now()
                     outcome = await ensure_forecast_automations(
                         self.fm_client_app.client,
                         c.FM_MAINS_CONNECTION_ASSET_ID,
@@ -1870,20 +1874,31 @@ class V2GLibertyGlobals:
                         c.HA_LONGITUDE,
                         self.__log,
                         switched_off=switched_off,
-                        last_try=self._station_lookups_failed
-                        >= self._FORECAST_RETRY_MAX,
+                        last_try=self.__station_wait_over(started),
                     )
                     self.__store_forecast_switched_off(switched_off)
                     creating_unfinished = outcome.unfinished
                     if outcome.waiting_for_station:
-                        self._station_lookups_failed += 1
+                        if self._station_lookup_failing_since is None:
+                            self._station_lookup_failing_since = started
                     elif not outcome.unfinished:
-                        self._station_lookups_failed = 0
+                        self._station_lookup_failing_since = None
                 else:
                     break
         finally:
             self._forecast_automations_running = False
         await self.__plan_forecast_retry(switch_off_failed or creating_unfinished)
+
+    def __station_wait_over(self, now: datetime) -> bool:
+        """Whether panels have waited long enough for the weather station:
+        the first failed lookup in a row is _FORECAST_RETRY_MAX retries ago.
+        Measured from the start of that run to the start of this one, so
+        the last retry of its series (each planned after the run before it
+        ended) is never early."""
+        since = self._station_lookup_failing_since
+        return since is not None and now - since >= timedelta(
+            seconds=self._FORECAST_RETRY_MAX * self._FORECAST_RETRY_DELAY
+        )
 
     async def __plan_forecast_retry(self, unfinished: bool):
         """After a run that could not finish, plan one more an hour later, at

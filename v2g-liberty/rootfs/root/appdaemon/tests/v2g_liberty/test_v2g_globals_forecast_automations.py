@@ -2,6 +2,7 @@
 reaction opt-in only, in the background, one run at a time."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
@@ -60,6 +61,30 @@ def instance(monkeypatch):
     obj.hass = AsyncMock()
     obj.hass.run_in.return_value = "retry-timer"
     return obj
+
+
+class Clock:
+    """The time get_local_now gives, moved on by the test."""
+
+    def __init__(self):
+        self.now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+
+    def advance(self, **kwargs):
+        self.now += timedelta(**kwargs)
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(globals_module, "get_local_now", lambda: clock.now)
+    return clock
+
+
+async def fire_retry(instance, clock):
+    """An hour on, the retry the app planned last."""
+    clock.advance(hours=1)
+    await instance.hass.run_in.await_args.args[0]({})
+    await settle()
 
 
 def opt_in(monkeypatch, on: bool):
@@ -389,105 +414,109 @@ async def test_a_switch_off_left_from_before_a_restart_is_done_at_the_next_run(
     assert instance.v2g_settings.objects[TO_SWITCH_OFF_KEY] == []
 
 
+WAITING = EnsureOutcome(unfinished=True, waiting_for_station=True)
+UNREACHABLE = EnsureOutcome(unfinished=True)
+
+
+def last_tries(ensure) -> list[bool]:
+    return [call.kwargs["last_try"] for call in ensure.await_args_list]
+
+
 @pytest.mark.asyncio
 async def test_the_last_retry_no_longer_waits_for_the_weather_station(
-    instance, monkeypatch
+    instance, monkeypatch, clock
 ):
     opt_in(monkeypatch, True)
-    waiting = EnsureOutcome(unfinished=True, waiting_for_station=True)
-    ensure = AsyncMock(return_value=waiting)
+    ensure = AsyncMock(return_value=WAITING)
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
-    run_in = instance.hass.run_in
 
     instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
     await settle()
     for _ in range(3):
-        await run_in.await_args.args[0]({})
-        await settle()
+        await fire_retry(instance, clock)
 
-    assert [call.kwargs["last_try"] for call in ensure.await_args_list] == [
-        False,
-        False,
-        False,
-        True,
-    ]
+    assert last_tries(ensure) == [False, False, False, True]
+
+
+@pytest.mark.asyncio
+async def test_panels_saved_one_after_the_other_all_wait_for_the_station(
+    instance, monkeypatch, clock
+):
+    """The stations may not be public yet: that asks for time, not for a
+    number of tries. Four panels saved in a few minutes at a first
+    installation made the fourth go without irradiance."""
+    opt_in(monkeypatch, True)
+    ensure = AsyncMock(return_value=WAITING)
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+
+    for _ in range(4):
+        instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+        await settle()
+        clock.advance(minutes=2)
+
+    assert last_tries(ensure) == [False] * 4
 
 
 @pytest.mark.asyncio
 async def test_only_failed_station_lookups_count_towards_the_last_try(
-    instance, monkeypatch
+    instance, monkeypatch, clock
 ):
     """FlexMeasures not reachable for three hours used up the retries, so the
     first real lookup after it was already the last try: a panel went
     without irradiance without ever having waited for the station."""
     opt_in(monkeypatch, True)
-    unreachable = EnsureOutcome(unfinished=True)
-    waiting = EnsureOutcome(unfinished=True, waiting_for_station=True)
-    ensure = AsyncMock(side_effect=[unreachable] * 3 + [waiting])
+    ensure = AsyncMock(side_effect=[UNREACHABLE] * 3 + [WAITING])
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+    for _ in range(3):
+        await fire_retry(instance, clock)
+
+    assert last_tries(ensure) == [False] * 4
+
+
+@pytest.mark.asyncio
+async def test_a_panel_saved_during_the_retries_gets_a_series_of_its_own(
+    instance, monkeypatch, clock
+):
+    """Saved after two retries, the panel would otherwise have had one more
+    try and then waited for the next start of the app."""
+    opt_in(monkeypatch, True)
+    ensure = AsyncMock(side_effect=[UNREACHABLE] * 2 + [WAITING] * 4)
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
     run_in = instance.hass.run_in
 
     instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
     await settle()
-    for _ in range(3):
-        await run_in.await_args.args[0]({})
-        await settle()
-
-    assert [call.kwargs["last_try"] for call in ensure.await_args_list] == [False] * 4
-
-
-@pytest.mark.asyncio
-async def test_a_panel_saved_during_the_retries_gets_a_series_of_its_own(
-    instance, monkeypatch
-):
-    """Saved after two retries, the panel would otherwise have had one more
-    try and then waited for the next start of the app."""
-    opt_in(monkeypatch, True)
-    unreachable = EnsureOutcome(unfinished=True)
-    waiting = EnsureOutcome(unfinished=True, waiting_for_station=True)
-    ensure = AsyncMock(side_effect=[unreachable] * 2 + [waiting] * 4)
-    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
-    run_in = instance.hass.run_in
-    soon = instance._V2GLibertyGlobals__ensure_forecast_automations_soon
-
-    soon()
-    await settle()
-    await run_in.await_args.args[0]({})
-    await settle()
-    soon()  # the user saves a panel
+    await fire_retry(instance, clock)
+    clock.advance(minutes=10)
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()  # saved
     await settle()
     fired = 2
     while run_in.await_count > fired:  # each retry the app planned, no more
         fired = run_in.await_count
-        await run_in.await_args.args[0]({})
-        await settle()
+        await fire_retry(instance, clock)
 
     assert run_in.await_count == 2 + 3
-    assert [call.kwargs["last_try"] for call in ensure.await_args_list] == [
-        False,
-        False,
-        False,
-        False,
-        False,
-        True,
-    ]
+    assert last_tries(ensure) == [False] * 5 + [True]
 
 
 @pytest.mark.asyncio
-async def test_a_finished_run_resets_the_count_of_failed_station_lookups(
-    instance, monkeypatch
+async def test_a_finished_run_starts_the_wait_for_the_station_afresh(
+    instance, monkeypatch, clock
 ):
     opt_in(monkeypatch, True)
-    waiting = EnsureOutcome(unfinished=True, waiting_for_station=True)
-    ensure = AsyncMock(side_effect=[waiting, waiting, EnsureOutcome(), waiting])
+    ensure = AsyncMock(side_effect=[WAITING, WAITING, EnsureOutcome(), WAITING])
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
-    soon = instance._V2GLibertyGlobals__ensure_forecast_automations_soon
 
     for _ in range(4):
-        soon()
+        instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
         await settle()
+        clock.advance(hours=2)
 
-    assert instance._station_lookups_failed == 1
+    # Waiting since the fourth run, not since the first.
+    assert instance._station_lookup_failing_since == clock.now - timedelta(hours=2)
 
 
 def _provisioning(instance, monkeypatch, phases: int, residential: dict):
