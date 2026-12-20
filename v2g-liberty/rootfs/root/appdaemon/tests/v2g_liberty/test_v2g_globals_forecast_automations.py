@@ -30,6 +30,7 @@ class FakeSettings:
 
 
 SWITCHED_OFF_KEY = "forecast_automations_switched_off"
+TO_SWITCH_OFF_KEY = "forecast_automations_to_switch_off"
 
 
 @pytest.fixture
@@ -53,7 +54,6 @@ def instance(monkeypatch):
     monkeypatch.setattr(c, "HA_LONGITUDE", 5.0)
     obj = object.__new__(V2GLibertyGlobals)
     obj._V2GLibertyGlobals__log = Mock()
-    obj._forecast_switch_offs = []
     obj.fm_client_app = MagicMock()
     obj.v2g_settings = FakeSettings()
     obj.hass = AsyncMock()
@@ -144,9 +144,7 @@ async def test_a_removed_panel_has_its_forecast_switched_off(instance, monkeypat
     switch_off = AsyncMock()
     monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
 
-    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
-        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
-    )
+    instance._V2GLibertyGlobals__switch_off_forecast_soon(512, "SolarEdge")
     await settle()
 
     switch_off.assert_awaited_once()
@@ -169,15 +167,14 @@ async def test_a_panel_removed_during_a_run_is_switched_off_after_it(
 
     async def switch_off(*args, **kwargs):
         order.append("switch off")
+        return True
 
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", slow_ensure)
     monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
 
     instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
     await settle()
-    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
-        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
-    )
+    instance._V2GLibertyGlobals__switch_off_forecast_soon(512, "SolarEdge")
     await settle()
     assert order == ["ensure"]
 
@@ -200,13 +197,12 @@ async def test_a_panel_removed_and_added_again_ends_up_switched_on(
 
     async def switch_off(*args, **kwargs):
         order.append("switch off")
+        return True
 
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
     monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
 
-    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
-        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
-    )
+    instance._V2GLibertyGlobals__switch_off_forecast_soon(512, "SolarEdge")
     instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
     await settle()
 
@@ -226,17 +222,16 @@ async def test_the_automations_the_app_switched_off_are_kept_in_the_settings(
 
     async def switch_off(*args, switched_off):
         switched_off.add(89)
+        return True
 
-    async def ensure(*args, switched_off):
+    async def ensure(*args, switched_off, last_try=False):
         seen.append(set(switched_off))
         switched_off.discard(77)
 
     monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
     monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
 
-    instance._V2GLibertyGlobals__switch_off_forecast_automation_soon(
-        {"name": "SolarEdge", "fm_asset_id": 179, "fm_sensor_id": 512}
-    )
+    instance._V2GLibertyGlobals__switch_off_forecast_soon(512, "SolarEdge")
     await settle()
     assert instance.v2g_settings.objects[SWITCHED_OFF_KEY] == [77, 89]
 
@@ -322,3 +317,153 @@ async def test_a_finished_run_plans_no_retry_and_resets_the_count(
     await settle()
     assert run_in.await_count == 2
     assert instance._forecast_retries == 1
+
+
+@pytest.mark.asyncio
+async def test_a_removed_panel_is_switched_off_also_without_the_opt_in(
+    instance, monkeypatch
+):
+    """The opt-in may have been on when the automation was made; once the
+    panel is gone from the settings, no later run knows its sensor."""
+    opt_in(monkeypatch, False)
+    switch_off = AsyncMock(return_value=True)
+    ensure = AsyncMock()
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+
+    instance._V2GLibertyGlobals__switch_off_forecast_soon(512, "SolarEdge")
+    await settle()
+
+    switch_off.assert_awaited_once()
+    ensure.assert_not_awaited()
+    assert instance.v2g_settings.objects[TO_SWITCH_OFF_KEY] == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_switch_off_is_kept_and_tried_again(instance, monkeypatch):
+    opt_in(monkeypatch, False)
+    switch_off = AsyncMock(side_effect=[False, True])
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+    run_in = instance.hass.run_in
+
+    instance._V2GLibertyGlobals__switch_off_forecast_soon(512, "SolarEdge")
+    await settle()
+    # Tried once in that run, kept in the settings, and an hour later again.
+    assert switch_off.await_count == 1
+    assert instance.v2g_settings.objects[TO_SWITCH_OFF_KEY] == [
+        {"sensor": 512, "label": "SolarEdge"}
+    ]
+    assert run_in.await_args.kwargs["delay"] == 3600
+
+    await run_in.await_args.args[0]({})
+    await settle()
+
+    assert switch_off.await_count == 2
+    assert instance.v2g_settings.objects[TO_SWITCH_OFF_KEY] == []
+
+
+@pytest.mark.asyncio
+async def test_a_switch_off_left_from_before_a_restart_is_done_at_the_next_run(
+    instance, monkeypatch
+):
+    opt_in(monkeypatch, False)
+    instance.v2g_settings.objects[TO_SWITCH_OFF_KEY] = [
+        {"sensor": 512, "label": "SolarEdge"},
+        {"sensor": "odd"},
+    ]
+    switch_off = AsyncMock(return_value=True)
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+
+    # As after provisioning the grid connection at start-up.
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+
+    switch_off.assert_awaited_once()
+    assert switch_off.await_args.args[1:4] == (178, 512, "SolarEdge")
+    assert instance.v2g_settings.objects[TO_SWITCH_OFF_KEY] == []
+
+
+@pytest.mark.asyncio
+async def test_the_last_retry_no_longer_waits_for_the_weather_station(
+    instance, monkeypatch
+):
+    opt_in(monkeypatch, True)
+    ensure = AsyncMock(return_value=True)
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+    run_in = instance.hass.run_in
+
+    instance._V2GLibertyGlobals__ensure_forecast_automations_soon()
+    await settle()
+    for _ in range(3):
+        await run_in.await_args.args[0]({})
+        await settle()
+
+    assert [call.kwargs["last_try"] for call in ensure.await_args_list] == [
+        False,
+        False,
+        False,
+        True,
+    ]
+
+
+def _provisioning(instance, monkeypatch, phases: int, residential: dict):
+    """The FlexMeasures side of provisioning the grid connection, with the
+    Residential Load sensors of the previous provisioning in place."""
+    monkeypatch.setattr(c, "GRID_PHASES", phases)
+    monkeypatch.setattr(c, "GRID_CAPACITY_PER_PHASE", 25)
+    monkeypatch.setattr(c, "GRID_CONSUMPTION_ENTITIES", ["sensor.l1"])
+    monkeypatch.setattr(c, "FM_RESIDENTIAL_LOAD_SENSOR_IDS", residential)
+    for name in (
+        "FM_GRID_CONSUMPTION_SENSOR_IDS",
+        "FM_GRID_PRODUCTION_SENSOR_IDS",
+        "FM_AGGREGATE_POWER_SENSOR_ID",
+        "FM_AGGREGATE_CONSUMPTION_SENSOR_ID",
+        "FM_AGGREGATE_PRODUCTION_SENSOR_ID",
+        "FM_EMS_STATUS_SENSOR_ID",
+    ):
+        monkeypatch.setattr(c, name, getattr(c, name, None), raising=False)
+    ids = {"Residential Load L1": 583, "Residential Load L2": 584}
+    ids["Residential Load L3"] = 585
+    fm = instance.fm_client_app
+    fm._charger_asset_id = None
+    fm.ensure_asset = AsyncMock(return_value=178)
+    fm.ensure_sensor = AsyncMock(side_effect=lambda **kw: ids.get(kw["name"], 1))
+    fm.client.update_asset = AsyncMock()
+    instance._V2GLibertyGlobals__set_fm_optimisation_context = AsyncMock()
+
+
+@pytest.mark.asyncio
+async def test_provisioning_the_grid_connection_sets_off_the_forecasts(
+    instance, monkeypatch
+):
+    """Only then do the Residential Load sensors exist; without this call the
+    house would never get its forecasts, and nothing would say so."""
+    opt_in(monkeypatch, True)
+    _provisioning(instance, monkeypatch, phases=1, residential={})
+    ensure = AsyncMock()
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", ensure)
+
+    await instance._V2GLibertyGlobals__provision_grid_assets()
+    await settle()
+
+    ensure.assert_awaited_once()
+    assert [t.sensor_id for t in ensure.await_args.args[2]][:1] == [583]
+
+
+@pytest.mark.asyncio
+async def test_from_three_phases_to_one_the_others_forecasts_are_switched_off(
+    instance, monkeypatch
+):
+    opt_in(monkeypatch, True)
+    _provisioning(instance, monkeypatch, phases=1, residential={1: 583, 2: 584, 3: 585})
+    switch_off = AsyncMock(return_value=True)
+    monkeypatch.setattr(globals_module, "deactivate_forecast_automation", switch_off)
+    monkeypatch.setattr(globals_module, "ensure_forecast_automations", AsyncMock())
+
+    await instance._V2GLibertyGlobals__provision_grid_assets()
+    await settle()
+
+    assert [call.args[2:4] for call in switch_off.await_args_list] == [
+        (584, "Residential Load L2"),
+        (585, "Residential Load L3"),
+    ]

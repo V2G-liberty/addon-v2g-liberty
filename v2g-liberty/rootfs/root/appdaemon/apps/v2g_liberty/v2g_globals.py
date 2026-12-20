@@ -376,16 +376,23 @@ class V2GLibertyGlobals:
     # Forecasting automations (with the reaction opt-in only): one run at a
     # time, in the background. A request while one runs is remembered and
     # done once that run ends, so a panel saved or removed meanwhile is not
-    # missed. The panels to switch off are in _forecast_switch_offs.
+    # missed.
     _forecast_automations_running: bool = False
     _forecast_automations_wanted: bool = False
     # Settings key of the ids of the forecasting automations the app switched
     # off itself (a removed panel's). Only those are switched back on; one
     # paused on the server by someone else stays paused.
     _FORECAST_SWITCHED_OFF_KEY = "forecast_automations_switched_off"
+    # Settings key of the sensors whose forecasting automation is still to be
+    # switched off (a removed panel's, a phase's that is gone), as
+    # {"sensor": id, "label": name}. Kept until it is done, with or without
+    # the opt-in: once the sensor is gone from the settings, no later run
+    # knows it.
+    _FORECAST_TO_SWITCH_OFF_KEY = "forecast_automations_to_switch_off"
     # A forecast run that could not finish (FlexMeasures not reachable, a
     # refusal, the weather station lookup failed) is done again after an
-    # hour, at most this many times in a row.
+    # hour, at most this many times in a row. The last of them no longer
+    # waits for the weather station: a panel then goes without irradiance.
     _FORECAST_RETRY_DELAY: int = 3600
     _FORECAST_RETRY_MAX: int = 3
     _forecast_retry_timer: str = ""
@@ -411,9 +418,6 @@ class V2GLibertyGlobals:
         self.event_bus = event_bus
         self.__log = get_class_method_logger(module_name="v2g_globals")
         self.v2g_settings = SettingsManager(log=self.__log)
-        # (sensor id, label) of removed panels whose forecasting automation
-        # is still to be switched off.
-        self._forecast_switch_offs: list[tuple[int, str]] = []
 
         # VAT/markup settings for data import (only used for nl_generic provider)
         self.use_vat_and_markup: bool = False
@@ -1513,7 +1517,9 @@ class V2GLibertyGlobals:
         self.v2g_settings.store_object("solar_panels", new_panels)
         self.__initialise_solar_panel_settings()
         self.__signal_solar_panels_changed()
-        self.__switch_off_forecast_automation_soon(deleted)
+        self.__switch_off_forecast_soon(
+            deleted.get("fm_sensor_id"), deleted.get("name") or ""
+        )
         self.hass.fire_event("delete_solar_panel.result", solar_panels=c.SOLAR_PANELS)
 
     async def __detect_grid_entities(self, event, data, kwargs):
@@ -1652,6 +1658,7 @@ class V2GLibertyGlobals:
         )
 
         # All FM calls succeeded — publish the ids atomically.
+        previous_residential_ids = dict(c.FM_RESIDENTIAL_LOAD_SENSOR_IDS)
         c.FM_MAINS_CONNECTION_ASSET_ID = mains_asset_id
         c.FM_GRID_CONSUMPTION_SENSOR_IDS = consumption_ids
         c.FM_GRID_PRODUCTION_SENSOR_IDS = production_ids
@@ -1676,6 +1683,11 @@ class V2GLibertyGlobals:
         # The flex-context is built before provisioning at start-up; rebuild it
         # so the next schedule request carries the aggregate sensors.
         await self.__set_fm_optimisation_context()
+        # A phase that is gone (three phases to one) leaves its sensor in
+        # FlexMeasures; its forecast would keep running on no data.
+        for phase, sensor_id in sorted(previous_residential_ids.items()):
+            if sensor_id and sensor_id not in residential_ids.values():
+                self.__switch_off_forecast_soon(sensor_id, f"Residential Load L{phase}")
         # Only now do the Residential Load sensors exist (the panels' exist
         # since they were saved), so their forecasts can be set up.
         self.__ensure_forecast_automations_soon()
@@ -1731,26 +1743,47 @@ class V2GLibertyGlobals:
 
     def __ensure_forecast_automations_soon(self):
         """Give the house and the panels their forecasting automations in
-        FlexMeasures, in the background, with the reaction opt-in only."""
+        FlexMeasures, in the background, with the reaction opt-in only.
+        Switch-offs still to do are done also without it."""
         # Late import: fm_client imports this module.
         from .fm_client import reaction_opt_in_on
 
-        if not reaction_opt_in_on():
+        if reaction_opt_in_on():
+            self._forecast_automations_wanted = True
+        elif not self.__forecast_to_switch_off():
             return
-        self._forecast_automations_wanted = True
         self.__start_forecast_automations_run()
 
-    def __switch_off_forecast_automation_soon(self, panel: dict):
-        """Switch off a removed panel's forecasting automation, in the
-        background, with the reaction opt-in only."""
-        from .fm_client import reaction_opt_in_on
-
-        if not reaction_opt_in_on() or panel.get("fm_sensor_id") is None:
+    def __switch_off_forecast_soon(self, sensor_id: int | None, label: str):
+        """Switch off the forecasting automation of a sensor that is no longer
+        used, in the background. Also without the opt-in: it may have been on
+        when the automation was made. Kept in the settings until it is done."""
+        if sensor_id is None:
             return
-        self._forecast_switch_offs.append(
-            (panel["fm_sensor_id"], panel.get("name") or "")
+        pending = self.__forecast_to_switch_off()
+        if all(item["sensor"] != sensor_id for item in pending):
+            pending.append({"sensor": sensor_id, "label": label})
+            self.v2g_settings.store_object(self._FORECAST_TO_SWITCH_OFF_KEY, pending)
+        self.__start_forecast_automations_run()
+
+    def __forecast_to_switch_off(self) -> list[dict]:
+        """The sensors whose forecasting automation is still to be switched
+        off, as stored; an odd entry is left out."""
+        stored = self.v2g_settings.get_object(self._FORECAST_TO_SWITCH_OFF_KEY)
+        if not isinstance(stored, list):
+            return []
+        return [
+            item
+            for item in stored
+            if isinstance(item, dict) and isinstance(item.get("sensor"), int)
+        ]
+
+    def __forget_forecast_switch_off(self, sensor_id: int):
+        pending = self.__forecast_to_switch_off()
+        self.v2g_settings.store_object(
+            self._FORECAST_TO_SWITCH_OFF_KEY,
+            [item for item in pending if item["sensor"] != sensor_id],
         )
-        self.__start_forecast_automations_run()
 
     def __start_forecast_automations_run(self):
         """No await before the run is claimed, so calls close together start
@@ -1766,25 +1799,38 @@ class V2GLibertyGlobals:
         In one run, a panel removed while its automation is being created is
         switched off in the next round, after the creation. Switching off
         first also means a panel removed and added again ends up switched on.
+        Each switch-off is tried once per run; one that fails stays stored and
+        makes the run unfinished, so it is tried again with the retries.
         """
-        unfinished = False
+        switch_off_failed = creating_unfinished = False
+        tried: set[int] = set()
         try:
             switched_off = self.__forecast_switched_off()
-            while self._forecast_switch_offs or self._forecast_automations_wanted:
-                while self._forecast_switch_offs:
-                    sensor_id, label = self._forecast_switch_offs.pop(0)
-                    await deactivate_forecast_automation(
+            while True:
+                todo = [
+                    item
+                    for item in self.__forecast_to_switch_off()
+                    if item["sensor"] not in tried
+                ]
+                if todo:
+                    sensor_id = todo[0]["sensor"]
+                    tried.add(sensor_id)
+                    done = await deactivate_forecast_automation(
                         self.fm_client_app.client,
                         c.FM_MAINS_CONNECTION_ASSET_ID,
                         sensor_id,
-                        label,
+                        todo[0].get("label") or "",
                         self.__log,
                         switched_off=switched_off,
                     )
                     self.__store_forecast_switched_off(switched_off)
-                if self._forecast_automations_wanted:
+                    if done:
+                        self.__forget_forecast_switch_off(sensor_id)
+                    else:
+                        switch_off_failed = True
+                elif self._forecast_automations_wanted:
                     self._forecast_automations_wanted = False
-                    unfinished = await ensure_forecast_automations(
+                    creating_unfinished = await ensure_forecast_automations(
                         self.fm_client_app.client,
                         c.FM_MAINS_CONNECTION_ASSET_ID,
                         self.__forecast_targets(),
@@ -1792,11 +1838,14 @@ class V2GLibertyGlobals:
                         c.HA_LONGITUDE,
                         self.__log,
                         switched_off=switched_off,
+                        last_try=self._forecast_retries >= self._FORECAST_RETRY_MAX,
                     )
                     self.__store_forecast_switched_off(switched_off)
+                else:
+                    break
         finally:
             self._forecast_automations_running = False
-        await self.__plan_forecast_retry(unfinished)
+        await self.__plan_forecast_retry(switch_off_failed or creating_unfinished)
 
     async def __plan_forecast_retry(self, unfinished: bool):
         """After a run that could not finish, plan one more an hour later, at

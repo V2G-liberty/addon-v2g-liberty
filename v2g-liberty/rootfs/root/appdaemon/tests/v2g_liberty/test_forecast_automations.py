@@ -114,7 +114,7 @@ def existing(automation_id, asset, sensor, active=True, kind="forecasting"):
     }
 
 
-async def ensure(client, targets, location=HOME, switched_off=None):
+async def ensure(client, targets, location=HOME, switched_off=None, last_try=False):
     log = Mock()
     await ensure_forecast_automations(
         client,
@@ -123,6 +123,7 @@ async def ensure(client, targets, location=HOME, switched_off=None):
         *location,
         log,
         switched_off=set() if switched_off is None else switched_off,
+        last_try=last_try,
     )
     return log
 
@@ -292,20 +293,26 @@ async def test_other_kinds_of_automation_do_not_count():
 @pytest.mark.parametrize(
     "public, location",
     [
-        ((MARKET,), HOME),  # no weather station at all
         ((UTRECHT, ANTWERP), (None, None)),  # no home location in HA
+        ((UTRECHT, ANTWERP), (0.0, 0.0)),  # HA's location left unset
         ((UTRECHT, ANTWERP), (59.91, 10.75)),  # Oslo: Utrecht is ~900 km away
     ],
-    ids=["no-station", "no-location", "too-far"],
+    ids=["no-location", "unset-location", "too-far"],
 )
 @pytest.mark.asyncio
 async def test_without_a_station_the_panel_forecast_goes_without_irradiance(
     public, location
 ):
+    """Trying again changes neither, so the panel does not wait; but the
+    log says so out loud, as the forecast is the poorer for it."""
     client = FakeClient(public=public)
-    await ensure(client, [panel(179, 512, "SolarEdge (set 2)")], location)
+    log = await ensure(client, [panel(179, 512, "SolarEdge (set 2)")], location)
 
     assert [a["config"] for a in client.created] == [None]
+    assert len(warnings(log)) == 1
+    # (0, 0) is a location left unset, not one far from every station.
+    expected = "km away" if location[0] else "No home location"
+    assert expected in warnings(log)[0]
 
 
 @pytest.mark.asyncio
@@ -322,8 +329,10 @@ async def test_all_of_the_netherlands_is_within_reach_of_a_station():
     [
         (TimeoutError("no answer"), (UTRECHT, ANTWERP)),
         (None, None),  # an empty answer is no "no station"
+        (None, []),  # no station at all: perhaps not public yet
+        (None, [MARKET]),  # assets, but no weather station among them
     ],
-    ids=["request-fails", "empty-answer"],
+    ids=["request-fails", "empty-answer", "empty-list", "no-station"],
 )
 @pytest.mark.asyncio
 async def test_a_failed_station_lookup_postpones_the_new_panel_forecasts(error, public):
@@ -492,6 +501,71 @@ def test_names_and_minutes():
     assert cron_for(583) == "43 * * * *"
     assert cron_for(584) == "44 * * * *"
     assert cron_for(60) == "0 * * * *"
+
+
+@pytest.mark.parametrize(
+    "error, public",
+    [(TimeoutError("no answer"), (UTRECHT, ANTWERP)), (None, [])],
+    ids=["request-fails", "no-station"],
+)
+@pytest.mark.asyncio
+async def test_on_the_last_try_a_panel_no_longer_waits_for_the_station(error, public):
+    """A lookup that keeps failing (a refusal, stations that never become
+    public) would otherwise leave the panel without a forecast for good."""
+    client = FakeClient(public=public)
+    client.lookup_error = error
+    log = await ensure(client, [panel(179, 512, "SolarEdge (set 2)")], last_try=True)
+
+    assert [a["config"] for a in client.created] == [None]
+    assert len(warnings(log)) == 1
+    assert "delete one in FlexMeasures" in warnings(log)[0]
+    log.assert_called_with(
+        "Forecasting automations for 1 sensors: 1 created, "
+        "0 switched back on, 0 already there."
+    )
+
+
+@pytest.mark.parametrize(
+    "setup, done",
+    [
+        (lambda client: None, True),  # switched off
+        (lambda client: client.automations.clear(), True),  # nothing to switch off
+        (
+            lambda client: setattr(
+                client,
+                "list_error",
+                InsufficientServerVersionError("server of 1.1.0 or above"),
+            ),
+            True,
+        ),
+        (
+            lambda client: setattr(
+                client, "list_error", ValueError("Request failed with status code 500")
+            ),
+            False,
+        ),
+    ],
+    ids=["switched-off", "none-there", "no-automations", "read-fails"],
+)
+@pytest.mark.asyncio
+async def test_a_switch_off_says_whether_it_is_done(setup, done):
+    """The caller keeps one that is not done, to try again."""
+    client = FakeClient(automations=[existing(89, 179, 512)])
+    setup(client)
+    result = await deactivate_forecast_automation(
+        client, MAINS, 512, "SolarEdge (set 2)", Mock(), switched_off=set()
+    )
+
+    assert result is done
+
+
+@pytest.mark.asyncio
+async def test_a_switch_off_without_a_connection_is_not_done():
+    result = await deactivate_forecast_automation(
+        None, MAINS, 512, "SolarEdge (set 2)", Mock(), switched_off=set()
+    )
+
+    assert result is False
 
 
 def _unreadable(client):

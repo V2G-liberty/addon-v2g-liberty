@@ -11,7 +11,8 @@ nearest weather station as a future regressor. Seita proposed the recipe:
 V2G Liberty creates them, the way it creates its assets and sensors, so a
 user who switches the feature on needs nothing from Seita. It runs after the
 grid connection is provisioned (only then do the sensors exist) and after a
-panel is saved; a removed panel's automation is set inactive, not deleted.
+panel is saved; the automation of a removed panel, or of a phase that is
+gone, is set inactive, not deleted.
 
 What it never does:
 - touch an automation that already forecasts a sensor (one Seita made by
@@ -22,7 +23,11 @@ What it never does:
   stop it: a sensor without an automation gets a new one at the next run,
   since deleted cannot be told from never made;
 - create a panel's automation while the weather station lookup failed: its
-  regressor cannot be added later, so the panel waits for the next run;
+  regressor cannot be added later, so the panel waits for the next run. No
+  public station at all counts as a failed lookup: the stations may not be
+  public yet. Only the last try of a series creates it without irradiance,
+  with a WARNING, so a lookup that keeps failing still leaves the panel a
+  forecast;
 - let a failure stop anything else: a server without automations, a refusal
   or no connection is logged, and the app carries on.
 
@@ -163,11 +168,16 @@ async def find_irradiance_sensor(
     client, latitude: float | None, longitude: float | None, log: Callable
 ) -> IrradianceSensor | None:
     """Look up the nearest weather station's irradiance sensor among the
-    public assets. None without a home location, without a station, or when
-    the nearest one is too far away; the panels' automations then go without
-    a regressor. A failed lookup raises, so the caller can try again later."""
-    if latitude is None or longitude is None:
-        log("No home location in Home Assistant: PV forecasts without irradiance.")
+    public assets. None without a home location, or when the nearest one is
+    too far away: neither changes by trying again, so the panels' automations
+    go without a regressor. A failed lookup raises, so the caller can try
+    again later; so does an answer without any station, as the stations may
+    not be public yet. (0, 0) is Home Assistant's location left unset."""
+    if latitude is None or longitude is None or (latitude == 0 and longitude == 0):
+        log(
+            "No home location in Home Assistant: PV forecasts without irradiance.",
+            level="WARNING",
+        )
         return None
     assets, _ = await client.request(
         uri="assets/public", method="GET", params={"fields": PUBLIC_ASSET_FIELDS}
@@ -176,13 +186,13 @@ async def find_irradiance_sensor(
         raise TypeError(f"the public assets came as {type(assets).__name__}")
     found = nearest_irradiance_sensor(assets, latitude, longitude)
     if found is None:
-        log("No public weather station with irradiance: PV forecasts without it.")
-        return None
+        raise LookupError("no public weather station with irradiance")
     if found.distance_km > IRRADIANCE_MAX_DISTANCE_KM:
         log(
             f"The nearest weather station with irradiance, '{found.station}', is "
             f"{found.distance_km:.0f} km away, more than "
-            f"{IRRADIANCE_MAX_DISTANCE_KM:.0f} km: PV forecasts without it."
+            f"{IRRADIANCE_MAX_DISTANCE_KM:.0f} km: PV forecasts without it.",
+            level="WARNING",
         )
         return None
     log(
@@ -201,12 +211,14 @@ async def ensure_forecast_automations(
     log: Callable,
     *,
     switched_off: set[int],
+    last_try: bool = False,
 ) -> bool:
     """Give every target sensor a forecasting automation. Never raises.
 
     Returns whether the run is unfinished: the automations could not be
     read, a sensor's creation or switch-on failed, or a panel waits for the
-    weather station lookup. The caller can then try again later.
+    weather station lookup. The caller can then try again later. On its
+    ``last_try`` a panel no longer waits: it is created without irradiance.
 
     ``switched_off`` holds the ids of the automations the app switched off
     itself; only those are switched back on, and leave the set when they are.
@@ -238,12 +250,21 @@ async def ensure_forecast_automations(
         try:
             irradiance = await find_irradiance_sensor(client, latitude, longitude, log)
         except Exception as e:
-            lookup_failed = True
-            log(
-                f"Looking up a weather station failed, new PV forecasting "
-                f"automations wait for the next run: {e}",
-                level="WARNING",
-            )
+            if last_try:
+                log(
+                    f"Looking up a weather station failed again: {e}. New PV "
+                    f"forecasting automations are made without irradiance, which "
+                    f"is not added later; delete one in FlexMeasures to have it "
+                    f"made again.",
+                    level="WARNING",
+                )
+            else:
+                lookup_failed = True
+                log(
+                    f"Looking up a weather station failed, new PV forecasting "
+                    f"automations wait for the next run: {e}",
+                    level="WARNING",
+                )
 
     created = switched_on = paused = failed = postponed = 0
     for target in targets:
@@ -324,23 +345,32 @@ async def deactivate_forecast_automation(
     log: Callable,
     *,
     switched_off: set[int],
-) -> None:
-    """Switch off the forecasting automation of a removed panel's sensor and
-    add its id to ``switched_off``. One that is already inactive is not the
-    app's to switch on later, so it is left out. Never raises."""
-    if client is None or mains_asset_id is None or sensor_id is None:
-        return
+) -> bool:
+    """Switch off the forecasting automation of a sensor that is no longer
+    used (a removed panel's, a phase's that is gone) and add its id to
+    ``switched_off``. One that is already inactive is not the app's to switch
+    on later, so it is left out. Never raises.
+
+    Returns whether it is done: switched off, or nothing to switch off. Not
+    done without a connection or after a failure; the caller keeps it to
+    try again, as the sensor is known nowhere else once it is gone."""
+    if sensor_id is None:
+        return True
+    if client is None or mains_asset_id is None:
+        return False
     try:
         existing = (await _automations_by_sensor(client, mains_asset_id)).get(sensor_id)
         if existing is None or not existing.get("active"):
-            return
+            return True
         await client.update_automation(existing["asset"], existing["id"], active=False)
         switched_off.add(existing["id"])
         log(f"Switched off the forecasting automation {existing['id']} of '{label}'.")
+        return True
     except InsufficientServerVersionError:
-        return
+        return True
     except Exception as e:
         log(
             f"Switching off the forecasting automation of '{label}' failed: {e}",
             level="WARNING",
         )
+        return False

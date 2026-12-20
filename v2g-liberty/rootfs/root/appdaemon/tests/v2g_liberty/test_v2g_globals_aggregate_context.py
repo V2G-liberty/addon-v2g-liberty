@@ -48,6 +48,9 @@ def globals_instance(monkeypatch):
     instance._V2GLibertyGlobals__log = Mock()
     # The contract and schedule settings are initialised.
     instance._V2GLibertyGlobals__process_setting = AsyncMock(return_value=True)
+    # Provisioning looks for forecasting automations still to switch off.
+    instance.v2g_settings = MagicMock()
+    instance.v2g_settings.get_object.return_value = None
     return instance
 
 
