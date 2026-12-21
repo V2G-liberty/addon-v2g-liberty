@@ -41,6 +41,7 @@
 - 🪲 BUG: The charge power per 5 minutes booked the time before a change at the new power (#594)
 - 🪲 BUG: Phase detection could save a wrong phase, or one nobody chose to save (#595)
 - 🪲 BUG: A password or a calendar URL with credentials could end up in the log (#596)
+- 🪲 BUG: A typed decimal point could vanish, and cards missed saves after a view switch (#598)
 
 ### Changed
 

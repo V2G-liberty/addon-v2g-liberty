@@ -3,7 +3,15 @@ import { customElement, query, state } from 'lit/decorators';
 import { HassEntity } from 'home-assistant-js-websocket';
 
 import { callFunction } from './util/appdaemon';
-import { renderDialogHeader, renderInputNumber, renderButton, isNewHaDialogAPI } from './util/render';
+import {
+  renderDialogHeader,
+  renderInputNumber,
+  renderButton,
+  isNewHaDialogAPI,
+  isNumberFieldValid,
+  numberFieldValue,
+  parseNumberField,
+} from './util/render';
 import { styles } from './card.styles';
 import { t } from './util/translate';
 import { DialogBase } from './dialog-base';
@@ -21,9 +29,9 @@ class EditInputNumberDialog extends DialogBase {
   public async showDialog(params: any): Promise<void> {
     super.showDialog();
     this._params = params;
-    this._value = this.hass.states[this._params.entity_id].state;
-    await this.updateComplete;
-    this._isInputValid = this._inputField.checkValidity();
+    const stateObj = this.hass.states[this._params.entity_id];
+    this._value = numberFieldValue(stateObj.state, this.hass);
+    this._isInputValid = isNumberFieldValid(this._value, stateObj);
   }
 
   protected render() {
@@ -72,14 +80,17 @@ class EditInputNumberDialog extends DialogBase {
   }
 
   private async _save(): Promise<void> {
-    this._isInputValid = this._inputField.checkValidity();
+    this._isInputValid = isNumberFieldValid(
+      this._value,
+      this.hass.states[this._params.entity_id]
+    );
     if (!this._isInputValid) {
       this._inputField.focus();
       return;
     }
     const result = await callFunction(this.hass, 'save_setting', {
       entity: this._params.entity_id,
-      value: this._value,
+      value: `${parseNumberField(this._value)}`,
     });
     this.closeDialog();
   }

@@ -2,12 +2,14 @@ import { css, CSSResultGroup, html, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators';
 import { HassEntity } from 'home-assistant-js-websocket';
 
-import { callFunction } from './util/appdaemon';
+import { callFunction, SETTINGS_LOAD_TIMEOUT_MS } from './util/appdaemon';
 import {
   InputText,
   renderButton,
   renderDialogHeader,
   renderInputNumber,
+  numberFieldValue,
+  parseNumberField,
   renderInputSelect,
   renderInputText,
   renderControlSelect,
@@ -34,12 +36,14 @@ class EditElectricityContractSettingsDialog extends DialogBase {
   @state() private _gbDnoRegion: string;
   @state() private _hasTriedToSave: boolean;
   @state() private _saveError: string;
+  @state() private _saving = false;
 
   public async showDialog(): Promise<void> {
     super.showDialog();
     this._currentPage = 'contract-selection';
     this._hasTriedToSave = false;
     this._saveError = null;
+    this._saving = false;
     this._electricityContract =
       this.hass.states[entityIds.electricityContract].state;
     // Empty unless the generic contract is the stored one: whoever picks it
@@ -49,10 +53,16 @@ class EditElectricityContractSettingsDialog extends DialogBase {
       this.hass.states[entityIds.electricityContractSettingsInitialised]
         ?.state === 'on';
     this._energyPriceVat = isGenericStored
-      ? this.hass.states[entityIds.energyPriceVat].state
+      ? numberFieldValue(
+          this.hass.states[entityIds.energyPriceVat].state,
+          this.hass
+        )
       : '';
     this._energyPriceMarkup = isGenericStored
-      ? this.hass.states[entityIds.energyPriceMarkup].state
+      ? numberFieldValue(
+          this.hass.states[entityIds.energyPriceMarkup].state,
+          this.hass
+        )
       : '';
     this._ownConsumptionPriceEntityId = defaultState(
       this.hass.states[entityIds.ownConsumptionPriceEntityId],
@@ -185,14 +195,7 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         'back',
         true
       )}
-      ${renderButton(
-        this.hass,
-        this._save,
-        true,
-        this.hass.localize('ui.common.save'),
-        false,
-        'save'
-      )}
+      ${this._renderSaveButton()}
     `;
   }
 
@@ -238,14 +241,7 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         'back',
         true
       )}
-      ${renderButton(
-        this.hass,
-        this._save,
-        true,
-        this.hass.localize('ui.common.save'),
-        false,
-        'save'
-      )}
+      ${this._renderSaveButton()}
     `;
   }
 
@@ -268,14 +264,7 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         'back',
         true
       )}
-      ${renderButton(
-        this.hass,
-        this._save,
-        true,
-        this.hass.localize('ui.common.save'),
-        false,
-        'save'
-      )}
+      ${this._renderSaveButton()}
 
     `;
   }
@@ -322,6 +311,19 @@ class EditElectricityContractSettingsDialog extends DialogBase {
     return html`<div class="invalid">${tp(key, limits)}</div>`;
   }
 
+  // Disabled while a save is under way, so a second press cannot send it
+  // twice.
+  private _renderSaveButton() {
+    return renderButton(
+      this.hass,
+      this._save,
+      true,
+      this._saving ? tp('saving') : this.hass.localize('ui.common.save'),
+      this._saving,
+      'save'
+    );
+  }
+
   private _continue(): void {
     this._currentPage = 'contract-details';
   }
@@ -352,8 +354,8 @@ class EditElectricityContractSettingsDialog extends DialogBase {
     const nlGenericArgs =
       selected === 'nl_generic'
         ? {
-            vat: Number(this._energyPriceVat),
-            markup: Number(this._energyPriceMarkup),
+            vat: parseNumberField(this._energyPriceVat),
+            markup: parseNumberField(this._energyPriceMarkup),
           }
         : {};
     const amberArgs =
@@ -379,11 +381,16 @@ class EditElectricityContractSettingsDialog extends DialogBase {
       ...octopusArgs,
     };
     this._saveError = null;
+    this._saving = true;
     try {
+      // The app answers as soon as the settings are stored, before it
+      // restarts its schedules, so a short wait is enough: a stopped or
+      // restarting app should be reported, not waited a minute for.
       const result = await callFunction(
         this.hass,
         'save_electricity_contract_settings',
-        args
+        args,
+        SETTINGS_LOAD_TIMEOUT_MS
       );
       // A refusal stored nothing; say why and keep the dialog open.
       if (result?.error) {
@@ -392,7 +399,9 @@ class EditElectricityContractSettingsDialog extends DialogBase {
       }
       this.closeDialog();
     } catch (e) {
-      this._saveError = `${e}`;
+      this._saveError = tp('save-error-unreachable');
+    } finally {
+      this._saving = false;
     }
   }
 
@@ -433,15 +442,15 @@ class EditElectricityContractSettingsDialog extends DialogBase {
 /**
  * Whether a price component of the generic contract is filled in and within
  * the limits of its helper. Empty is refused, 0 is fine: whoever picks this
- * contract enters both values. Number('') is 0, hence the explicit check.
+ * contract enters both values. A comma counts as the decimal separator; an
+ * empty field is no number (parseNumberField).
  */
 function isPriceComponentValid(
   value: string,
   stateObj: HassEntity,
   whole: boolean
 ): boolean {
-  if (`${value ?? ''}`.trim() === '') return false;
-  const number = Number(value);
+  const number = parseNumberField(value);
   return (
     !isNaN(number) &&
     number >= Number(stateObj.attributes.min) &&

@@ -11,6 +11,9 @@ import {
   renderDialogHeader,
   renderInputBoolean,
   renderInputNumber,
+  isNumberFieldValid,
+  numberFieldValue,
+  parseNumberField,
   renderInputText,
   renderSelectOptionWithLabel,
   isNewHaDialogAPI,
@@ -157,9 +160,9 @@ class EditChargerSettingsDialog extends DialogBase {
       this.hass.states[entityIds.chargerHostname],
       ''
     );
-    this._chargerPort = defaultState(
-      this.hass.states[entityIds.chargerPort],
-      this._defaultPort()
+    this._chargerPort = numberFieldValue(
+      defaultState(this.hass.states[entityIds.chargerPort], this._defaultPort()),
+      this.hass
     );
     this._chargerConnectionStatus = '';
     this._useReducedMaxPower =
@@ -420,11 +423,8 @@ class EditChargerSettingsDialog extends DialogBase {
   }
 
   private _isChargerPortValid() {
-    return (
-      !this._chargerPortField ||
-      typeof this._chargerPortField.checkValidity !== 'function' ||
-      (this._chargerPort && this._chargerPortField.checkValidity())
-    );
+    const portState = this.hass.states[entityIds.chargerPort];
+    return !portState || isNumberFieldValid(this._chargerPort, portState);
   }
 
   private _isBusyConnecting() {
@@ -530,10 +530,10 @@ class EditChargerSettingsDialog extends DialogBase {
   // number passes it. So the limits are checked here, with the charger's own
   // maximum as the ceiling.
   private _powerError(value: string, entityId: string): string | null {
-    const power = Number(value);
+    const power = parseNumberField(value);
     const min = Number(this.hass.states[entityId]?.attributes.min ?? 0);
     const max = Number(this._maxAvailablePower);
-    if (value === '' || !Number.isInteger(power)) {
+    if (!Number.isInteger(power)) {
       return tp('3-power-details.power-invalid');
     }
     if (power < min) return tp('3-power-details.power-too-low', { min });
@@ -575,7 +575,7 @@ class EditChargerSettingsDialog extends DialogBase {
     // 1380 is the entity's minimum and initial value: never chosen, so not set.
     return state === undefined || state === 'unknown' || parseInt(state, 10) === 1380
       ? this._maxAvailablePower
-      : state;
+      : numberFieldValue(state, this.hass);
   }
 
   private async _goToPowerDetails(): Promise<void> {
@@ -588,7 +588,7 @@ class EditChargerSettingsDialog extends DialogBase {
       this._chargerPortField.focus();
       return;
     }
-    this._chargerPort = `${parseInt(this._chargerPort, 10)}`;
+    this._chargerPort = `${parseNumberField(this._chargerPort)}`;
     // The test cannot be cancelled, so remember what it is testing: if the
     // user goes back and picks another type meanwhile, its answer says
     // nothing about the now-selected charger and must be dropped.
@@ -678,8 +678,8 @@ class EditChargerSettingsDialog extends DialogBase {
       useReducedMaxChargePower: isUsingReducedMaxPower,
       ...(isUsingReducedMaxPower
         ? {
-            maxChargingPower: this._chargerMaxChargingPower,
-            maxDischargingPower: this._chargerMaxDischargingPower,
+            maxChargingPower: `${parseNumberField(this._chargerMaxChargingPower)}`,
+            maxDischargingPower: `${parseNumberField(this._chargerMaxDischargingPower)}`,
           }
         : {}),
       ...(phase !== null ? { connected_to_phase: phase } : {}),
