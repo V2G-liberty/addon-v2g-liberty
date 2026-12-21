@@ -58,6 +58,12 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     reported_charge_power: int | float | None = None
 
     @property
+    def is_active(self) -> bool:
+        """Whether the app drives the charger: set_active, not set_inactive
+        (charge mode Stop), was called last."""
+        return bool(self._am_i_active)
+
+    @property
     def min_charge_power_w(self) -> int:
         """The smallest power above 0 W this charger charges at, in W.
 

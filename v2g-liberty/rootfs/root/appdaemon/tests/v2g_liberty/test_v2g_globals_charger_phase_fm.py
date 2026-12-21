@@ -66,22 +66,39 @@ def _written(instance):
 
 
 @pytest.mark.asyncio
-async def test_a_detected_phase_is_written_to_the_charger_asset(globals_instance):
+async def test_a_detected_phase_is_only_proposed(globals_instance):
+    """The dialog's Save stores it, and writes it to the charger asset, like
+    everything else in that flow: a detection that ran on after the dialog
+    was closed stored a phase nobody saved."""
+    result = {
+        "success": True,
+        "connected_to_phase": [2],
+        "detected_at": "2026-10-12T17:00:00+02:00",
+        "error": None,
+        "charge_test_only": False,
+    }
     detector = MagicMock()
-    detector.run = AsyncMock(
-        return_value={
-            "success": True,
-            "connected_to_phase": [2],
-            "detected_at": "2026-10-12T17:00:00+02:00",
-        }
-    )
+    detector.run = AsyncMock(return_value=result)
     with patch(_DETECTOR, return_value=detector):
         await globals_instance._V2GLibertyGlobals__detect_charger_phase("event", {}, {})
     await _let_background_tasks_run()
 
-    assert _written(globals_instance) == [{"connected_to_phase": [2]}]
-    # The fuse guard writes its sensor at once, not at its next tick.
-    assert len(_phase_signals(globals_instance)) == 1
+    globals_instance.hass.fire_event.assert_called_once_with(
+        "detect_charger_phase.result", **result
+    )
+    globals_instance.v2g_settings.store_object.assert_not_called()
+    assert _written(globals_instance) == []
+    assert _phase_signals(globals_instance) == []
+
+
+@pytest.mark.asyncio
+async def test_the_dialog_can_cancel_a_running_detection(globals_instance):
+    with patch(_DETECTOR) as detector_class:
+        await globals_instance._V2GLibertyGlobals__cancel_charger_phase_detection(
+            "event", {}, {}
+        )
+
+    detector_class.request_cancel.assert_called_once_with()
 
 
 @pytest.mark.asyncio

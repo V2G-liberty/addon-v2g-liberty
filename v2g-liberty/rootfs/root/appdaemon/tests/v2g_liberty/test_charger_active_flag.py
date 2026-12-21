@@ -287,3 +287,12 @@ async def test_the_driver_remembers_the_power_the_charger_reported(charger):
     assert charger.reported_charge_power == 4400
     await charger._handle_charge_power_change(new_power="unavailable")
     assert charger.reported_charge_power == 0
+
+
+@pytest.mark.asyncio
+async def test_the_driver_says_whether_it_is_active(charger):
+    """The phase detection waits for the Stop to make it inactive."""
+    await charger.set_inactive()
+    assert charger.is_active is False
+    await charger.set_active()
+    assert charger.is_active is True

@@ -488,6 +488,9 @@ class V2GLibertyGlobals:
         self.hass.listen_event(self.__test_grid_entities, "test_grid_entities")
         self.hass.listen_event(self.__detect_grid_entities, "detect_grid_entities")
         self.hass.listen_event(self.__detect_charger_phase, "detect_charger_phase")
+        self.hass.listen_event(
+            self.__cancel_charger_phase_detection, "cancel_charger_phase_detection"
+        )
         self.hass.listen_event(self.__get_solar_panels, "get_solar_panels")
         self.hass.listen_event(self.__save_solar_panel, "save_solar_panel")
         self.hass.listen_event(self.__delete_solar_panel, "delete_solar_panel")
@@ -2081,9 +2084,10 @@ class V2GLibertyGlobals:
         )
 
     async def __detect_charger_phase(self, event, data, kwargs):
-        """Run automatic charger phase detection.
+        """Run automatic charger phase detection, from the charger dialog.
 
-        Triggered from the UI or automatically when conditions are met.
+        Stores nothing: the dialog proposes the detected phase, and its Save
+        stores it, like everything else in that flow.
         """
         self.__log("called")
 
@@ -2106,20 +2110,13 @@ class V2GLibertyGlobals:
             ),
         )
         result = await detector.run()
-
-        if result["success"]:
-            self.v2g_settings.store_object(
-                "charger_phase",
-                {
-                    "connected_to_phase": result["connected_to_phase"],
-                    "detected_at": result["detected_at"],
-                },
-            )
-            self.__initialise_charger_phase_settings()
-            self.__signal_charger_phase_changed()
-            asyncio.ensure_future(self.__write_charger_phase_to_fm())
-
         self.hass.fire_event("detect_charger_phase.result", **result)
+
+    async def __cancel_charger_phase_detection(self, event, data, kwargs):
+        """The charger dialog was closed, or left or saved another way,
+        while a detection ran."""
+        if ChargerPhaseDetector.request_cancel():
+            self.__log("Phase detection cancelled from the dialog.")
 
     # ── Grid entity validation ─────────────────────────────────────────
 

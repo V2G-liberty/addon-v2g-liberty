@@ -337,7 +337,9 @@
           "baseline": "Nulmeting…",
           "charge-test": "Laadtest…",
           "discharge-test": "Ontlaadtest…",
-          "success": "Vastgesteld: fase %{label}",
+          "success": "Gevonden: fase %{label}. Sla op om dit te bewaren.",
+          "success-charge-test-only": "Gevonden: fase %{label}, alleen met de laadtest: de auto stond op de ondergrens van het schema, dus er was geen ontlaadtest ter controle. Sla op om dit te bewaren.",
+          "close-stops": "Sluit je dit venster, dan stopt de detectie.",
           "failed": "De detectie is mislukt. Je kunt de fase handmatig kiezen.",
           "timeout": "De detectie duurde te lang. Je kunt de fase handmatig kiezen."
         }

@@ -94,6 +94,10 @@ class EditChargerSettingsDialog extends DialogBase {
   @state() private _detectStep: string = '';
   @state() private _detectError: string = '';
   @state() private _detectSuccess: string = '';
+  // The running detection's result, and its number: a result that arrives
+  // after a cancel belongs to an older number and is ignored.
+  private _detectResult: Promise<{ [key: string]: any }> | null = null;
+  private _detectRun: number = 0;
 
   @query(`[test-id='${entityIds.chargerHostname}']`) private _chargerHostField;
   @query(`[test-id='${entityIds.chargerPort}']`) private _chargerPortField;
@@ -794,6 +798,9 @@ class EditChargerSettingsDialog extends DialogBase {
             <ha-spinner size="small"></ha-spinner>
             <span>${this._detectStep || tp('phase.detect.starting')}</span>
           </div>
+          <p style="font-size: 0.875em; color: var(--secondary-text-color);">
+            ${tp('phase.detect.close-stops')}
+          </p>
         </div>
       `;
     }
@@ -814,12 +821,7 @@ class EditChargerSettingsDialog extends DialogBase {
           <div style="margin-bottom: 12px;">
             <ha-alert alert-type="warning">${this._detectError}</ha-alert>
           </div>
-          ${renderButton(
-            this.hass,
-            () => this._startDetection(),
-            false,
-            tc('retry')
-          )}
+          ${this._renderDetectButton(tc('retry'))}
         </div>
       `;
     }
@@ -841,17 +843,30 @@ class EditChargerSettingsDialog extends DialogBase {
         <p style="font-size: 0.875em; color: var(--secondary-text-color);">
           ${tp('phase.detect.explain')}
         </p>
-        ${renderButton(
-          this.hass,
-          () => this._startDetection(),
-          false,
-          tp('phase.detect.start')
-        )}
+        ${this._renderDetectButton(tp('phase.detect.start'))}
       </div>
     `;
   }
 
+  // Between Save (filled) and Back (neutral outline) in weight: an action,
+  // but not the one that ends the page. Not in the footer, so no slot.
+  private _renderDetectButton(label: string) {
+    return html`
+      <ha-button
+        @click=${() => this._startDetection()}
+        appearance="outlined"
+        variant="brand"
+        test-id="detect"
+        size="s"
+        style="width: auto; min-width: 5em;"
+      >
+        ${label}
+      </ha-button>
+    `;
+  }
+
   private async _startDetection() {
+    const run = ++this._detectRun;
     this._detecting = true;
     this._detectStep = '';
     this._detectError = '';
@@ -860,6 +875,7 @@ class EditChargerSettingsDialog extends DialogBase {
     // Subscribe to progress events
     const unsub = await this.hass.connection.subscribeEvents<HassEvent>(
       (event: HassEvent) => {
+        if (run !== this._detectRun) return;
         const step = event.data.step;
         if (step === 'baseline')
           this._detectStep = tp('phase.detect.baseline');
@@ -872,37 +888,67 @@ class EditChargerSettingsDialog extends DialogBase {
     );
 
     try {
-      const result = await callFunction(
+      // A detection takes up to about 5.5 minutes: a minute for the charger
+      // and meter to come to rest, two tests of 2 minutes, and the restore.
+      this._detectResult = callFunction(
         this.hass,
         'detect_charger_phase',
         {},
-        180 * 1000 // 3 min timeout
+        6 * 60 * 1000
       );
+      const result = await this._detectResult;
+      if (run !== this._detectRun) return;
 
       if (result.success) {
+        // Proposed, not stored: Save stores it, like the rest of the flow.
         this._selectedPhase = asSelectablePhase(result.connected_to_phase);
         this._detectError = '';
         const phase = result.connected_to_phase;
         const label = Array.isArray(phase)
           ? phase.map(p => `L${p}`).join(', ')
           : `L${phase}`;
-        this._detectSuccess = tp('phase.detect.success', { label });
+        this._detectSuccess = result.charge_test_only
+          ? tp('phase.detect.success-charge-test-only', { label })
+          : tp('phase.detect.success', { label });
       } else {
         this._detectSuccess = '';
         this._detectError = result.error || tp('phase.detect.failed');
       }
     } catch (e) {
-      this._detectError = tp('phase.detect.timeout');
+      if (run === this._detectRun) this._detectError = tp('phase.detect.timeout');
     } finally {
       unsub();
-      this._detecting = false;
+      if (run === this._detectRun) this._detecting = false;
     }
+  }
+
+  // Closing the dialog, going back or saving another choice stops a running
+  // detection: nothing is stored before Save, and the charger should not go
+  // on testing with nobody watching. Resolves once the detection has stopped
+  // and restored the charge mode.
+  private async _cancelDetection(): Promise<void> {
+    if (!this._detecting) return;
+    const running = this._detectResult;
+    this._detectRun++;
+    this._detecting = false;
+    this._detectStep = '';
+    this.hass.callApi('POST', 'events/cancel_charger_phase_detection', {});
+    await running?.catch(() => undefined);
+  }
+
+  public closeDialog(): void {
+    this._cancelDetection();
+    super.closeDialog();
   }
 
   private _renderPhaseBackButton() {
     return renderButton(
       this.hass,
-      () => { this._showPhaseStep = false; this._triedSavePhase = false; },
+      () => {
+        this._cancelDetection();
+        this._showPhaseStep = false;
+        this._triedSavePhase = false;
+      },
       false,
       this.hass.localize('ui.common.back'),
       false,
@@ -911,10 +957,15 @@ class EditChargerSettingsDialog extends DialogBase {
     );
   }
 
-  private _handleSavePhase() {
+  private async _handleSavePhase() {
     this._triedSavePhase = true;
     if (this._selectedPhase === null) return;
-    this._savePhase(this._selectedPhase);
+    const phase = this._selectedPhase;
+    // A detection still running is stopped first: saving swaps in a new
+    // driver, which must not happen while the detection restores the mode.
+    this._savingPhase = true;
+    await this._cancelDetection();
+    this._savePhase(phase);
   }
 
   private async _savePhase(phase: number | number[]) {

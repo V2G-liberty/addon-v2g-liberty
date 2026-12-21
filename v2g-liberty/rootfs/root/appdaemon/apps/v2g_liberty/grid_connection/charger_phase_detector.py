@@ -4,9 +4,9 @@ Runs a short charge (and optionally discharge) test while observing which
 phase of the grid connection responds, to determine the charger's phase.
 
 The algorithm:
-1. Rest: wait until the charger reports 0 W and every grid sensor has
-   reported since, at most a minute: started while the car (dis)charges, a
-   baseline taken too soon hides the test's own change
+1. Rest: wait until the charger has reported 0 W for 10 s, at most a
+   minute: started while the car (dis)charges, a baseline taken too soon
+   hides the test's own change
 2. Baseline: snapshot of the net power per phase (instant, get_state reads)
 3. Charge test: charge at the test power, poll every 5 sec until a clear
    result is found or max 2 min timeout. Charger may take time to ramp up.
@@ -39,11 +39,14 @@ power, at most the configured maximum discharge power. The thresholds follow
 the power of each test, so the change on the meter stays clear, and the house
 keeps the rest of the phase for the up to two minutes a test takes.
 
-Results are stored via the provided save callback and reported via HA events.
+The detector stores nothing: v2g_globals reports the result to the dialog,
+which proposes the phase, and the dialog's Save stores it. Closing the dialog,
+going back or saving another choice cancels a running detection: it stops at
+its next check, at most a poll interval later, and restores the charge mode.
 """
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import datetime
 
 from .. import constants as c
 from .fuse_guard import BLIND_SHARE, NOMINAL_VOLTAGE_V
@@ -68,6 +71,10 @@ _HIDDEN_BY = (
 )
 
 
+class _Cancelled(Exception):
+    """The user cancelled the detection."""
+
+
 def detection_power_w(max_charge_power_w: int, capacity_per_phase_a: int) -> int:
     """The power for the charge test; the discharge test uses at most this.
 
@@ -85,7 +92,11 @@ class ChargerPhaseDetector:
 
     _POLL_INTERVAL = 5  # seconds between polls
     _TEST_TIMEOUT = 120  # max seconds per charge/discharge test
-    _REST_POLL = 1  # seconds between checks while waiting for rest
+    _REST_POLL = 1  # seconds between checks while waiting
+    _INACTIVE_TIMEOUT = 10  # max seconds to wait for the Stop to reach the driver
+    # Seconds the charger must report 0 W before the baseline: a P1 meter
+    # reports every 1 (DSMR 5) to 10 s (DSMR 4).
+    _METER_SETTLE = 10
     _REST_TIMEOUT = 60  # max seconds to wait for rest; then measure anyway
     _MIN_DELTA_FACTOR = 0.5  # delta must be >= 50% of the test power
 
@@ -97,6 +108,16 @@ class ChargerPhaseDetector:
     # v2g_globals.__detect_charger_phase), so the guard has to live on the
     # class rather than on the instance.
     _is_running: bool = False
+    # Set by request_cancel(), from the dialog; read at every check.
+    _cancel_requested: bool = False
+
+    @classmethod
+    def request_cancel(cls) -> bool:
+        """Ask a running detection to stop. Whether one was running."""
+        if not cls._is_running:
+            return False
+        cls._cancel_requested = True
+        return True
 
     def __init__(
         self,
@@ -138,6 +159,8 @@ class ChargerPhaseDetector:
                 detected_at: str (ISO 8601) | None
                 success: bool
                 error: str | None
+                charge_test_only: bool, True when no discharge test
+                    cross-checked a successful result
         """
         self._log(f"Starting charger phase detection at {self._charge_power} W")
 
@@ -146,8 +169,21 @@ class ChargerPhaseDetector:
             return self._failure(
                 "Phase detection is already running. Please wait for it to finish."
             )
+        # Claimed before the first await, released whatever happens.
+        ChargerPhaseDetector._is_running = True
+        try:
+            return await self._run()
+        finally:
+            ChargerPhaseDetector._is_running = False
+            ChargerPhaseDetector._cancel_requested = False
 
-        # Check preconditions
+    @staticmethod
+    def _check_cancelled():
+        if ChargerPhaseDetector._cancel_requested:
+            raise _Cancelled
+
+    async def _run(self) -> dict:
+        """The detection itself, once the run is claimed."""
         if not await self._evse.is_car_connected():
             return self._failure(
                 "No car connected. Please connect your car to the charger "
@@ -165,20 +201,8 @@ class ChargerPhaseDetector:
                 f"got {len(self._production_entities)}"
             )
 
-        soc = await self._evse.get_car_soc()
-        soc = soc if isinstance(soc, (int, float)) else None
-        if soc is not None and soc >= FULL_SOC:
-            return self._failure(
-                f"The car is almost full ({soc:.0f} %), so it cannot take the "
-                "charge test. Try again once it is below "
-                f"{FULL_SOC} %, or choose the phase by hand."
-            )
-
-        # Claim the run before touching the charge mode: everything below has
-        # to end up in the finally that restores it.
-        ChargerPhaseDetector._is_running = True
-
-        # Pause charging: remember current charge_mode and set to "Stop"
+        # Pause charging: remember current charge_mode and set to "Stop".
+        # Everything below has to end up in the finally that restores it.
         original_charge_mode = await self._hass.get_state("input_select.charge_mode")
         try:
             self._log(f"Pausing charge_mode (was: {original_charge_mode})")
@@ -187,9 +211,23 @@ class ChargerPhaseDetector:
                 entity_id="input_select.charge_mode",
                 option="Stop",
             )
+            if original_charge_mode != "Stop":
+                await self._wait_for_inactive()
             # Re-activate EVSE client so detection can control the charger
             # (charge_mode "Stop" deactivates it)
             await self._evse.set_active()
+
+            # Read now, not before the Stop: with nothing cached the Quasar
+            # reads the SoC by charging briefly.
+            soc = await self._evse.get_car_soc()
+            soc = soc if isinstance(soc, (int, float)) else None
+            if soc is not None and soc >= FULL_SOC:
+                return self._failure(
+                    f"The car is almost full ({soc:.0f} %), so it cannot take the "
+                    "charge test. Try again once it is below "
+                    f"{FULL_SOC} %, or choose the phase by hand."
+                )
+
             await self._wait_for_rest()
 
             # Step 1: Baseline (instant snapshot via get_state)
@@ -203,6 +241,7 @@ class ChargerPhaseDetector:
                 )
 
             # Step 2: Charge test (poll until clear result or timeout)
+            self._check_cancelled()
             self._fire_progress("charge_test")
             await self._evse.start_charge_with_power(
                 charge_power=self._charge_power, source="phase_detection"
@@ -222,13 +261,17 @@ class ChargerPhaseDetector:
             discharge_delta = None
             discharge_power = min(self._charge_power, c.CHARGER_MAX_DISCHARGE_POWER)
             is_bidi = c.CHARGER_MAX_DISCHARGE_POWER > 0
-            if is_bidi and soc is not None and soc <= c.CAR_MIN_SOC_IN_PERCENT:
+            skipped_discharge = (
+                is_bidi and soc is not None and soc <= c.CAR_MIN_SOC_IN_PERCENT
+            )
+            if skipped_discharge:
                 # The driver would discharge at 0 W: the charge test decides.
                 self._log(
                     f"SoC {soc:.0f} % is at or below the minimum "
                     f"({c.CAR_MIN_SOC_IN_PERCENT} %): no discharge test."
                 )
             elif is_bidi:
+                self._check_cancelled()
                 self._fire_progress("discharge_test")
                 self._log(f"Discharge test at {discharge_power} W")
                 await self._evse.start_charge_with_power(
@@ -249,7 +292,18 @@ class ChargerPhaseDetector:
             result = self._determine_phase(
                 charge_delta, discharge_delta, discharge_power
             )
-            return self._checked_against_the_charger(result)
+            result = self._checked_against_the_charger(result)
+            if skipped_discharge and result["success"]:
+                self._log(
+                    "This result rests on the charge test only: no discharge "
+                    "test cross-checked it."
+                )
+                result["charge_test_only"] = True
+            return result
+
+        except _Cancelled:
+            # The finally stops the charger and restores the charge mode.
+            return self._failure("Detection cancelled.")
 
         except Exception as e:
             # Ensure charger is stopped on any error
@@ -274,46 +328,56 @@ class ChargerPhaseDetector:
                     await self._evse.set_inactive()
             except Exception:
                 self._log("Failed to restore charge_mode", level="WARNING")
-            finally:
-                ChargerPhaseDetector._is_running = False
+
+    async def _wait_for_inactive(self):
+        """Wait until the Stop has made the driver inactive, at most
+        _INACTIVE_TIMEOUT seconds.
+
+        main_app calls set_inactive when the mode change reaches it, after
+        the service call has returned. The driver's last call wins, so a
+        set_active of the detector before it would be undone, and the
+        charger would refuse the test's power."""
+        waited = 0
+        while self._evse.is_active:
+            if waited >= self._INACTIVE_TIMEOUT:
+                self._log(
+                    f"Charger not made inactive {self._INACTIVE_TIMEOUT} s after "
+                    "Stop; going on.",
+                    level="WARNING",
+                )
+                return
+            await asyncio.sleep(self._REST_POLL)
+            self._check_cancelled()
+            waited += self._REST_POLL
 
     async def _wait_for_rest(self):
-        """Wait until the charger reports 0 W and every grid sensor has
-        reported since, at most _REST_TIMEOUT seconds; then measure anyway.
+        """Wait until the charger has reported 0 W for _METER_SETTLE seconds,
+        at most _REST_TIMEOUT seconds; then measure anyway.
 
-        A sensor counts as reported by its last_reported, which moves on
-        every report, also of an unchanged value. A charger that has
-        reported no power yet counts as at rest."""
-        rest_at = None
+        The settle time gives the meter the time to show the charger at
+        rest. A fixed time, because AppDaemon's state cache cannot tell a
+        meter that reports an unchanged value from one that does not: HA
+        sends such a report as state_reported, which does not reach it. A
+        charger that has reported no power yet counts as at rest."""
+        rest_since = None
         waited = 0
         while waited < self._REST_TIMEOUT:
             power = getattr(self._evse, "reported_charge_power", None)
-            if rest_at is None and (not isinstance(power, (int, float)) or power == 0):
-                rest_at = datetime.now(UTC)
-            if rest_at is not None and await self._all_reported_since(rest_at):
+            if isinstance(power, (int, float)) and power != 0:
+                rest_since = None
+            elif rest_since is None:
+                rest_since = waited
+            if rest_since is not None and waited - rest_since >= self._METER_SETTLE:
                 self._log(f"Charger and meter at rest after {waited} s.")
                 return
             await asyncio.sleep(self._REST_POLL)
+            self._check_cancelled()
             waited += self._REST_POLL
         self._log(
-            f"Charger or meter not seen at rest after {self._REST_TIMEOUT} s; "
+            f"Charger not seen at rest after {self._REST_TIMEOUT} s; "
             "measuring the baseline anyway.",
             level="WARNING",
         )
-
-    async def _all_reported_since(self, moment: datetime) -> bool:
-        """Whether every grid sensor reported after ``moment``."""
-        for entity_id in [*self._consumption_entities, *self._production_entities]:
-            full = await self._hass.get_state(entity_id, attribute="all")
-            if not isinstance(full, dict):
-                return False
-            try:
-                reported = datetime.fromisoformat(str(full.get("last_reported")))
-            except ValueError:
-                return False
-            if reported <= moment:
-                return False
-        return True
 
     @staticmethod
     def _soc_text(soc: float | None) -> str:
@@ -354,6 +418,7 @@ class ChargerPhaseDetector:
 
         while elapsed < self._TEST_TIMEOUT:
             await asyncio.sleep(self._POLL_INTERVAL)
+            self._check_cancelled()
             elapsed += self._POLL_INTERVAL
 
             readings = await self._read_net_power()
@@ -499,6 +564,7 @@ class ChargerPhaseDetector:
             "detected_at": now,
             "success": True,
             "error": None,
+            "charge_test_only": False,
         }
 
     def _failure(self, error: str) -> dict:
