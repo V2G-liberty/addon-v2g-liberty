@@ -75,9 +75,11 @@ The contract, as agreed with Seita (kick-off document, 24 and 26 November
   are not read. The band is what the curve reaches, one range per mode, so
   float noise around a jump cannot merge two modes or cut a band in two.
   The share is 1 for a curve that moves and 0 for a flat one, which
-  follows the plan: for the log and the sensor only. A rule without a curve, from an older server, is read from
-  ``react`` and ``band`` as above. ``ReactionSchedule.rules_with_curve``
-  says how many rules come with a curve.
+  follows the plan: for the log and the sensor only. A rule without a
+  curve, from an older server, is read from ``react`` and ``band`` as
+  above; an absent or null ``curve`` is no curve, an empty one is refused.
+  ``ReactionSchedule.rules_with_curve`` says how many rules come with a
+  curve.
 """
 
 import math
@@ -269,10 +271,10 @@ def parse_reaction(schedule: dict, sensor_id: int) -> ReactionSchedule | None:
         rules=rules,
         # Under the change every rule carries a curve and under today's
         # release none (Seita). Counting every rule shows a schedule that is
-        # neither, a half-rolled-out change or a bug, in the log. Absent,
-        # null or empty counts as no curve. The parse has made sure every
-        # entry is an object.
-        rules_with_curve=sum(1 for entry in reaction if entry.get("curve")),
+        # neither, a half-rolled-out change or a bug, in the log. Absent or
+        # null counts as no curve. The parse has made sure every entry is an
+        # object, and refused an empty curve.
+        rules_with_curve=sum(1 for entry in reaction if entry.get("curve") is not None),
     )
 
 
@@ -324,7 +326,7 @@ def _parse_slot(
     what = f"slot {index}"
     if not isinstance(entry, dict):
         raise InvalidReactionError(f"{what}: the rule is not an object")
-    if entry.get("curve"):
+    if entry.get("curve") is not None:
         return _parse_curve_slot(what, entry, value, start, factor)
     missing = [key for key in ("reference", "react", "band") if key not in entry]
     if missing:

@@ -597,7 +597,8 @@ class TestMeter:
     async def test_a_silence_warns_once_per_schedule(self, engine, clock, caplog):
         """The meter sends a sample only when its reading changes, so a
         quiet house falls silent again and again. The first silence of a
-        schedule is a warning, later ones and the returns are debug."""
+        schedule is a warning and its end is info, so the log shows the
+        meter came back; later silences and their ends are debug."""
 
         async def silence():
             clock.tick(eng.STALE_AFTER_S + 1)
@@ -612,7 +613,9 @@ class TestMeter:
             await silence()
         warnings = [r for r in caplog.records if "No grid sample" in r.getMessage()]
         assert [r.levelname for r in warnings] == ["WARNING"]
-        assert "Meter back" not in caplog.text
+        backs = [r for r in caplog.records if "Meter back" in r.getMessage()]
+        assert [r.levelname for r in backs] == ["INFO"]
+        assert caplog.records.index(backs[0]) > caplog.records.index(warnings[0])
         caplog.clear()
         with caplog.at_level(logging.DEBUG):
             await silence()

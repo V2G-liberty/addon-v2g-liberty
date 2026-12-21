@@ -162,15 +162,27 @@ class TestParseFixtures:
         assert rules.rules_with_curve == 4
         assert repr(rules).endswith("slots=4, curve=yes)")
 
-    def test_an_absent_null_or_empty_curve_is_no_curve(self):
+    def test_an_absent_or_null_curve_is_no_curve(self):
         assert rules_of("schedule_with_reaction").rules_with_curve == 0
         schedule = fixture("schedule_with_curve")
         for entry in schedule["reaction"]:
             entry["curve"] = None
-        schedule["reaction"][0]["curve"] = []
+        del schedule["reaction"][0]["curve"]
         rules = parse_reaction(schedule, sensor_id=CHARGER)
         assert rules.rules_with_curve == 0
+        assert all(slot.curve is None for slot in rules.rules)
         assert repr(rules).endswith("slots=4, curve=no)")
+
+    def test_an_empty_curve_is_refused_as_a_curve(self):
+        """Not read as a rule without a curve, which would refuse it for
+        lacking react and band: the reason names the curve."""
+        schedule = fixture("schedule_curve_only")
+        schedule["reaction"][0]["curve"] = []
+        with pytest.raises(
+            InvalidReactionError,
+            match=re.escape("slot 0: ReactionRule.curve should have at least one"),
+        ):
+            parse_reaction(schedule, sensor_id=CHARGER)
 
     def test_curves_on_some_rules_only_show_as_mixed(self):
         """The contract has a curve on every rule or on none. A schedule in

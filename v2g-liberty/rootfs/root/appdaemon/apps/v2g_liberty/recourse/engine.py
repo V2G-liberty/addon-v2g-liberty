@@ -61,37 +61,37 @@ without one the plan minus the share of the deviation, held inside the band
 - A setpoint beyond the band, below its lowest or above its highest bound,
   is a **band exit** once it has lasted DWELL_S: the deviation is more than
   the charger may absorb. The setpoint before the band is ``asked()`` in
-  rules.py: under a curve, the deviation beyond the curve's ends. Beyond means more than EXIT_TOLERANCE_W past the
-  edge: float noise on a reference served in MW, and meter noise, are not
-  exits. A setpoint in the charger's dead zone is not either: it is rounded
-  onto the band, never counted. An excursion ends once the setpoint has
-  been back inside for EXIT_END_DWELL_S: a shorter return, such as the
-  half-updated reading between a phase's consumption and production
-  updates, or a flicker on the edge, does not end it, does not start a
-  fresh dwell, and counts no energy while inside. Shorter excursions are
-  counted, and the energy past the band is integrated over every
-  excursion, each reading outside held until the next as the drift does,
-  up to the moment the setpoint went inside. A meter that falls silent, or
-  a spell without a verdict, or a new schedule, ends a running excursion
-  at its last reading; the gap counts for nothing. So the shadow
-  week yields the numbers a hysteresis at the band edge and an energy
+  rules.py: under a curve, the deviation beyond the curve's ends. Beyond
+  means more than EXIT_TOLERANCE_W past the edge: float noise on a reference
+  served in MW, and meter noise, are not exits. A setpoint in the charger's
+  dead zone is not either: it is rounded onto the band, never counted. An
+  excursion ends once the setpoint has been back inside for
+  EXIT_END_DWELL_S: a shorter return, such as the half-updated reading
+  between a phase's consumption and production updates, or a flicker on the
+  edge, does not end it, does not start a fresh dwell, and counts no energy
+  while inside. Shorter excursions are counted, and the energy past the band
+  is integrated over every excursion, each reading outside held until the
+  next as the drift does, up to the moment the setpoint went inside. A meter
+  that falls silent, or a spell without a verdict, or a new schedule, ends a
+  running excursion at its last reading; the gap counts for nothing. So the
+  shadow week yields the numbers a hysteresis at the band edge and an energy
   threshold in front of the retrigger are set from. Shadow logs and counts;
   live mode asks FlexMeasures for a new plan.
 - Without a sample for STALE_AFTER_S the engine is blind and follows the
   plan, as it does before every phase has delivered a first sample. The
   meter sends a sample only when its reading changes, so a quiet house
   looks the same as a dead meter: the first silence of a schedule is a
-  warning, later ones and the meter's return are logged at debug level. The
+  warning and its end is info, later ones are logged at debug level. The
   charger's power is unknown until the driver reports it and again when
   the driver loses the charger; without it there is no setpoint.
 - Whether to follow a setpoint into another range of the band, a mode
   change, is the engine's policy, and so is the hysteresis that keeps the
-  charger from flapping at a range's edge when it does; both come with
-  live mode. The rounding rule already holds the plan's mode through a
-  short deviation (``Band.nearest`` in rules.py), and so does a curve,
-  flat across a mode's edge until the deviation is large enough. The driver's translator,
-  also live mode, keeps only the local device bounds: a full car cannot
-  absorb a surplus.
+  charger from flapping at a range's edge when it does; both come with live
+  mode. The rounding rule already holds the plan's mode through a short
+  deviation (``Band.nearest`` in rules.py), and so does a curve, flat across
+  a mode's edge until the deviation is large enough. The driver's
+  translator, also live mode, keeps only the local device bounds: a full car
+  cannot absorb a surplus.
 """
 
 from __future__ import annotations
@@ -210,8 +210,10 @@ class ReactionEngine:
         self._last_sample_at: datetime | None = None
         self._stale = True  # no sample yet
         # Whether this schedule's first silence of the meter was logged as a
-        # warning; later ones go to debug.
+        # warning; later ones go to debug. The meter's return is logged as
+        # the silence before it was: at info after the warning.
         self._stale_warned = False
+        self._silence_warned = False
         # The charger's realised power; None until the driver reports it and
         # again when the driver loses the charger.
         self._charger_w: int | None = None
@@ -299,8 +301,10 @@ class ReactionEngine:
         self._last_sample_at = self._now()
         if self._stale:
             self._stale = False
+            level = "INFO" if self._silence_warned else "DEBUG"
+            self._silence_warned = False
             if self._rules is not None and not first:
-                self._log("Meter back; reacting again.", level="DEBUG")
+                self._log("Meter back; reacting again.", level=level)
         await self._publish(sample_phase=int(phase))
 
     def _on_charge_power_change(self, new_power):
@@ -332,7 +336,7 @@ class ReactionEngine:
                 if self._stale_warned:
                     level, more = "DEBUG", ""
                 else:
-                    self._stale_warned = True
+                    self._stale_warned = self._silence_warned = True
                     level = "WARNING"
                     more = " Later silences under this schedule are logged at debug."
                 self._log(
