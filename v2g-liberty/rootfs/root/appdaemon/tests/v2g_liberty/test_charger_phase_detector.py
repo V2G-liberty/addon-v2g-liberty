@@ -16,8 +16,11 @@ def _reset_single_flight():
     """The guard lives on the class, so a leaked flag would poison every
     following test."""
     ChargerPhaseDetector._is_running = False
+    ChargerPhaseDetector._cancelled_id = None
     yield
     ChargerPhaseDetector._is_running = False
+    ChargerPhaseDetector._running_id = None
+    ChargerPhaseDetector._cancelled_id = None
 
 
 @pytest.fixture(autouse=True)
@@ -35,14 +38,16 @@ def _set_discharge_power():
     c.CHARGER_MAX_DISCHARGE_POWER = original
 
 
-def make_grid_state_mock(readings: list[dict], units: dict | None = None) -> Mock:
+def make_grid_state_mock(
+    readings: list[dict], units: dict | None = None, mode: str = "Automatic"
+) -> Mock:
     """Create a get_state mock that returns values from a readings list.
 
     Each dict in readings is one measurement cycle: "l1".."l3" the grid
     consumption per phase, "p1".."p3" the production (absent: "0"), as a
     meter reports them: both 0 or more. A cycle ends after its six value
     reads. Reads of the unit (``attribute=``) return ``units`` per entity,
-    "W" by default, and the charge mode reads "Automatic"; neither counts.
+    "W" by default, and the charge mode reads ``mode``; neither counts.
     """
     empty = {"l1": "0", "l2": "0", "l3": "0"}
     it = iter(readings)
@@ -53,7 +58,7 @@ def make_grid_state_mock(readings: list[dict], units: dict | None = None) -> Moc
         if attribute == "unit_of_measurement":
             return units.get(entity_id, "W")
         if entity_id == "input_select.charge_mode":
-            return "Automatic"
+            return mode
         kind = "p" if "_prod_" in entity_id else "l"
         val = state["current"].get(f"{kind}{entity_id[-1]}", "0")
         state["count"] += 1
@@ -80,6 +85,7 @@ def evse_mock():
     mock.is_car_connected = AsyncMock(return_value=True)
     mock.start_charge_with_power = AsyncMock()
     mock.stop_charging = AsyncMock()
+    mock.is_active = False
     return mock
 
 
@@ -176,7 +182,6 @@ class TestSinglePhaseDetection:
 
         assert result["success"] is True
         assert result["connected_to_phase"] == 1
-        assert result["detected_at"] is not None
 
     @pytest.mark.asyncio
     async def test_charger_on_l3(self, detector, hass_mock):
@@ -370,6 +375,7 @@ class TestSingleFlight:
         result = await detector.run()
 
         assert result["success"] is True
+        assert result["charge_test_only"] is False
         assert ChargerPhaseDetector._is_running is False
 
     @pytest.mark.asyncio
@@ -382,9 +388,7 @@ class TestSingleFlight:
         assert ChargerPhaseDetector._is_running is False
 
     @pytest.mark.asyncio
-    async def test_flag_is_not_claimed_when_preconditions_fail(
-        self, detector, evse_mock
-    ):
+    async def test_flag_is_released_when_preconditions_fail(self, detector, evse_mock):
         """A refused run must not block the next attempt."""
         evse_mock.is_car_connected.return_value = False
 
@@ -649,3 +653,379 @@ class TestNetPowerInTheTestsDirection:
 
         assert result["success"] is False
         assert "production" in result["error"]
+
+
+THREE_PHASE_SWING = [
+    {"l1": "500", "l2": "300", "l3": "200"},
+    # Solar on three phases drops away as the test starts: all three rise.
+    {"l1": "1000", "l2": "800", "l3": "700"},
+]
+
+
+class TestTheChargersNumberOfPhases:
+    """A symmetric swing of three-phase solar during the test made a
+    single-phase charger look three-phase; the fuse guard then allowed three
+    times the tightest phase's room, all of it on one phase."""
+
+    @pytest.mark.asyncio
+    async def test_a_three_phase_result_for_a_single_phase_charger_is_refused(
+        self, detector, hass_mock, evse_mock
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 0
+        evse_mock.PHASES = 1
+        hass_mock.get_state = make_grid_state_mock(THREE_PHASE_SWING)
+
+        result = await detector.run()
+
+        assert result["success"] is False
+        assert result["connected_to_phase"] is None
+        assert "found 3 phases, but this charger uses 1" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_a_driver_that_does_not_say_is_not_checked(
+        self, detector, hass_mock, evse_mock
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 0
+        evse_mock.PHASES = None
+        hass_mock.get_state = make_grid_state_mock(THREE_PHASE_SWING)
+
+        result = await detector.run()
+
+        assert result["connected_to_phase"] == [1, 2, 3]
+
+    @pytest.mark.asyncio
+    async def test_a_single_phase_result_for_a_single_phase_charger_stands(
+        self, detector, hass_mock, evse_mock
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 0
+        evse_mock.PHASES = 1
+        hass_mock.get_state = make_grid_state_mock(
+            [{"l1": "500", "l2": "300", "l3": "200"}, {"l1": "1900"}]
+        )
+
+        result = await detector.run()
+
+        assert result["connected_to_phase"] == 1
+
+    def test_the_quasar_says_it_is_single_phase(self):
+        from apps.v2g_liberty.chargers.evtec_bidipro import EVtecBiDiProClient
+        from apps.v2g_liberty.chargers.wallbox_quasar_1 import WallboxQuasar1Client
+
+        assert WallboxQuasar1Client.PHASES == 1
+        assert EVtecBiDiProClient.PHASES is None
+
+
+class TestRestBeforeTheBaseline:
+    """Taken 5 s after Stop while the car still (dis)charged, the baseline
+    hid the test's own change: a timeout that blamed the car or the charger,
+    again on a retry."""
+
+    @staticmethod
+    def _charger_reports(monkeypatch, evse_mock, powers: dict):
+        """The power the charger reports, changed at the given poll numbers."""
+        polls = []
+
+        async def sleep(seconds):
+            polls.append(seconds)
+            if len(polls) in powers:
+                evse_mock.reported_charge_power = powers[len(polls)]
+
+        monkeypatch.setattr(charger_phase_detector.asyncio, "sleep", sleep)
+
+    @pytest.fixture
+    def one_phase(self, hass_mock):
+        c.CHARGER_MAX_DISCHARGE_POWER = 0
+        hass_mock.get_state = make_grid_state_mock(
+            [{"l1": "500", "l2": "300", "l3": "200"}, {"l1": "1900"}]
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_meter_gets_its_settle_time_after_the_charger_reports_0_w(
+        self, detector, evse_mock, log_mock, monkeypatch, one_phase
+    ):
+        evse_mock.reported_charge_power = 3000
+        self._charger_reports(monkeypatch, evse_mock, {3: 0})
+
+        result = await detector.run()
+
+        assert result["connected_to_phase"] == 1
+        messages = [call.args[0] for call in log_mock.call_args_list]
+        assert "Charger and meter at rest after 13 s." in messages
+
+    @pytest.mark.asyncio
+    async def test_power_that_comes_back_starts_the_settle_time_again(
+        self, detector, evse_mock, log_mock, monkeypatch, one_phase
+    ):
+        evse_mock.reported_charge_power = 0
+        self._charger_reports(monkeypatch, evse_mock, {5: 2000, 7: 0})
+
+        await detector.run()
+
+        messages = [call.args[0] for call in log_mock.call_args_list]
+        assert "Charger and meter at rest after 17 s." in messages
+
+    @pytest.mark.asyncio
+    async def test_a_charger_that_keeps_its_power_is_waited_for_a_minute_at_most(
+        self, detector, evse_mock, log_mock, one_phase
+    ):
+        evse_mock.reported_charge_power = 1500
+
+        result = await detector.run()
+
+        assert result["connected_to_phase"] == 1
+        warnings = [
+            call.args[0]
+            for call in log_mock.call_args_list
+            if call.kwargs.get("level") == "WARNING"
+        ]
+        assert any("not seen at rest after 60 s" in w for w in warnings)
+
+
+class TestTheStopReachesTheDriverFirst:
+    """main_app makes the driver inactive when the Stop reaches it, after the
+    service call. Activated before that, the detector was undone by it, and
+    the charger refused the test's power."""
+
+    @pytest.mark.asyncio
+    async def test_the_driver_is_activated_only_once_the_stop_made_it_inactive(
+        self, detector, hass_mock, evse_mock, monkeypatch
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 0
+        hass_mock.get_state = make_grid_state_mock(
+            [{"l1": "500", "l2": "300", "l3": "200"}, {"l1": "1900"}]
+        )
+        evse_mock.is_active = True
+        polls = []
+
+        async def sleep(seconds):
+            polls.append(seconds)
+            if len(polls) == 2:
+                evse_mock.is_active = False  # main_app's late set_inactive
+
+        monkeypatch.setattr(charger_phase_detector.asyncio, "sleep", sleep)
+        active_when_activated = []
+        evse_mock.set_active = AsyncMock(
+            side_effect=lambda: active_when_activated.append(evse_mock.is_active)
+        )
+
+        result = await detector.run()
+
+        assert result["connected_to_phase"] == 1
+        assert active_when_activated == [False]
+
+    @pytest.mark.asyncio
+    async def test_a_driver_that_stays_active_is_waited_for_10_s_at_most(
+        self, detector, hass_mock, evse_mock, log_mock
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 0
+        hass_mock.get_state = make_grid_state_mock(
+            [{"l1": "500", "l2": "300", "l3": "200"}, {"l1": "1900"}]
+        )
+        evse_mock.is_active = True
+
+        result = await detector.run()
+
+        assert result["connected_to_phase"] == 1
+        warnings = [
+            call.args[0]
+            for call in log_mock.call_args_list
+            if call.kwargs.get("level") == "WARNING"
+        ]
+        assert any("not made inactive 10 s after Stop" in w for w in warnings)
+
+    @pytest.mark.asyncio
+    async def test_from_stop_nothing_is_waited_for(
+        self, detector, hass_mock, evse_mock, log_mock
+    ):
+        """The mode does not change, so no set_inactive is on its way."""
+        c.CHARGER_MAX_DISCHARGE_POWER = 0
+        hass_mock.get_state = make_grid_state_mock(
+            [{"l1": "500", "l2": "300", "l3": "200"}, {"l1": "1900"}], mode="Stop"
+        )
+        evse_mock.is_active = True
+
+        result = await detector.run()
+
+        assert result["connected_to_phase"] == 1
+        messages = [call.args[0] for call in log_mock.call_args_list]
+        assert not any("not made inactive" in m for m in messages)
+
+
+class TestTheCarsSoc:
+    @pytest.mark.asyncio
+    async def test_an_almost_full_car_is_refused_before_the_test_power(
+        self, detector, hass_mock, evse_mock
+    ):
+        evse_mock.get_car_soc = AsyncMock(return_value=98)
+        hass_mock.get_state = make_grid_state_mock([])
+
+        result = await detector.run()
+
+        assert result["success"] is False
+        assert "almost full (98 %)" in result["error"]
+        evse_mock.start_charge_with_power.assert_not_awaited()
+        # The mode is back.
+        assert hass_mock.call_service.await_args.kwargs["option"] == "Automatic"
+
+    @pytest.mark.asyncio
+    async def test_the_soc_is_read_after_the_stop(self, detector, hass_mock, evse_mock):
+        """With nothing cached the Quasar reads the SoC by charging briefly:
+        not while Automatic is still on."""
+        stopped_when_read = []
+        evse_mock.get_car_soc = AsyncMock(
+            side_effect=lambda: (
+                stopped_when_read.append(hass_mock.call_service.await_count) or 98
+            )
+        )
+
+        await detector.run()
+
+        assert stopped_when_read == [1]
+
+    @pytest.mark.asyncio
+    async def test_at_the_minimum_soc_the_charge_test_decides(
+        self, detector, hass_mock, evse_mock, log_mock
+    ):
+        """The driver would discharge at 0 W, and the user was told to check
+        the car and the charger."""
+        evse_mock.get_car_soc = AsyncMock(return_value=c.CAR_MIN_SOC_IN_PERCENT)
+        hass_mock.get_state = make_grid_state_mock(
+            [{"l1": "500", "l2": "300", "l3": "200"}, {"l1": "1900"}]
+        )
+
+        result = await detector.run()
+
+        assert result["connected_to_phase"] == 1
+        powers = [
+            call.kwargs["charge_power"]
+            for call in evse_mock.start_charge_with_power.await_args_list
+        ]
+        assert powers == [1380]
+        messages = [call.args[0] for call in log_mock.call_args_list]
+        assert any("rests on the charge test only" in m for m in messages)
+        assert result["charge_test_only"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_test_that_timed_out_names_the_soc_and_what_can_hide_it(
+        self, detector, hass_mock, evse_mock
+    ):
+        c.CHARGER_MAX_DISCHARGE_POWER = 0
+        evse_mock.get_car_soc = AsyncMock(return_value=79)
+        hass_mock.get_state = AsyncMock(return_value="500")
+
+        result = await detector.run()
+
+        assert "The car was at 79 %." in result["error"]
+        assert "own charge limit" in result["error"]
+        assert "home battery" in result["error"]
+        assert "choose the phase by hand" in result["error"]
+
+
+class TestCancel:
+    """Closing the dialog, going back or saving another choice cancels a
+    running detection: it ran on and stored a phase nobody saved."""
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_during_the_charge_test_stops_and_restores(
+        self, detector, hass_mock, evse_mock, monkeypatch
+    ):
+        hass_mock.get_state = make_grid_state_mock(
+            [{"l1": "500", "l2": "300", "l3": "200"}]
+        )
+
+        async def sleep(seconds):
+            if evse_mock.start_charge_with_power.await_count:
+                assert ChargerPhaseDetector.request_cancel() is True
+
+        monkeypatch.setattr(charger_phase_detector.asyncio, "sleep", sleep)
+
+        result = await detector.run()
+
+        assert result["success"] is False
+        assert result["error"] == "Detection cancelled."
+        assert evse_mock.start_charge_with_power.await_count == 1
+        evse_mock.stop_charging.assert_awaited()
+        assert hass_mock.call_service.await_args.kwargs["option"] == "Automatic"
+        assert ChargerPhaseDetector._is_running is False
+        assert ChargerPhaseDetector._running_id is None
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_with_nothing_running_does_not_stop_the_next_run(
+        self, detector, hass_mock
+    ):
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                {"l1": "1900", "l2": "320", "l3": "195"},
+                {"l1": "0", "p1": "860", "l2": "290", "l3": "210"},
+            ]
+        )
+
+        assert ChargerPhaseDetector.request_cancel() is False
+        result = await detector.run()
+
+        assert result["success"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_that_overtakes_the_start_still_counts(
+        self, hass_mock, evse_mock, consumption_entities, production_entities
+    ):
+        """Closed right after Start, the dialog's cancel can arrive before
+        the run is claimed: the detection then ran on with nobody watching."""
+        assert ChargerPhaseDetector.request_cancel("run-1") is False
+        detector = ChargerPhaseDetector(
+            hass=hass_mock,
+            evse_client=evse_mock,
+            log=Mock(),
+            consumption_entities=consumption_entities,
+            production_entities=production_entities,
+            charge_power_w=1380,
+            run_id="run-1",
+        )
+
+        result = await detector.run()
+
+        assert result["error"] == "Detection cancelled."
+        hass_mock.call_service.assert_not_awaited()
+        assert ChargerPhaseDetector._is_running is False
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_for_an_earlier_run_does_not_stop_this_one(
+        self, hass_mock, evse_mock, consumption_entities, production_entities
+    ):
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                {"l1": "1900", "l2": "320", "l3": "195"},
+                {"l1": "0", "p1": "860", "l2": "290", "l3": "210"},
+            ]
+        )
+        ChargerPhaseDetector.request_cancel("run-1")
+        detector = ChargerPhaseDetector(
+            hass=hass_mock,
+            evse_client=evse_mock,
+            log=Mock(),
+            consumption_entities=consumption_entities,
+            production_entities=production_entities,
+            charge_power_w=1380,
+            run_id="run-2",
+        )
+
+        result = await detector.run()
+
+        assert result["success"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_during_the_preconditions_leaves_the_mode_alone(
+        self, detector, hass_mock, evse_mock
+    ):
+        async def connected():
+            ChargerPhaseDetector.request_cancel()
+            return True
+
+        evse_mock.is_car_connected = AsyncMock(side_effect=connected)
+
+        result = await detector.run()
+
+        assert result["error"] == "Detection cancelled."
+        hass_mock.call_service.assert_not_awaited()

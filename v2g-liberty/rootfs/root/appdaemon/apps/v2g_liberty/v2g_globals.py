@@ -488,6 +488,9 @@ class V2GLibertyGlobals:
         self.hass.listen_event(self.__test_grid_entities, "test_grid_entities")
         self.hass.listen_event(self.__detect_grid_entities, "detect_grid_entities")
         self.hass.listen_event(self.__detect_charger_phase, "detect_charger_phase")
+        self.hass.listen_event(
+            self.__cancel_charger_phase_detection, "cancel_charger_phase_detection"
+        )
         self.hass.listen_event(self.__get_solar_panels, "get_solar_panels")
         self.hass.listen_event(self.__save_solar_panel, "save_solar_panel")
         self.hass.listen_event(self.__delete_solar_panel, "delete_solar_panel")
@@ -664,6 +667,7 @@ class V2GLibertyGlobals:
                 "charger_phase", {"connected_to_phase": phases}
             )
             self.__initialise_charger_phase_settings()
+            self.__signal_charger_phase_changed()
             asyncio.ensure_future(self.__write_charger_phase_to_fm())
 
         self.__store_setting("input_boolean.charger_settings_initialised", True)
@@ -1052,10 +1056,13 @@ class V2GLibertyGlobals:
             return
 
         # The charger phase is a phase number, tied to the order of the
-        # consumption sensors: detection reads only those. Another number of
-        # phases or other consumption sensors may make it point at another
+        # consumption sensors. Detection reads consumption minus production
+        # per phase, but the consumption sensors set the order. Another number
+        # of phases or other consumption sensors may make it point at another
         # phase, so it is cleared for re-detection. Other production sensors
-        # alone leave it valid.
+        # alone leave it valid: they could at worst make a new detection fail
+        # (the discharge test pointing elsewhere), never point the stored
+        # phase at another one.
         old = self.v2g_settings.get_object("grid_connection") or {}
         phases_changed = old.get("phases") != phases
         consumption_changed = old.get("consumption_entities") != consumption
@@ -1118,7 +1125,7 @@ class V2GLibertyGlobals:
         if phases_changed or consumption_changed:
             self.v2g_settings.store_object(
                 "charger_phase",
-                {"connected_to_phase": None, "detected_at": None},
+                {"connected_to_phase": None},
             )
             self.__initialise_charger_phase_settings()
             asyncio.ensure_future(self.__write_charger_phase_to_fm())
@@ -1982,6 +1989,14 @@ class V2GLibertyGlobals:
         c.CHARGER_CONNECTED_TO_PHASE = data.get("connected_to_phase", None)
         self.__log(f"Charger connected to phase: {c.CHARGER_CONNECTED_TO_PHASE}")
 
+    def __signal_charger_phase_changed(self):
+        """Let the fuse guard write its sensor now: it reads the phase live,
+        but its sensor, which the charger card shows, would otherwise wait
+        for its next tick. Not after the grid settings: grid_settings_changed
+        covers that."""
+        if self.event_bus is not None:
+            self.event_bus.emit_event("charger_phase_changed")
+
     async def __write_charger_phase_to_fm(self):
         """Record the charger's phase(s) on its FlexMeasures asset, as solar
         panels have theirs. A list, because a charger can take one phase or
@@ -2069,9 +2084,10 @@ class V2GLibertyGlobals:
         )
 
     async def __detect_charger_phase(self, event, data, kwargs):
-        """Run automatic charger phase detection.
+        """Run automatic charger phase detection, from the charger dialog.
 
-        Triggered from the UI or automatically when conditions are met.
+        Stores nothing: the dialog proposes the detected phase, and its Save
+        stores it, like everything else in that flow.
         """
         self.__log("called")
 
@@ -2092,21 +2108,18 @@ class V2GLibertyGlobals:
             charge_power_w=detection_power_w(
                 c.CHARGER_MAX_CHARGE_POWER, c.GRID_CAPACITY_PER_PHASE
             ),
+            run_id=data.get("run_id"),
         )
         result = await detector.run()
-
-        if result["success"]:
-            self.v2g_settings.store_object(
-                "charger_phase",
-                {
-                    "connected_to_phase": result["connected_to_phase"],
-                    "detected_at": result["detected_at"],
-                },
-            )
-            self.__initialise_charger_phase_settings()
-            asyncio.ensure_future(self.__write_charger_phase_to_fm())
-
         self.hass.fire_event("detect_charger_phase.result", **result)
+
+    async def __cancel_charger_phase_detection(self, event, data, kwargs):
+        """The charger dialog was closed, or left or saved another way,
+        while a detection ran."""
+        if ChargerPhaseDetector.request_cancel(data.get("run_id")):
+            self.__log("Phase detection cancelled from the dialog.")
+        else:
+            self.__log("Cancel from the dialog for a detection not running (yet).")
 
     # ── Grid entity validation ─────────────────────────────────────────
 

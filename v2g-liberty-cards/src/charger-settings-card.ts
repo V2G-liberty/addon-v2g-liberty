@@ -41,7 +41,6 @@ export class ChargerSettingsCard extends LitElement {
   private _phaseLoaded: boolean = false;
   private _unsubPhase: (() => void) | null = null;
   private _unsubGrid: (() => void) | null = null;
-  private _unsubDetect: (() => void) | null = null;
 
   setConfig(config: LovelaceCardConfig) {}
 
@@ -171,12 +170,6 @@ export class ChargerSettingsCard extends LitElement {
       () => this._loadPhaseInfo(),
       'save_grid_connection_settings.result'
     );
-    // Phase detection from the charger settings sets the phase, so reload so
-    // the warning clears without a page reload.
-    this._unsubDetect = await this._hass.connection.subscribeEvents<HassEvent>(
-      () => this._loadPhaseInfo(),
-      'detect_charger_phase.result'
-    );
   }
 
   disconnectedCallback() {
@@ -188,10 +181,6 @@ export class ChargerSettingsCard extends LitElement {
     if (this._unsubGrid) {
       this._unsubGrid();
       this._unsubGrid = null;
-    }
-    if (this._unsubDetect) {
-      this._unsubDetect();
-      this._unsubDetect = null;
     }
   }
 

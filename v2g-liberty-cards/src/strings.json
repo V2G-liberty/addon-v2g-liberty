@@ -476,7 +476,9 @@
           "baseline": "Measuring baseline…",
           "charge-test": "Charge test…",
           "discharge-test": "Discharge test…",
-          "success": "Detected: phase %{label}",
+          "success": "Found: phase %{label}. Save to keep it.",
+          "success-charge-test-only": "Found: phase %{label}, with the charge test only: the car was at its schedule lower limit, so no discharge test checked it. Save to keep it.",
+          "close-stops": "Closing this dialog stops the detection.",
           "failed": "Detection failed. You can select the phase manually.",
           "timeout": "Detection timed out. You can select the phase manually."
         }
