@@ -180,15 +180,18 @@ class ChargerPhaseDetector:
         ChargerPhaseDetector._is_running = True
         ChargerPhaseDetector._running_id = self._run_id
         try:
-            if ChargerPhaseDetector._cancelled_id == self._run_id:
+            if self._is_cancelled():
                 return self._failure("Detection cancelled.")
             return await self._run()
         finally:
             ChargerPhaseDetector._is_running = False
             ChargerPhaseDetector._running_id = None
 
+    def _is_cancelled(self) -> bool:
+        return ChargerPhaseDetector._cancelled_id == self._run_id
+
     def _check_cancelled(self):
-        if ChargerPhaseDetector._cancelled_id == self._run_id:
+        if self._is_cancelled():
             raise _Cancelled
 
     async def _run(self) -> dict:
@@ -213,6 +216,9 @@ class ChargerPhaseDetector:
         # Pause charging: remember current charge_mode and set to "Stop".
         # Everything below has to end up in the finally that restores it.
         original_charge_mode = await self._hass.get_state("input_select.charge_mode")
+        # A cancel that came in during the awaits above: nothing touched yet.
+        if self._is_cancelled():
+            return self._failure("Detection cancelled.")
         try:
             self._log(f"Pausing charge_mode (was: {original_charge_mode})")
             await self._hass.call_service(

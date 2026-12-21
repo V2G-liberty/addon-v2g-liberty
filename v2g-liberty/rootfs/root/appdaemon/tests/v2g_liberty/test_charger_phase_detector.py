@@ -1014,3 +1014,18 @@ class TestCancel:
         result = await detector.run()
 
         assert result["success"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_during_the_preconditions_leaves_the_mode_alone(
+        self, detector, hass_mock, evse_mock
+    ):
+        async def connected():
+            ChargerPhaseDetector.request_cancel()
+            return True
+
+        evse_mock.is_car_connected = AsyncMock(side_effect=connected)
+
+        result = await detector.run()
+
+        assert result["error"] == "Detection cancelled."
+        hass_mock.call_service.assert_not_awaited()
