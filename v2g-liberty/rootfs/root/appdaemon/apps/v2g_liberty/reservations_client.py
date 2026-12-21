@@ -23,9 +23,6 @@ _ASKED_TOO_EARLY = object()
 CALENDAR_NOT_READ = "Could not read the calendar"
 
 
-# The user info of a URL (https://user:password@host/dav): everything from
-# "://" up to the last "@" before the path, so a password with an "@" in it
-# goes as a whole.
 def _event_end(component):
     """The end of a calendar item, as a date or datetime.
 

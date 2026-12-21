@@ -6,6 +6,9 @@ and password in it may end up there, at any level.
 
 import re
 
+# The user info of a URL (https://user:password@host/dav): everything from
+# "://" up to the last "@" before the path, so a password with an "@" in it
+# goes as a whole.
 _URL_USER_INFO = re.compile(r"(?<=://)[^/\s]*@")
 
 # Never logged, whatever Home Assistant says about the entity: when it does
@@ -36,7 +39,9 @@ def setting_for_the_log(entity_id: str, value) -> str:
 
 
 def settings_for_the_log(settings: dict) -> dict:
-    """All settings as the log may show them; objects are left as they are."""
+    """All settings as the log may show them; objects are left as they are.
+
+    No stored object holds credentials; mask them here if one ever does."""
     return {
         key: (
             setting_for_the_log(key, value)
