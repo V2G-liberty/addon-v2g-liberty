@@ -65,7 +65,10 @@ class DataMonitor:
     # one: a meter that only reports export while there is export, or an MQTT
     # sensor without a retained message. After a higher value it stays
     # unknown: counting a failure during feed-in as 0 would make the house
-    # load kilowatts too high and look right.
+    # load kilowatts too high and look right. So a meter that becomes
+    # unavailable right after feeding in leaves the house load of its phase
+    # empty until it reports again; one that falls silent without becoming
+    # unavailable keeps counting its last value (the tracker cannot tell).
     PRODUCTION_OFF_BELOW_KW = 0.05
 
     # App state priority: lower number = higher priority
@@ -999,7 +1002,8 @@ class DataMonitor:
         Returns a dict ``panel_id -> avg_kw`` so the caller can attribute solar
         to phases for the residential-load calculation; a panel known for
         less than MIN_COVERAGE of the interval is None there, while the
-        average over its known part is stored.
+        average over its known part is stored. With the sun low the unknown
+        part counts as off, so both are the average over the whole interval.
         """
         pv_avg_by_panel: dict = {}
         if not getattr(self, "_pv_trackers", None):
