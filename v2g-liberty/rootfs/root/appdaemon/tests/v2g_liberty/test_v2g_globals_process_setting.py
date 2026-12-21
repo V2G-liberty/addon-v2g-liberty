@@ -182,3 +182,43 @@ async def test_a_stored_value_outside_the_limits_is_clamped_and_stored(
         entity_id, expected
     )
     globals_instance.notifier.post_sticky_memo.assert_called_once()
+
+
+def _logged(log_mock) -> str:
+    return "\n".join(str(call.args[0]) for call in log_mock.call_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "setting",
+    [
+        V2GLibertyGlobals.SETTING_CALENDAR_ACCOUNT_PASSWORD,
+        V2GLibertyGlobals.SETTING_FM_ACCOUNT_PASSWORD,
+    ],
+)
+async def test_a_password_stays_out_of_the_log_without_its_entity(
+    globals_instance, log_mock, setting
+):
+    """Without the entity there is no "password" mode to go on: recovery mode
+    or a broken configuration, the kind of start after which a user sends
+    the log."""
+    globals_instance.v2g_settings.get = Mock(return_value="s3cret")
+
+    assert await _process(globals_instance, setting) == "s3cret"
+    assert "s3cret" not in _logged(log_mock)
+    assert "********" in _logged(log_mock)
+
+
+@pytest.mark.asyncio
+async def test_a_calendar_url_is_logged_without_its_credentials(
+    globals_instance, log_mock
+):
+    url = "https://me:s3cret@cal.example/dav"
+    globals_instance.v2g_settings.get = Mock(return_value=url)
+
+    await _process(
+        globals_instance, V2GLibertyGlobals.SETTING_CALENDAR_ACCOUNT_INIT_URL
+    )
+
+    assert "s3cret" not in _logged(log_mock)
+    assert "https://***@cal.example/dav" in _logged(log_mock)

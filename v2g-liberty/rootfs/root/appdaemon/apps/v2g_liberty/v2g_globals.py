@@ -1,6 +1,7 @@
 """Module to initialise settings and CONSTANTS"""
 
 import asyncio
+import functools
 import logging
 import math
 from datetime import datetime, timedelta, timezone
@@ -34,6 +35,42 @@ from .timer_utils import (
     set_recurring_timer,
 )
 from .util.conversion_util import parse_to_int  # noqa: F401  re-exported for main_app
+from .util.log_masking import (
+    MASK,
+    SECRET_SETTINGS,
+    setting_for_the_log,
+    without_credentials,
+)
+
+_log = get_class_method_logger(module_name="v2g_globals")
+_SAVE_FAILED = "The settings could not be saved. Please try again."
+
+
+def _guard_credentials(result_event: str, **failure):
+    """For a callback that gets credentials from a dialog.
+
+    AppDaemon reports a callback that raises with its arguments: the dialog's
+    data, password included. Log only the type and the masked message, and
+    answer the dialog with ``failure``. A dialog that already got its answer
+    ignores a second one."""
+
+    def wrap(method):
+        @functools.wraps(method)
+        async def guarded(self, event=None, data=None, kwargs=None):
+            try:
+                return await method(self, event, data, kwargs)
+            except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+                _log(
+                    f"{method.__name__} failed: "
+                    f"{type(e).__name__}: {without_credentials(e)}",
+                    level="WARNING",
+                )
+                self.hass.fire_event(result_event, **failure)
+                return None
+
+        return guarded
+
+    return wrap
 
 
 class V2GLibertyGlobals:
@@ -598,6 +635,7 @@ class V2GLibertyGlobals:
 
         await self.__initialise_notification_settings()
 
+    @_guard_credentials("save_calendar_settings.result", error=_SAVE_FAILED)
     async def __save_calendar_settings(self, event, data, kwargs):
         if data["source"] == "remoteCaldav":
             self.__store_setting("input_text.calendar_account_init_url", data["url"])
@@ -894,6 +932,7 @@ class V2GLibertyGlobals:
             return None, f"{label} must be {kind} between {low} and {high}."
         return (int(value) if whole else value), None
 
+    @_guard_credentials("save_schedule_settings.result", error=_SAVE_FAILED)
     async def __save_schedule_settings(self, event, data, kwargs):
         self.__store_setting("input_text.fm_account_username", data["username"])
         self.__store_setting("input_text.fm_account_password", data["password"])
@@ -2222,6 +2261,9 @@ class V2GLibertyGlobals:
             failed=failed,
         )
 
+    @_guard_credentials(
+        "test_caldav_connection.result", msg="Failed to connect", calendars=None
+    )
     async def __test_caldav_connection(self, event=None, data=None, kwargs=None):
         self.__log("called")
         url = data["url"]
@@ -2317,6 +2359,9 @@ class V2GLibertyGlobals:
             max_available_power=max_available_power,
         )
 
+    @_guard_credentials(
+        "test_schedule_connection.result", msg="Failed to connect", assets=None
+    )
     async def __test_schedule_connection(self, event, data, kwargs):
         self.__log("called")
         username = data["username"]
@@ -2337,7 +2382,10 @@ class V2GLibertyGlobals:
             )
             msg = "Successfully connected"
         except Exception as e:
-            self.__log(f"failed. Exception: '{e}'.", level="WARNING")
+            self.__log(
+                f"failed. {type(e).__name__}: {without_credentials(e)}",
+                level="WARNING",
+            )
             assets = None
             msg = "Failed to connect"
 
@@ -2531,7 +2579,9 @@ class V2GLibertyGlobals:
                 # electricity contract dialog could store. Raising here aborted
                 # kick_off_settings at every start, and with it the whole app.
                 self.__log(
-                    f"stored value '{stored_setting_value}' of '{entity_id}' is not "
+                    f"stored value "
+                    f"'{setting_for_the_log(entity_id, stored_setting_value)}' "
+                    f"of '{entity_id}' is not "
                     f"a valid {setting_object.get('value_type', 'str')}; "
                     f"replacing it with the factory default.",
                     level="WARNING",
@@ -2604,10 +2654,10 @@ class V2GLibertyGlobals:
         message = f"set c.{entity_name.upper()} to"
         attributes = setting_entity.get("attributes", {})
         mode = attributes.get("mode", "none").lower()
-        if mode == "password":
-            message = f"{message} ********"
+        if mode == "password" or entity_id in SECRET_SETTINGS:
+            message = f"{message} {MASK}"
         else:
-            message = f"{message} '{return_value}'"
+            message = f"{message} '{without_credentials(return_value)}'"
 
         uom = attributes.get("unit_of_measurement")
         if uom:
@@ -2854,12 +2904,9 @@ class V2GLibertyGlobals:
             # The start-up of the whole app waits on this; a calendar that
             # fails in a way nobody foresaw must not stop it. The calendar
             # client catches what it knows; this is the last net.
-            # Late import: reservations_client imports from this module.
-            from .reservations_client import _without_credentials
-
             self.__log(
                 "Calendar could not be initialised: "
-                f"{type(e).__name__}: {_without_credentials(e)}",
+                f"{type(e).__name__}: {without_credentials(e)}",
                 level="WARNING",
             )
             return

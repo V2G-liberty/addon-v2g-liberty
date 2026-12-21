@@ -14,18 +14,18 @@ from . import constants as c
 from .event_bus import EventBus
 from .log_wrapper import get_class_method_logger
 from .timer_utils import cancel_timer_silent, set_recurring_timer
+from .util.log_masking import without_credentials
 from .v2g_globals import get_local_now
 
 # What the first read of a calendar integration gives when Home Assistant
 # refused it in a way that asking too early explains; see FIRST_POLL_ATTEMPTS.
 _ASKED_TOO_EARLY = object()
 CALENDAR_NOT_READ = "Could not read the calendar"
+
+
 # The user info of a URL (https://user:password@host/dav): everything from
 # "://" up to the last "@" before the path, so a password with an "@" in it
 # goes as a whole.
-_URL_USER_INFO = re.compile(r"(?<=://)[^/\s]*@")
-
-
 def _event_end(component):
     """The end of a calendar item, as a date or datetime.
 
@@ -40,14 +40,6 @@ def _event_end(component):
     if isinstance(start, dt.datetime):
         return start
     return start + dt.timedelta(days=1)
-
-
-def _without_credentials(text) -> str:
-    """The text with the user info of any URL in it replaced by ***.
-
-    Logs are shared for support. A user may type the URL with the username
-    and password in it, and an error message may repeat the URL."""
-    return _URL_USER_INFO.sub("***@", str(text))
 
 
 class ReservationsClient(AsyncIOEventEmitter):
@@ -129,7 +121,8 @@ class ReservationsClient(AsyncIOEventEmitter):
         """
         # Logs are shared for support, so the password stays out of them.
         self.__log(
-            f"url={_without_credentials(url)!r}, {username=}, "
+            f"url={without_credentials(url)!r}, "
+            f"username {'given' if username else 'empty'}, "
             f"password {'given' if password else 'empty'}."
         )
         try:
@@ -161,7 +154,7 @@ class ReservationsClient(AsyncIOEventEmitter):
             self.__log("Connection error", level="WARNING")
             return "Connection error"
         except Exception as e:
-            self.__log(f"Unknown error: '{_without_credentials(e)}'.", level="WARNING")
+            self.__log(f"Unknown error: '{without_credentials(e)}'.", level="WARNING")
             return "Unknown error"
 
     async def initialise_calendar(self):
@@ -234,7 +227,7 @@ class ReservationsClient(AsyncIOEventEmitter):
                 )
                 return "Connection error"
             except Exception as e:
-                self.__log(f"Unknown error: '{_without_credentials(e)}'.")
+                self.__log(f"Unknown error: '{without_credentials(e)}'.")
                 await self.__set_caldav_connection_status(
                     connected=False, error_message="Unknown error"
                 )
@@ -435,7 +428,7 @@ class ReservationsClient(AsyncIOEventEmitter):
             # when Home Assistant's only calendar integration failed to load.
             self.__log(
                 f"Could not read the calendar: {type(e).__name__}: "
-                f"{_without_credentials(e)}",
+                f"{without_credentials(e)}",
                 level="WARNING",
             )
             await self.__set_caldav_connection_status(
@@ -545,7 +538,7 @@ class ReservationsClient(AsyncIOEventEmitter):
             except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
                 self.__log(
                     f"Could not read the calendar: {type(e).__name__}: "
-                    f"{_without_credentials(e)}",
+                    f"{without_credentials(e)}",
                     level="WARNING",
                 )
                 await self.__set_caldav_connection_status(
@@ -585,7 +578,7 @@ class ReservationsClient(AsyncIOEventEmitter):
         except Exception as e:
             self.__log(
                 "Could not retrieve caldav items. "
-                f"Exception: '{_without_credentials(e)}'.",
+                f"Exception: '{without_credentials(e)}'.",
                 level="WARNING",
             )
             await self.__set_caldav_connection_status(connected=False)
@@ -601,7 +594,7 @@ class ReservationsClient(AsyncIOEventEmitter):
                 # One unreadable item must not cost the others, nor the read.
                 self.__log(
                     f"Calendar item {position} could not be read, ignoring it: "
-                    f"{type(e).__name__}: {_without_credentials(e)}",
+                    f"{type(e).__name__}: {without_credentials(e)}",
                     level="WARNING",
                 )
                 continue
