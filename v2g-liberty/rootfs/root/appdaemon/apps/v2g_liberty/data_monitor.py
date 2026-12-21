@@ -1,9 +1,12 @@
 """Module to collect and monitor charge data at regular intervals."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Union
 
 from appdaemon.plugins.hass.hassapi import Hass
+from astral import Observer
+from astral.sun import elevation as solar_elevation
 
 from . import constants as c
 from .grid_connection.power_tracker import PowerTracker
@@ -52,6 +55,21 @@ class DataMonitor:
     # sleep before sunset and wake after sunrise; this low, the yield is
     # negligible.
     PV_OFF_BELOW_ELEVATION = 3.0
+    # The part of an interval a term of the house load must be known for. An
+    # average over a small part does not stand for the whole: a meter that
+    # fails 10 s into an interval in which the car starts gave a house load
+    # of -3.15 kW where it was 0.3 kW.
+    MIN_COVERAGE = 0.9
+    # A production (feed-in) channel without a value counts as 0 in the house
+    # load when its last value was below this (kW), or when it never gave
+    # one: a meter that only reports export while there is export, or an MQTT
+    # sensor without a retained message. After a higher value it stays
+    # unknown: counting a failure during feed-in as 0 would make the house
+    # load kilowatts too high and look right. So a meter that becomes
+    # unavailable right after feeding in leaves the house load of its phase
+    # empty until it reports again; one that falls silent without becoming
+    # unavailable keeps counting its last value (the tracker cannot tell).
+    PRODUCTION_OFF_BELOW_KW = 0.05
 
     # App state priority: lower number = higher priority
     STATE_PRIORITY = {
@@ -131,6 +149,9 @@ class DataMonitor:
         self.hass = hass
         self.__log = get_class_method_logger(module_name="data_monitor")
         self.event_bus = event_bus
+        # Clearing and registering the PV listeners again waits on HA; two
+        # runs at once could leave a listener that is never cancelled.
+        self._pv_setup_lock = asyncio.Lock()
 
     async def initialize(self):
         self.__log("Initialising DataMonitor.")
@@ -198,7 +219,8 @@ class DataMonitor:
         self._pv_trackers = {}
         self._pv_scales = {}
         self._pv_entities = {}
-        await self._setup_pv_listeners(local_now)
+        async with self._pv_setup_lock:
+            await self._setup_pv_listeners(local_now)
 
         # Meter energy baseline — restore from the DB so the first interval
         # after a restart computes a correct delta (no loss, no double-count).
@@ -683,7 +705,10 @@ class DataMonitor:
         attributed to phases. When an attribution is unknown for a source that
         actually had power this interval, residential is left None for every
         phase -- we cannot know which phase to charge it to. A phase whose
-        consumption, production or solar is unknown gets None as well.
+        consumption, production or solar is unknown, or known for less than
+        MIN_COVERAGE of the interval, gets None as well; production that is
+        unknown may count as 0 (see PRODUCTION_OFF_BELOW_KW). The stored
+        consumption and production are the averages over their known parts.
         """
         if not getattr(self, "_grid_consumption_trackers", None):
             return
@@ -691,19 +716,33 @@ class DataMonitor:
         pv_by_phase, pv_unknown = self._pv_by_phase(pv_avg_by_panel)
         charger_by_phase, charger_unknown = self._charger_by_phase(charger_power_kw)
         unknown_attribution = pv_unknown or charger_unknown
+        interval_seconds = c.FM_EVENT_RESOLUTION_IN_MINUTES * 60
 
         for phase in self._grid_consumption_trackers:
-            cons_avg = self._grid_consumption_trackers[phase].conclude(local_now)
+            cons_avg, cons_coverage = self._grid_consumption_trackers[
+                phase
+            ].conclude_with_coverage(local_now, interval_seconds)
             prod_tracker = self._grid_production_trackers.get(phase)
-            prod_avg = prod_tracker.conclude(local_now) if prod_tracker else None
+            prod_avg = None
+            if prod_tracker:
+                prod_avg, prod_coverage = prod_tracker.conclude_with_coverage(
+                    local_now, interval_seconds
+                )
 
             if unknown_attribution:
                 residential = None
             else:
+                if prod_tracker is None:
+                    prod_term = 0.0  # no production entity: nothing fed back
+                elif prod_coverage >= self.MIN_COVERAGE:
+                    prod_term = prod_avg
+                elif self._unknown_production_is_none(prod_tracker):
+                    prod_term = round((prod_avg or 0.0) * prod_coverage, 3)
+                else:
+                    prod_term = None
                 residential = self._residential_load(
-                    cons_avg,
-                    # No production entity on this phase: nothing fed back.
-                    prod_avg if prod_tracker else 0.0,
+                    cons_avg if cons_coverage >= self.MIN_COVERAGE else None,
+                    prod_term,
                     pv_by_phase.get(phase, 0.0),
                     charger_by_phase.get(phase, 0.0),
                 )
@@ -712,6 +751,12 @@ class DataMonitor:
                 self.data_store.insert_grid_interval(
                     timestamp, phase, cons_avg, prod_avg, residential
                 )
+
+    def _unknown_production_is_none(self, tracker: PowerTracker) -> bool:
+        """Whether the unknown time of a production channel counts as no
+        production, 0 kW, in the house load: its last value was about 0, or
+        it never gave one (current_power is then 0.0)."""
+        return tracker.current_power < self.PRODUCTION_OFF_BELOW_KW
 
     @staticmethod
     def _residential_load(
@@ -926,8 +971,9 @@ class DataMonitor:
         being recorded.
         """
         self.__log("Solar panels changed, re-registering PV listeners.")
-        await self._teardown_pv_listeners()
-        await self._setup_pv_listeners(get_local_now())
+        async with self._pv_setup_lock:
+            await self._teardown_pv_listeners()
+            await self._setup_pv_listeners(get_local_now())
 
     async def _handle_pv_power_change(self, entity, attribute, old, new, kwargs):
         """Called when a solar panel's power entity changes state."""
@@ -949,37 +995,59 @@ class DataMonitor:
 
         A panel whose power was unknown for the whole interval gets None, a
         gap, except when the sun is low (see _sun_is_low): an inverter that
-        is there but gives no value is then off, and produces nothing. An
-        entity that does not exist stays a gap, day and night.
+        is there but gives no value is then off, and produces nothing, also
+        for the unknown part of an interval. An entity that does not exist
+        stays a gap, day and night.
 
         Returns a dict ``panel_id -> avg_kw`` so the caller can attribute solar
-        to phases for the residential-load calculation.
+        to phases for the residential-load calculation; a panel known for
+        less than MIN_COVERAGE of the interval is None there, while the
+        average over its known part is stored. With the sun low the unknown
+        part counts as off, so both are the average over the whole interval.
         """
         pv_avg_by_panel: dict = {}
         if not getattr(self, "_pv_trackers", None):
             return pv_avg_by_panel
 
         sun_is_low = await self._sun_is_low()
+        interval_seconds = c.FM_EVENT_RESOLUTION_IN_MINUTES * 60
         # Copies: the loop can wait on HA, and a re-registration of the
         # panels may replace or fill these in the meantime.
         trackers = list(self._pv_trackers.items())
         entities = dict(getattr(self, "_pv_entities", {}))
         for panel_id, tracker in trackers:
-            avg_kw = tracker.conclude(local_now)
-            if avg_kw is None and sun_is_low:
+            avg_kw, coverage = tracker.conclude_with_coverage(
+                local_now, interval_seconds
+            )
+            if coverage < self.MIN_COVERAGE and sun_is_low:
                 entity_id = entities.get(panel_id)
                 if entity_id and await self.hass.get_state(entity_id) is not None:
-                    avg_kw = 0.0
-            pv_avg_by_panel[panel_id] = avg_kw
+                    avg_kw = round((avg_kw or 0.0) * coverage, 3)
+                    coverage = 1.0
+            pv_avg_by_panel[panel_id] = (
+                avg_kw if coverage >= self.MIN_COVERAGE else None
+            )
             if self.data_store is not None:
                 self.data_store.insert_pv_interval(timestamp, panel_id, avg_kw)
         return pv_avg_by_panel
 
     async def _sun_is_low(self) -> bool:
-        """Whether the sun is below PV_OFF_BELOW_ELEVATION, by HA's sun.sun,
-        which knows the user's location (AppDaemon's own sun times use the
-        fixed location in appdaemon.yaml). Without the elevation attribute
-        this falls back to the state; without sun.sun it is never low."""
+        """Whether the sun is below PV_OFF_BELOW_ELEVATION at the home.
+
+        Worked out from Home Assistant's home location (AppDaemon's own sun
+        times use the fixed location in appdaemon.yaml), so it does not
+        depend on sun.sun, which an installation without default_config does
+        not have. Without a location, or with (0, 0), the one Home Assistant
+        has when it was never set, it falls back to sun.sun: its elevation,
+        else its state; without sun.sun the sun is never low."""
+        lat, lon = c.HA_LATITUDE, c.HA_LONGITUDE
+        if (
+            isinstance(lat, (int, float))
+            and isinstance(lon, (int, float))
+            and (lat, lon) != (0, 0)
+        ):
+            altitude = solar_elevation(Observer(lat, lon), get_local_now())
+            return altitude < self.PV_OFF_BELOW_ELEVATION
         sun = await self.hass.get_state("sun.sun", attribute="all")
         if not isinstance(sun, dict):
             return False
@@ -996,7 +1064,9 @@ class DataMonitor:
             return
         local_now = get_local_now()
         duration = int((local_now - self.current_power_since).total_seconds())
-        self.period_power_x_duration += duration * new_power
+        # The time since the last change was at the power until now, not at
+        # the new one: 240 s at 0 W and then 60 s at 3700 W is 740 W.
+        self.period_power_x_duration += duration * self.current_power
         self.power_period_duration += duration
         self.current_power_since = local_now
         self.current_power = new_power

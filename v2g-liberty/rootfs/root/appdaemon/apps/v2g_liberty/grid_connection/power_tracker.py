@@ -7,7 +7,9 @@ PV production per panel.
 The power is unknown until the first value, and again after an update with
 None (the entity became unavailable). Unknown time does not count: the
 average covers the known part of the interval, and an interval without any
-known time concludes to None, a gap, rather than to an invented 0.
+known time concludes to None, a gap, rather than to an invented 0. The
+caller can also ask how much of the interval was known (the coverage): an
+average over a small part of it does not stand for the whole.
 
 Usage:
     tracker = PowerTracker()
@@ -69,12 +71,21 @@ class PowerTracker:
             Weighted average power over the known part of the interval, or
             None when the power was unknown throughout.
         """
+        avg, _ = self.conclude_with_coverage(now, interval_seconds=1)
+        return avg
+
+    def conclude_with_coverage(
+        self, now: datetime, interval_seconds: float
+    ) -> tuple[float | None, float]:
+        """As conclude, and also the part of the interval of
+        ``interval_seconds`` that was known, from 0.0 to 1.0."""
         self._accumulate(now)
         avg = None
         if self._total_duration > 0:
             avg = round(self._power_x_duration / self._total_duration, 3)
+        coverage = min(1.0, self._total_duration / interval_seconds)
         self.reset(now)
-        return avg
+        return avg, coverage
 
     def reset(self, now: datetime):
         """Reset for the next interval, keeping the current power value."""

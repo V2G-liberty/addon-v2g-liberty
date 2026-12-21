@@ -194,3 +194,37 @@ class TestUnknown:
         tracker.update(None, self.T0 + timedelta(seconds=10))
 
         assert tracker.current_power == 1500.0
+
+
+class TestCoverage:
+    """How much of the interval was known: an average over a small part of
+    it does not stand for the whole."""
+
+    T0 = datetime(2026, 5, 1, 12, 0, 0)
+
+    def test_the_known_part_of_the_interval(self, tracker):
+        tracker.update(1000.0, self.T0)
+        tracker.update(None, self.T0 + timedelta(minutes=1))
+
+        avg, coverage = tracker.conclude_with_coverage(
+            self.T0 + timedelta(minutes=5), interval_seconds=300
+        )
+
+        assert (avg, coverage) == (1000.0, 0.2)
+
+    def test_never_known_is_no_coverage(self, tracker):
+        tracker.reset(self.T0)
+
+        assert tracker.conclude_with_coverage(
+            self.T0 + timedelta(minutes=5), interval_seconds=300
+        ) == (None, 0.0)
+
+    def test_a_longer_stretch_counts_as_the_whole_interval(self, tracker):
+        """After an interval that was not concluded, the time carries over."""
+        tracker.update(1000.0, self.T0)
+
+        _, coverage = tracker.conclude_with_coverage(
+            self.T0 + timedelta(minutes=8), interval_seconds=300
+        )
+
+        assert coverage == 1.0
