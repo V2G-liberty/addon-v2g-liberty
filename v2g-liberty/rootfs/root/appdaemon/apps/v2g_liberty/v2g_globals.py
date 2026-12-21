@@ -1125,7 +1125,7 @@ class V2GLibertyGlobals:
         if phases_changed or consumption_changed:
             self.v2g_settings.store_object(
                 "charger_phase",
-                {"connected_to_phase": None, "detected_at": None},
+                {"connected_to_phase": None},
             )
             self.__initialise_charger_phase_settings()
             asyncio.ensure_future(self.__write_charger_phase_to_fm())
@@ -2108,6 +2108,7 @@ class V2GLibertyGlobals:
             charge_power_w=detection_power_w(
                 c.CHARGER_MAX_CHARGE_POWER, c.GRID_CAPACITY_PER_PHASE
             ),
+            run_id=data.get("run_id"),
         )
         result = await detector.run()
         self.hass.fire_event("detect_charger_phase.result", **result)
@@ -2115,8 +2116,10 @@ class V2GLibertyGlobals:
     async def __cancel_charger_phase_detection(self, event, data, kwargs):
         """The charger dialog was closed, or left or saved another way,
         while a detection ran."""
-        if ChargerPhaseDetector.request_cancel():
+        if ChargerPhaseDetector.request_cancel(data.get("run_id")):
             self.__log("Phase detection cancelled from the dialog.")
+        else:
+            self.__log("Cancel from the dialog for a detection not running (yet).")
 
     # ── Grid entity validation ─────────────────────────────────────────
 

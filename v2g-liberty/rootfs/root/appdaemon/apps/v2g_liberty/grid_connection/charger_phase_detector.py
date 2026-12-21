@@ -46,7 +46,7 @@ its next check, at most a poll interval later, and restores the charge mode.
 """
 
 import asyncio
-from datetime import datetime
+import uuid
 
 from .. import constants as c
 from .fuse_guard import BLIND_SHARE, NOMINAL_VOLTAGE_V
@@ -108,16 +108,20 @@ class ChargerPhaseDetector:
     # v2g_globals.__detect_charger_phase), so the guard has to live on the
     # class rather than on the instance.
     _is_running: bool = False
+    _running_id: str | None = None  # the run_id of the running detection
     # Set by request_cancel(), from the dialog; read at every check.
-    _cancel_requested: bool = False
+    _cancelled_id: str | None = None
 
     @classmethod
-    def request_cancel(cls) -> bool:
-        """Ask a running detection to stop. Whether one was running."""
-        if not cls._is_running:
+    def request_cancel(cls, run_id: str | None = None) -> bool:
+        """Ask detection ``run_id`` to stop, also one that has not started
+        yet: a cancel sent right after the start can overtake it. Without an
+        id: the running detection. Whether that detection is running."""
+        target = run_id if run_id is not None else cls._running_id
+        if target is None:
             return False
-        cls._cancel_requested = True
-        return True
+        cls._cancelled_id = target
+        return cls._is_running and target == cls._running_id
 
     def __init__(
         self,
@@ -127,6 +131,7 @@ class ChargerPhaseDetector:
         consumption_entities,
         production_entities,
         charge_power_w,
+        run_id: str | None = None,
     ):
         """Initialise the detector.
 
@@ -138,6 +143,8 @@ class ChargerPhaseDetector:
             production_entities: the grid production power sensor per phase (3)
             charge_power_w: the test power in watts; v2g_globals passes
                 ``detection_power_w`` (see the module docstring)
+            run_id: the dialog's id for this run, which a cancel names;
+                without one the detector makes its own
         """
         self._hass = hass
         self._evse = evse_client
@@ -146,6 +153,7 @@ class ChargerPhaseDetector:
         self._production_entities = production_entities
         self._charge_power = charge_power_w
         self._unit_factor: dict[str, float] = {}
+        self._run_id = run_id if run_id is not None else uuid.uuid4().hex
 
     async def run(self) -> dict:
         """Run the full phase detection sequence.
@@ -156,7 +164,6 @@ class ChargerPhaseDetector:
         Returns:
             dict with keys:
                 connected_to_phase: int | list[int] | None
-                detected_at: str (ISO 8601) | None
                 success: bool
                 error: str | None
                 charge_test_only: bool, True when no discharge test
@@ -171,15 +178,17 @@ class ChargerPhaseDetector:
             )
         # Claimed before the first await, released whatever happens.
         ChargerPhaseDetector._is_running = True
+        ChargerPhaseDetector._running_id = self._run_id
         try:
+            if ChargerPhaseDetector._cancelled_id == self._run_id:
+                return self._failure("Detection cancelled.")
             return await self._run()
         finally:
             ChargerPhaseDetector._is_running = False
-            ChargerPhaseDetector._cancel_requested = False
+            ChargerPhaseDetector._running_id = None
 
-    @staticmethod
-    def _check_cancelled():
-        if ChargerPhaseDetector._cancel_requested:
+    def _check_cancelled(self):
+        if ChargerPhaseDetector._cancelled_id == self._run_id:
             raise _Cancelled
 
     async def _run(self) -> dict:
@@ -557,11 +566,9 @@ class ChargerPhaseDetector:
         return self._success(best_phase)
 
     def _success(self, connected_to_phase) -> dict:
-        now = datetime.now().astimezone().isoformat()
         self._log(f"Phase detection succeeded: {connected_to_phase}")
         return {
             "connected_to_phase": connected_to_phase,
-            "detected_at": now,
             "success": True,
             "error": None,
             "charge_test_only": False,
@@ -571,7 +578,6 @@ class ChargerPhaseDetector:
         self._log(f"Phase detection failed: {error}", level="WARNING")
         return {
             "connected_to_phase": None,
-            "detected_at": None,
             "success": False,
             "error": error,
         }

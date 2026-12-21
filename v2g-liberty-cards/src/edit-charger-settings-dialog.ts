@@ -95,9 +95,12 @@ class EditChargerSettingsDialog extends DialogBase {
   @state() private _detectError: string = '';
   @state() private _detectSuccess: string = '';
   // The running detection's result, and its number: a result that arrives
-  // after a cancel belongs to an older number and is ignored.
+  // after a cancel belongs to an older number and is ignored. The id goes
+  // with the start and with a cancel, so a cancel that overtakes its start
+  // still stops that run.
   private _detectResult: Promise<{ [key: string]: any }> | null = null;
   private _detectRun: number = 0;
+  private _detectRunId: string = '';
 
   @query(`[test-id='${entityIds.chargerHostname}']`) private _chargerHostField;
   @query(`[test-id='${entityIds.chargerPort}']`) private _chargerPortField;
@@ -867,6 +870,8 @@ class EditChargerSettingsDialog extends DialogBase {
 
   private async _startDetection() {
     const run = ++this._detectRun;
+    // Not crypto.randomUUID: HA on a plain http address is no secure context.
+    this._detectRunId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     this._detecting = true;
     this._detectStep = '';
     this._detectError = '';
@@ -893,7 +898,7 @@ class EditChargerSettingsDialog extends DialogBase {
       this._detectResult = callFunction(
         this.hass,
         'detect_charger_phase',
-        {},
+        { run_id: this._detectRunId },
         6 * 60 * 1000
       );
       const result = await this._detectResult;
@@ -932,7 +937,9 @@ class EditChargerSettingsDialog extends DialogBase {
     this._detectRun++;
     this._detecting = false;
     this._detectStep = '';
-    this.hass.callApi('POST', 'events/cancel_charger_phase_detection', {});
+    this.hass.callApi('POST', 'events/cancel_charger_phase_detection', {
+      run_id: this._detectRunId,
+    });
     await running?.catch(() => undefined);
   }
 
@@ -993,8 +1000,8 @@ class EditChargerSettingsDialog extends DialogBase {
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 2px;
-        padding: 12px 12px 12px 4px;
+        gap: 10px;
+        padding: 12px 16px;
         border: 1px solid var(--divider-color);
         border-radius: 12px;
         cursor: pointer;
@@ -1006,6 +1013,8 @@ class EditChargerSettingsDialog extends DialogBase {
       .phase-option.selected {
         border-color: var(--primary-color);
         border-width: 2px;
+        /* One px less, so the thicker border does not shift the content. */
+        padding: 11px 15px;
         background: color-mix(in srgb, var(--primary-color) 5%, transparent);
       }
       .hint {

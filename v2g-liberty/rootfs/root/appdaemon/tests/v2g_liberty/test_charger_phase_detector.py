@@ -16,8 +16,11 @@ def _reset_single_flight():
     """The guard lives on the class, so a leaked flag would poison every
     following test."""
     ChargerPhaseDetector._is_running = False
+    ChargerPhaseDetector._cancelled_id = None
     yield
     ChargerPhaseDetector._is_running = False
+    ChargerPhaseDetector._running_id = None
+    ChargerPhaseDetector._cancelled_id = None
 
 
 @pytest.fixture(autouse=True)
@@ -179,7 +182,6 @@ class TestSinglePhaseDetection:
 
         assert result["success"] is True
         assert result["connected_to_phase"] == 1
-        assert result["detected_at"] is not None
 
     @pytest.mark.asyncio
     async def test_charger_on_l3(self, detector, hass_mock):
@@ -945,7 +947,7 @@ class TestCancel:
         evse_mock.stop_charging.assert_awaited()
         assert hass_mock.call_service.await_args.kwargs["option"] == "Automatic"
         assert ChargerPhaseDetector._is_running is False
-        assert ChargerPhaseDetector._cancel_requested is False
+        assert ChargerPhaseDetector._running_id is None
 
     @pytest.mark.asyncio
     async def test_a_cancel_with_nothing_running_does_not_stop_the_next_run(
@@ -960,6 +962,55 @@ class TestCancel:
         )
 
         assert ChargerPhaseDetector.request_cancel() is False
+        result = await detector.run()
+
+        assert result["success"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_that_overtakes_the_start_still_counts(
+        self, hass_mock, evse_mock, consumption_entities, production_entities
+    ):
+        """Closed right after Start, the dialog's cancel can arrive before
+        the run is claimed: the detection then ran on with nobody watching."""
+        assert ChargerPhaseDetector.request_cancel("run-1") is False
+        detector = ChargerPhaseDetector(
+            hass=hass_mock,
+            evse_client=evse_mock,
+            log=Mock(),
+            consumption_entities=consumption_entities,
+            production_entities=production_entities,
+            charge_power_w=1380,
+            run_id="run-1",
+        )
+
+        result = await detector.run()
+
+        assert result["error"] == "Detection cancelled."
+        hass_mock.call_service.assert_not_awaited()
+        assert ChargerPhaseDetector._is_running is False
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_for_an_earlier_run_does_not_stop_this_one(
+        self, hass_mock, evse_mock, consumption_entities, production_entities
+    ):
+        hass_mock.get_state = make_grid_state_mock(
+            [
+                {"l1": "500", "l2": "300", "l3": "200"},
+                {"l1": "1900", "l2": "320", "l3": "195"},
+                {"l1": "0", "p1": "860", "l2": "290", "l3": "210"},
+            ]
+        )
+        ChargerPhaseDetector.request_cancel("run-1")
+        detector = ChargerPhaseDetector(
+            hass=hass_mock,
+            evse_client=evse_mock,
+            log=Mock(),
+            consumption_entities=consumption_entities,
+            production_entities=production_entities,
+            charge_power_w=1380,
+            run_id="run-2",
+        )
+
         result = await detector.run()
 
         assert result["success"] is True

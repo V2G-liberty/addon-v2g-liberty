@@ -14550,6 +14550,8 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
     }
     async _startDetection() {
         const run = ++this._detectRun;
+        // Not crypto.randomUUID: HA on a plain http address is no secure context.
+        this._detectRunId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         this._detecting = true;
         this._detectStep = '';
         this._detectError = '';
@@ -14565,7 +14567,9 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
         try {
             // A detection takes up to about 5.5 minutes: a minute for the charger
             // and meter to come to rest, two tests of 2 minutes, and the restore.
-            this._detectResult = (0, $1288c864b62d557b$export$d883fbf232f0d35a)(this.hass, 'detect_charger_phase', {}, 360000);
+            this._detectResult = (0, $1288c864b62d557b$export$d883fbf232f0d35a)(this.hass, 'detect_charger_phase', {
+                run_id: this._detectRunId
+            }, 360000);
             const result = await this._detectResult;
             if (run !== this._detectRun) return;
             if (result.success) {
@@ -14600,7 +14604,9 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
         this._detectRun++;
         this._detecting = false;
         this._detectStep = '';
-        this.hass.callApi('POST', 'events/cancel_charger_phase_detection', {});
+        this.hass.callApi('POST', 'events/cancel_charger_phase_detection', {
+            run_id: this._detectRunId
+        });
         await running?.catch(()=>undefined);
     }
     closeDialog() {
@@ -14647,8 +14653,8 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 2px;
-        padding: 12px 12px 12px 4px;
+        gap: 10px;
+        padding: 12px 16px;
         border: 1px solid var(--divider-color);
         border-radius: 12px;
         cursor: pointer;
@@ -14660,6 +14666,8 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
       .phase-option.selected {
         border-color: var(--primary-color);
         border-width: 2px;
+        /* One px less, so the thicker border does not shift the content. */
+        padding: 11px 15px;
         background: color-mix(in srgb, var(--primary-color) 5%, transparent);
       }
       .hint {
@@ -14705,8 +14713,10 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
     constructor(...args){
         super(...args), this._currentPage = '1-select-charger-type', this._selectedChargerType = null, this._hasTriedToSelectType = false, this._hasTriedToContinue = false, // Phase step state
         this._showPhaseStep = false, this._gridPhases = null, this._selectedPhase = null, this._triedSavePhase = false, this._savingPhase = false, this._phaseSaveError = null, this._detecting = false, this._detectStep = '', this._detectError = '', this._detectSuccess = '', // The running detection's result, and its number: a result that arrives
-        // after a cancel belongs to an older number and is ignored.
-        this._detectResult = null, this._detectRun = 0, // The charger type the power fields were filled for in this dialog session.
+        // after a cancel belongs to an older number and is ignored. The id goes
+        // with the start and with a cancel, so a cancel that overtakes its start
+        // still stops that run.
+        this._detectResult = null, this._detectRun = 0, this._detectRunId = '', // The charger type the power fields were filled for in this dialog session.
         this._powerFieldsType = null, // True once the user has edited the port in this dialog session; until then
         // switching the charger type prefills that type's default Modbus port.
         this._hasTypedPort = false, // Whether a port was already stored in the settings. Selecting another
@@ -16821,8 +16831,8 @@ class $c39c194e2cc8bd35$export$7bc40f611da49691 extends (0, $942308f826de48c4$ex
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 12px;
+        gap: 10px;
+        padding: 12px 16px;
         border: 1px solid var(--divider-color);
         border-radius: 12px;
         cursor: pointer;
@@ -16834,6 +16844,8 @@ class $c39c194e2cc8bd35$export$7bc40f611da49691 extends (0, $942308f826de48c4$ex
       .phase-card.selected {
         border-color: var(--primary-color);
         border-width: 2px;
+        /* One px less, so the thicker border does not shift the content. */
+        padding: 11px 15px;
         background: color-mix(in srgb, var(--primary-color) 5%, transparent);
       }
       .phase-subtitle {
@@ -17664,8 +17676,8 @@ class $69c2d5e8861124e5$export$49872103a5fed138 extends (0, $942308f826de48c4$ex
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 12px;
+        gap: 10px;
+        padding: 12px 16px;
         border: 1px solid var(--divider-color);
         border-radius: 12px;
         cursor: pointer;
@@ -17679,6 +17691,8 @@ class $69c2d5e8861124e5$export$49872103a5fed138 extends (0, $942308f826de48c4$ex
       .phase-card.selected {
         border-color: var(--primary-color);
         border-width: 2px;
+        /* One px less, so the thicker border does not shift the content. */
+        padding: 11px 15px;
         background: color-mix(in srgb, var(--primary-color) 5%, transparent);
       }
       .phase-subtitle {
