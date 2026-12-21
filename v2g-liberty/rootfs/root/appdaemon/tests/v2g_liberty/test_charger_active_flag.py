@@ -277,3 +277,13 @@ async def test_a_power_report_after_a_stop_is_no_deviation(charger):
     charger._is_power_deviating = False
     await charger._handle_charge_power_change(new_power=4400)
     assert charger._is_power_deviating is False
+
+
+@pytest.mark.asyncio
+async def test_the_driver_remembers_the_power_the_charger_reported(charger):
+    """The phase detection waits for 0 W before it measures the meter."""
+    charger.requested_charge_power = None
+    await charger._handle_charge_power_change(new_power=4400)
+    assert charger.reported_charge_power == 4400
+    await charger._handle_charge_power_change(new_power="unavailable")
+    assert charger.reported_charge_power == 0

@@ -46,7 +46,16 @@ def globals_instance(monkeypatch):
     instance.fm_client_app = MagicMock()
     instance.fm_client_app.set_asset_attributes = AsyncMock()
     instance.evse_client_app = MagicMock()  # handed to the (patched) detector
+    instance.event_bus = MagicMock()
     return instance
+
+
+def _phase_signals(instance):
+    return [
+        call
+        for call in instance.event_bus.emit_event.call_args_list
+        if call.args == ("charger_phase_changed",)
+    ]
 
 
 def _written(instance):
@@ -71,6 +80,8 @@ async def test_a_detected_phase_is_written_to_the_charger_asset(globals_instance
     await _let_background_tasks_run()
 
     assert _written(globals_instance) == [{"connected_to_phase": [2]}]
+    # The fuse guard writes its sensor at once, not at its next tick.
+    assert len(_phase_signals(globals_instance)) == 1
 
 
 @pytest.mark.asyncio
@@ -82,6 +93,7 @@ async def test_a_failed_detection_writes_nothing(globals_instance):
     await _let_background_tasks_run()
 
     assert _written(globals_instance) == []
+    assert _phase_signals(globals_instance) == []
 
 
 @pytest.mark.asyncio

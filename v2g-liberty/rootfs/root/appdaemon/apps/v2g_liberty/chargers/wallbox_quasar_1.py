@@ -45,6 +45,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
     """
 
     CHARGER_TYPE = "wallbox-quasar-1"
+    PHASES = 1
 
     #######################################################################################
     #   This file contains the Modbus address information for the Wallbox Quasar 1 EVSE.  #

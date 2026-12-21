@@ -246,6 +246,9 @@ class FuseGuard:
         self.event_bus.add_event_listener(
             "grid_settings_changed", self._on_grid_settings_changed
         )
+        self.event_bus.add_event_listener(
+            "charger_phase_changed", self._on_charger_phase_changed
+        )
         self._tick_handle = await set_recurring_timer(
             self.hass, self._tick_handle, self._tick, "now", STALE_CHECK_EVERY_S
         )
@@ -470,13 +473,23 @@ class FuseGuard:
             )
         await self._publish()
 
+    async def _on_charger_phase_changed(self, *args, **kwargs):
+        """The charger's phase was saved, detected or chosen. The guard reads
+        it live, so only its sensor is behind: written now rather than at the
+        next tick, so the charger card stops warning straight away."""
+        self._log(
+            f"Charger phase changed to {self.charger_phases()}, fuse guard "
+            f"active: {self.is_active()}."
+        )
+        await self._publish()
+
     async def _tick(self, kwargs=None):
         now = self._now()
         if self._check_stale(now):
             await self._announce("meter stale")
         else:
             # Also writes what changed without an event of its own: a clip
-            # (see clip()) or the charger phase set after the grid settings.
+            # (see clip()).
             # An unchanged sensor is not written again.
             await self._publish()
         await self._maybe_notify_silence(now)

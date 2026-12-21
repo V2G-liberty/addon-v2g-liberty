@@ -46,6 +46,17 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     # read it without hasattr.
     IDENTIFIES_CAR: bool = False
 
+    # The number of phases the charger uses, when the driver knows it. The
+    # phase detection refuses a result with another number: a symmetric
+    # swing of three-phase solar during the test can make a single-phase
+    # charger look three-phase. None: not checked.
+    PHASES: int | None = None
+
+    # The charge power the charger last reported, in W; None before the
+    # first. The phase detection waits for 0 before it measures the meter
+    # at rest.
+    reported_charge_power: int | float | None = None
+
     @property
     def min_charge_power_w(self) -> int:
         """The smallest power above 0 W this charger charges at, in W.
@@ -261,6 +272,7 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
         if not is_number:
             self._log(f"Charge power is not a number: '{new_power}', treating as 0W.")
             new_power = 0
+        self.reported_charge_power = new_power
         self.event_bus.emit_event("charge_power_change", new_power=new_power)
         requested = self.requested_charge_power
         # Nothing requested since a stop: nothing to deviate from.

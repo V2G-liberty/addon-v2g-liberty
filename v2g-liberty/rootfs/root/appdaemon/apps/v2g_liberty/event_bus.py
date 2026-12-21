@@ -255,6 +255,16 @@ class EventBus(AsyncIOEventEmitter):
           `c.GRID_*` constants directly, so no arguments are passed.
         - **Emitted by** v2g_globals
 
+    - `charger_phase_changed`:
+        - **Description**: Emitted after the charger's phase was saved: found
+          by the phase detection or chosen in the charger settings. Used by
+          the fuse guard to write its sensor at once, so the charger card
+          stops warning without waiting for the guard's next tick. Listeners
+          read `c.CHARGER_CONNECTED_TO_PHASE` directly, so no arguments are
+          passed. Not emitted when saving the grid settings clears the phase:
+          `grid_settings_changed` covers that.
+        - **Emitted by** v2g_globals
+
     - `solar_panels_changed`:
         - **Description**: Emitted after a solar panel was saved (added or
           changed) or removed. Used by data_monitor to cancel its PV

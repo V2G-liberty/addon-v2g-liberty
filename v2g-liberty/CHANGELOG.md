@@ -39,6 +39,7 @@
 - 🪲 BUG: No reminder when the generic Dutch contract had a markup of 0 (#589)
 - 🪲 BUG: Stop and Automatic in quick succession could leave the charger in the wrong mode (#592)
 - 🪲 BUG: The charge power per 5 minutes booked the time before a change at the new power (#594)
+- 🪲 BUG: Phase detection could save three phases for a single-phase charger (#595)
 
 ### Changed
 

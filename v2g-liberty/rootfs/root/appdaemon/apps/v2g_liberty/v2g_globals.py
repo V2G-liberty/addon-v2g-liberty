@@ -664,6 +664,7 @@ class V2GLibertyGlobals:
                 "charger_phase", {"connected_to_phase": phases}
             )
             self.__initialise_charger_phase_settings()
+            self.__signal_charger_phase_changed()
             asyncio.ensure_future(self.__write_charger_phase_to_fm())
 
         self.__store_setting("input_boolean.charger_settings_initialised", True)
@@ -1052,10 +1053,13 @@ class V2GLibertyGlobals:
             return
 
         # The charger phase is a phase number, tied to the order of the
-        # consumption sensors: detection reads only those. Another number of
-        # phases or other consumption sensors may make it point at another
+        # consumption sensors. Detection reads consumption minus production
+        # per phase, but the consumption sensors set the order. Another number
+        # of phases or other consumption sensors may make it point at another
         # phase, so it is cleared for re-detection. Other production sensors
-        # alone leave it valid.
+        # alone leave it valid: they could at worst make a new detection fail
+        # (the discharge test pointing elsewhere), never point the stored
+        # phase at another one.
         old = self.v2g_settings.get_object("grid_connection") or {}
         phases_changed = old.get("phases") != phases
         consumption_changed = old.get("consumption_entities") != consumption
@@ -1982,6 +1986,14 @@ class V2GLibertyGlobals:
         c.CHARGER_CONNECTED_TO_PHASE = data.get("connected_to_phase", None)
         self.__log(f"Charger connected to phase: {c.CHARGER_CONNECTED_TO_PHASE}")
 
+    def __signal_charger_phase_changed(self):
+        """Let the fuse guard write its sensor now: it reads the phase live,
+        but its sensor, which the charger card shows, would otherwise wait
+        for its next tick. Not after the grid settings: grid_settings_changed
+        covers that."""
+        if self.event_bus is not None:
+            self.event_bus.emit_event("charger_phase_changed")
+
     async def __write_charger_phase_to_fm(self):
         """Record the charger's phase(s) on its FlexMeasures asset, as solar
         panels have theirs. A list, because a charger can take one phase or
@@ -2104,6 +2116,7 @@ class V2GLibertyGlobals:
                 },
             )
             self.__initialise_charger_phase_settings()
+            self.__signal_charger_phase_changed()
             asyncio.ensure_future(self.__write_charger_phase_to_fm())
 
         self.hass.fire_event("detect_charger_phase.result", **result)

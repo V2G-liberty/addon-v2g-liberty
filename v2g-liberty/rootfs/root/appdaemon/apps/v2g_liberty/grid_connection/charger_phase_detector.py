@@ -4,11 +4,21 @@ Runs a short charge (and optionally discharge) test while observing which
 phase of the grid connection responds, to determine the charger's phase.
 
 The algorithm:
-1. Baseline: snapshot of the net power per phase (instant, get_state reads)
-2. Charge test: charge at the test power, poll every 5 sec until a clear
+1. Rest: wait until the charger reports 0 W and every grid sensor has
+   reported since, at most a minute: started while the car (dis)charges, a
+   baseline taken too soon hides the test's own change
+2. Baseline: snapshot of the net power per phase (instant, get_state reads)
+3. Charge test: charge at the test power, poll every 5 sec until a clear
    result is found or max 2 min timeout. Charger may take time to ramp up.
-3. Discharge test (bidi only): same approach as charge test
-4. Determine result: the phase(s) closest to the expected power change win
+4. Discharge test (bidi only): same approach as charge test; skipped with
+   the car at or below its minimum SoC, where it would be 0 W
+5. Determine result: the phase(s) closest to the expected power change win;
+   a result with another number of phases than the driver's is refused
+
+A car that is (almost) full cannot take the charge test, so the detection
+refuses to start from FULL_SOC. The texts of a test that timed out name the
+car's SoC, its own charge limit and a home battery that steers the meter to
+zero: each can hide the test, and the user can choose the phase by hand.
 
 What counts is the net power per phase, consumption minus production, in W,
 and a change only counts in the direction of the test: up while charging,
@@ -33,7 +43,7 @@ Results are stored via the provided save callback and reported via HA events.
 """
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 
 from .. import constants as c
 from .fuse_guard import BLIND_SHARE, NOMINAL_VOLTAGE_V
@@ -47,6 +57,15 @@ from .fuse_guard import BLIND_SHARE, NOMINAL_VOLTAGE_V
 _UNIT_TO_W = {"W": 1.0, "kW": 1000.0, "MW": 1_000_000.0}
 CHARGE = 1
 DISCHARGE = -1
+# From this SoC (%) a car may not take the charge test at all.
+FULL_SOC = 97
+# What a test that timed out can also come from, besides the car and the
+# charger: told to the user with the car's SoC.
+_HIDDEN_BY = (
+    "A car at its own charge limit does not charge, and a home battery that "
+    "steers the meter to zero can hide the test: switch it off during the "
+    "test. Or choose the phase by hand."
+)
 
 
 def detection_power_w(max_charge_power_w: int, capacity_per_phase_a: int) -> int:
@@ -66,6 +85,8 @@ class ChargerPhaseDetector:
 
     _POLL_INTERVAL = 5  # seconds between polls
     _TEST_TIMEOUT = 120  # max seconds per charge/discharge test
+    _REST_POLL = 1  # seconds between checks while waiting for rest
+    _REST_TIMEOUT = 60  # max seconds to wait for rest; then measure anyway
     _MIN_DELTA_FACTOR = 0.5  # delta must be >= 50% of the test power
 
     # A detection pauses the charge mode, commands power and restores the mode
@@ -144,6 +165,15 @@ class ChargerPhaseDetector:
                 f"got {len(self._production_entities)}"
             )
 
+        soc = await self._evse.get_car_soc()
+        soc = soc if isinstance(soc, (int, float)) else None
+        if soc is not None and soc >= FULL_SOC:
+            return self._failure(
+                f"The car is almost full ({soc:.0f} %), so it cannot take the "
+                "charge test. Try again once it is below "
+                f"{FULL_SOC} %, or choose the phase by hand."
+            )
+
         # Claim the run before touching the charge mode: everything below has
         # to end up in the finally that restores it.
         ChargerPhaseDetector._is_running = True
@@ -157,11 +187,10 @@ class ChargerPhaseDetector:
                 entity_id="input_select.charge_mode",
                 option="Stop",
             )
-            # Give the system time to stop any active charging
-            await asyncio.sleep(5)
             # Re-activate EVSE client so detection can control the charger
             # (charge_mode "Stop" deactivates it)
             await self._evse.set_active()
+            await self._wait_for_rest()
 
             # Step 1: Baseline (instant snapshot via get_state)
             self._fire_progress("baseline")
@@ -186,14 +215,20 @@ class ChargerPhaseDetector:
             if charge_delta is None:
                 return self._failure(
                     "Charge test timed out without a clear result. "
-                    "Make sure your car is connected and the charger is working."
+                    f"{self._soc_text(soc)}{_HIDDEN_BY}"
                 )
 
             # Step 3: Discharge test (bidi only, poll until clear or timeout)
             discharge_delta = None
             discharge_power = min(self._charge_power, c.CHARGER_MAX_DISCHARGE_POWER)
             is_bidi = c.CHARGER_MAX_DISCHARGE_POWER > 0
-            if is_bidi:
+            if is_bidi and soc is not None and soc <= c.CAR_MIN_SOC_IN_PERCENT:
+                # The driver would discharge at 0 W: the charge test decides.
+                self._log(
+                    f"SoC {soc:.0f} % is at or below the minimum "
+                    f"({c.CAR_MIN_SOC_IN_PERCENT} %): no discharge test."
+                )
+            elif is_bidi:
                 self._fire_progress("discharge_test")
                 self._log(f"Discharge test at {discharge_power} W")
                 await self._evse.start_charge_with_power(
@@ -207,14 +242,14 @@ class ChargerPhaseDetector:
                 if discharge_delta is None:
                     return self._failure(
                         "Discharge test timed out without a clear result. "
-                        "Make sure your car is connected and the charger is working."
+                        f"{self._soc_text(soc)}{_HIDDEN_BY}"
                     )
 
             # Step 4: Determine result
             result = self._determine_phase(
                 charge_delta, discharge_delta, discharge_power
             )
-            return result
+            return self._checked_against_the_charger(result)
 
         except Exception as e:
             # Ensure charger is stopped on any error
@@ -241,6 +276,64 @@ class ChargerPhaseDetector:
                 self._log("Failed to restore charge_mode", level="WARNING")
             finally:
                 ChargerPhaseDetector._is_running = False
+
+    async def _wait_for_rest(self):
+        """Wait until the charger reports 0 W and every grid sensor has
+        reported since, at most _REST_TIMEOUT seconds; then measure anyway.
+
+        A sensor counts as reported by its last_reported, which moves on
+        every report, also of an unchanged value. A charger that has
+        reported no power yet counts as at rest."""
+        rest_at = None
+        waited = 0
+        while waited < self._REST_TIMEOUT:
+            power = getattr(self._evse, "reported_charge_power", None)
+            if rest_at is None and (not isinstance(power, (int, float)) or power == 0):
+                rest_at = datetime.now(UTC)
+            if rest_at is not None and await self._all_reported_since(rest_at):
+                self._log(f"Charger and meter at rest after {waited} s.")
+                return
+            await asyncio.sleep(self._REST_POLL)
+            waited += self._REST_POLL
+        self._log(
+            f"Charger or meter not seen at rest after {self._REST_TIMEOUT} s; "
+            "measuring the baseline anyway.",
+            level="WARNING",
+        )
+
+    async def _all_reported_since(self, moment: datetime) -> bool:
+        """Whether every grid sensor reported after ``moment``."""
+        for entity_id in [*self._consumption_entities, *self._production_entities]:
+            full = await self._hass.get_state(entity_id, attribute="all")
+            if not isinstance(full, dict):
+                return False
+            try:
+                reported = datetime.fromisoformat(str(full.get("last_reported")))
+            except ValueError:
+                return False
+            if reported <= moment:
+                return False
+        return True
+
+    @staticmethod
+    def _soc_text(soc: float | None) -> str:
+        """The car's SoC for a text on a test that timed out."""
+        return "" if soc is None else f"The car was at {soc:.0f} %. "
+
+    def _checked_against_the_charger(self, result: dict) -> dict:
+        """A result with another number of phases than the driver's charger
+        uses is refused; nothing is then saved."""
+        expected = getattr(self._evse, "PHASES", None)
+        if not result["success"] or not isinstance(expected, int):
+            return result
+        found = result["connected_to_phase"]
+        count = len(found) if isinstance(found, list) else 1
+        if count == expected:
+            return result
+        return self._failure(
+            f"The test found {count} phases, but this charger uses {expected}. "
+            "Nothing was saved: please try again, or choose the phase by hand."
+        )
 
     async def _poll_until_clear(
         self, baseline: dict[int, float], power: int, direction: int

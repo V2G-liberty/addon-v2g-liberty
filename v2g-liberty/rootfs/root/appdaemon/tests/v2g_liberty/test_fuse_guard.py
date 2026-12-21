@@ -164,6 +164,32 @@ async def test_a_charger_phase_set_later_shows_on_the_next_tick(
 
 
 @pytest.mark.asyncio
+async def test_a_saved_charger_phase_shows_at_once(guard, three_phase, monkeypatch):
+    """Detected or chosen after the grid settings: the charger card warned
+    that the phases were not guarded until the next tick, up to 30 s."""
+    monkeypatch.setattr(c, "CHARGER_CONNECTED_TO_PHASE", None, raising=False)
+    await guard.initialize()
+    assert _sensor(guard)[0] == "unavailable"
+
+    monkeypatch.setattr(c, "CHARGER_CONNECTED_TO_PHASE", [2], raising=False)
+    await guard._on_charger_phase_changed()
+
+    state, attributes = _sensor(guard)
+    assert state == guard.charge_limit_w
+    assert attributes["charger_phases"] == [2]
+
+
+@pytest.mark.asyncio
+async def test_the_guard_subscribes_to_a_saved_charger_phase(guard, one_phase):
+    await guard.initialize()
+    registered = {
+        call.args[0]: call.args[1]
+        for call in guard.event_bus.add_event_listener.call_args_list
+    }
+    assert registered["charger_phase_changed"] == guard._on_charger_phase_changed
+
+
+@pytest.mark.asyncio
 async def test_a_sensor_in_both_lists_keeps_the_guard_inactive_and_warns(
     guard, one_phase, monkeypatch
 ):
