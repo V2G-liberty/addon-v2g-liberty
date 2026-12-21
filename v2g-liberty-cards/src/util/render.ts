@@ -531,6 +531,11 @@ function numberFormatLocale(hass: HomeAssistant): string | string[] | undefined 
       return ['de', 'es', 'it'];
     case 'space_comma':
       return ['fr', 'sv', 'cs'];
+    case 'quote_decimal':
+      return ['de-CH'];
+    case 'none':
+      // HA shows unformatted numbers then, with a point.
+      return 'en-US';
     case 'system':
       return undefined;
     default:

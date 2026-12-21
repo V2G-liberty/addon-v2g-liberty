@@ -14,7 +14,7 @@ import { HassEvent } from 'home-assistant-js-websocket';
  * disconnectedCallback.
  */
 export class ResultSubscriptions {
-  private _unsubscribes: Array<() => void> = [];
+  private _unsubscribes: Array<() => unknown> = [];
   // Bumped by stop(): a start() still subscribing then undoes what it
   // subscribed, so a quick disconnect and reconnect cannot leave two sets.
   private _run = 0;
@@ -35,23 +35,40 @@ export class ResultSubscriptions {
     if (this._active) return;
     this._active = true;
     const run = ++this._run;
-    for (const eventType of this._eventTypes) {
-      const unsubscribe = await hass.connection.subscribeEvents<HassEvent>(
-        () => this._onEvent(),
-        eventType
-      );
-      if (run !== this._run) {
-        unsubscribe();
-        return;
+    try {
+      for (const eventType of this._eventTypes) {
+        const unsubscribe = await hass.connection.subscribeEvents<HassEvent>(
+          () => this._onEvent(),
+          eventType
+        );
+        if (run !== this._run) {
+          safeUnsubscribe(unsubscribe);
+          return;
+        }
+        this._unsubscribes.push(unsubscribe);
       }
-      this._unsubscribes.push(unsubscribe);
+    } catch (e) {
+      // The connection dropped while subscribing. Undo this run and release
+      // the claim, so the next connectedCallback can try again.
+      console.warn('V2G Liberty: subscribing to result events failed', e);
+      if (run === this._run) this.stop();
     }
   }
 
   stop(): void {
     this._run++;
     this._active = false;
-    this._unsubscribes.forEach(unsubscribe => unsubscribe());
+    this._unsubscribes.forEach(safeUnsubscribe);
     this._unsubscribes = [];
+  }
+}
+
+// Unsubscribing rejects when the connection is already closed; there is
+// nothing left to undo then, so the rejection is dropped.
+function safeUnsubscribe(unsubscribe: () => unknown): void {
+  try {
+    Promise.resolve(unsubscribe()).catch(() => {});
+  } catch {
+    // A synchronous throw means the same.
   }
 }

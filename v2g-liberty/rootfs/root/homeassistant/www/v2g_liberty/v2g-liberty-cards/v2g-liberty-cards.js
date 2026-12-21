@@ -12847,6 +12847,13 @@ function $4dbea3927e6cdc74$export$6aa2fb379d9afb08(value, stateObj) {
                 'sv',
                 'cs'
             ];
+        case 'quote_decimal':
+            return [
+                'de-CH'
+            ];
+        case 'none':
+            // HA shows unformatted numbers then, with a point.
+            return 'en-US';
         case 'system':
             return undefined;
         default:
@@ -15061,6 +15068,8 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
             }
             this.closeDialog();
         } catch (e) {
+            // Usually the app is not running, but keep the real cause for support.
+            console.warn('V2G Liberty: saving the electricity contract failed', e);
             this._saveError = $528a5968cd9760bd$var$tp('save-error-unreachable');
         } finally{
             this._saving = false;
@@ -19658,20 +19667,36 @@ class $b13236a8f6df7230$export$33852336528d9629 {
         if (this._active) return;
         this._active = true;
         const run = ++this._run;
-        for (const eventType of this._eventTypes){
-            const unsubscribe = await hass.connection.subscribeEvents(()=>this._onEvent(), eventType);
-            if (run !== this._run) {
-                unsubscribe();
-                return;
+        try {
+            for (const eventType of this._eventTypes){
+                const unsubscribe = await hass.connection.subscribeEvents(()=>this._onEvent(), eventType);
+                if (run !== this._run) {
+                    $b13236a8f6df7230$var$safeUnsubscribe(unsubscribe);
+                    return;
+                }
+                this._unsubscribes.push(unsubscribe);
             }
-            this._unsubscribes.push(unsubscribe);
+        } catch (e) {
+            // The connection dropped while subscribing. Undo this run and release
+            // the claim, so the next connectedCallback can try again.
+            console.warn('V2G Liberty: subscribing to result events failed', e);
+            if (run === this._run) this.stop();
         }
     }
     stop() {
         this._run++;
         this._active = false;
-        this._unsubscribes.forEach((unsubscribe)=>unsubscribe());
+        this._unsubscribes.forEach($b13236a8f6df7230$var$safeUnsubscribe);
         this._unsubscribes = [];
+    }
+}
+// Unsubscribing rejects when the connection is already closed; there is
+// nothing left to undo then, so the rejection is dropped.
+function $b13236a8f6df7230$var$safeUnsubscribe(unsubscribe) {
+    try {
+        Promise.resolve(unsubscribe()).catch(()=>{});
+    } catch  {
+    // A synchronous throw means the same.
     }
 }
 

@@ -399,6 +399,8 @@ class EditElectricityContractSettingsDialog extends DialogBase {
       }
       this.closeDialog();
     } catch (e) {
+      // Usually the app is not running, but keep the real cause for support.
+      console.warn('V2G Liberty: saving the electricity contract failed', e);
       this._saveError = tp('save-error-unreachable');
     } finally {
       this._saving = false;
