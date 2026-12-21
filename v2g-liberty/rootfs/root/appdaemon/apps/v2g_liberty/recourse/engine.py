@@ -8,11 +8,15 @@ meter, computes the setpoint the rules give right now::
     deviation = (meter - charger) - reference
     setpoint = react(rule, deviation)
 
-In 0.9.1 the engine runs in **shadow**: it computes, logs and publishes
+The engine runs in **shadow**: it computes, logs and publishes
 ``sensor.reaction_setpoint``, and writes nothing to the charger. It holds no
 reference to the driver, so it cannot. The schedule's own timers keep
 setting the plan. Live mode, where the setpoint goes to the charger, comes
-in 0.9.2 together with the request side and a mode setting.
+in a later release together with a mode setting.
+
+``react()`` is the rule's: with a curve the curve's value at the deviation,
+without one the plan minus the share of the deviation, held inside the band
+(rules.py).
 
 - The meter is the sum of the per-phase samples the data monitor emits
   (``grid_power_sample``, import positive), so the deviation is judged at
@@ -52,11 +56,12 @@ in 0.9.2 together with the request side and a mode setting.
   verdict. The integration runs on every phase sample; the half-updated
   totals of the first two phases in a second largely cancel out. In the
   shadow week it is the second retrigger reason next to the band exit (the
-  client's DriftGate). 0.9.1 logs the first crossing per schedule; 0.9.2,
-  where the drift asks for a new plan, acts on every crossing.
+  client's DriftGate). Shadow logs the first crossing per schedule; live
+  mode, where the drift asks for a new plan, acts on every crossing.
 - A setpoint beyond the band, below its lowest or above its highest bound,
   is a **band exit** once it has lasted DWELL_S: the deviation is more than
-  the charger may absorb. Beyond means more than EXIT_TOLERANCE_W past the
+  the charger may absorb. The setpoint before the band is ``asked()`` in
+  rules.py: under a curve, the deviation beyond the curve's ends. Beyond means more than EXIT_TOLERANCE_W past the
   edge: float noise on a reference served in MW, and meter noise, are not
   exits. A setpoint in the charger's dead zone is not either: it is rounded
   onto the band, never counted. An excursion ends once the setpoint has
@@ -70,17 +75,21 @@ in 0.9.2 together with the request side and a mode setting.
   a spell without a verdict, or a new schedule, ends a running excursion
   at its last reading; the gap counts for nothing. So the shadow
   week yields the numbers a hysteresis at the band edge and an energy
-  threshold in front of the retrigger are set from. 0.9.1 logs and counts;
-  0.9.2 asks FlexMeasures for a new plan.
+  threshold in front of the retrigger are set from. Shadow logs and counts;
+  live mode asks FlexMeasures for a new plan.
 - Without a sample for STALE_AFTER_S the engine is blind and follows the
   plan, as it does before every phase has delivered a first sample. The
+  meter sends a sample only when its reading changes, so a quiet house
+  looks the same as a dead meter: the first silence of a schedule is a
+  warning, later ones and the meter's return are logged at debug level. The
   charger's power is unknown until the driver reports it and again when
   the driver loses the charger; without it there is no setpoint.
 - Whether to follow a setpoint into another range of the band, a mode
   change, is the engine's policy, and so is the hysteresis that keeps the
   charger from flapping at a range's edge when it does; both come with
   live mode. The rounding rule already holds the plan's mode through a
-  short deviation (``Band.nearest`` in rules.py). The driver's translator,
+  short deviation (``Band.nearest`` in rules.py), and so does a curve,
+  flat across a mode's edge until the deviation is large enough. The driver's translator,
   also live mode, keeps only the local device bounds: a full car cannot
   absorb a surplus.
 """
@@ -95,7 +104,7 @@ from datetime import datetime
 from .. import constants as c
 from ..log_wrapper import get_class_method_logger
 from ..timer_utils import set_recurring_timer
-from .rules import ReactionRule, ReactionSchedule, react
+from .rules import ReactionRule, ReactionSchedule, asked, react
 
 SENSOR_REACTION_SETPOINT = "sensor.reaction_setpoint"
 # The sensor's name, unit, device class and icon, the same as the package's
@@ -200,6 +209,9 @@ class ReactionEngine:
         self._net_w: dict[int, int] = {}
         self._last_sample_at: datetime | None = None
         self._stale = True  # no sample yet
+        # Whether this schedule's first silence of the meter was logged as a
+        # warning; later ones go to debug.
+        self._stale_warned = False
         # The charger's realised power; None until the driver reports it and
         # again when the driver loses the charger.
         self._charger_w: int | None = None
@@ -260,6 +272,7 @@ class ReactionEngine:
         if self._rules is not None and self._rules.rule_at(self._now()) is not None:
             self._bridge = self._rules
         self._rules = rules
+        self._stale_warned = False
         self._reset_excursion()
         self._reset_drift()
         self._log(f"Reaction rules installed, mode {MODE}: {rules!r}.")
@@ -287,7 +300,7 @@ class ReactionEngine:
         if self._stale:
             self._stale = False
             if self._rules is not None and not first:
-                self._log("Meter back; reacting again.")
+                self._log("Meter back; reacting again.", level="DEBUG")
         await self._publish(sample_phase=int(phase))
 
     def _on_charge_power_change(self, new_power):
@@ -316,10 +329,16 @@ class ReactionEngine:
             self._drift_last_at = None  # the gap counts for nothing
             self._abandon_excursion()
             if self._rules is not None:
+                if self._stale_warned:
+                    level, more = "DEBUG", ""
+                else:
+                    self._stale_warned = True
+                    level = "WARNING"
+                    more = " Later silences under this schedule are logged at debug."
                 self._log(
                     f"No grid sample for {STALE_AFTER_S} s; following the plan "
-                    "until the meter is back.",
-                    level="WARNING",
+                    f"until the meter is back.{more}",
+                    level=level,
                 )
             return True
         return False
@@ -346,7 +365,7 @@ class ReactionEngine:
             raw_w = setpoint_w = rule.p_w
             outside = False
         else:
-            raw_w = rule.p_w - rule.react * deviation_w
+            raw_w = asked(rule, deviation_w)
             setpoint_w = react(rule, deviation_w)
             outside = (
                 rule.band.exceeds(raw_w) and abs(raw_w - setpoint_w) > EXIT_TOLERANCE_W
@@ -441,7 +460,7 @@ class ReactionEngine:
         unknown, the schedule over) or a new schedule replaces the rules: the
         excursion cannot be followed, so it ends at its last reading, with
         the energy up to there. The gap counts for nothing, as it does for
-        the drift. In 0.9.2 an exit is what asks for the new schedule, so its
+        the drift. In live mode an exit is what asks for the new schedule, so its
         energy must survive the schedule's arrival."""
         if self._exit_since is None:
             return

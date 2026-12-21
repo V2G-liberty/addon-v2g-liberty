@@ -18,6 +18,7 @@ from apps.v2g_liberty.recourse.rules import (
     InvalidReactionError,
     ReactionRule,
     ReactionSchedule,
+    asked,
     parse_reaction,
     react,
 )
@@ -150,13 +151,14 @@ class TestParseFixtures:
             "resolution=5 min, slots=4, curve=no)"
         )
 
-    def test_rules_with_a_curve_are_read_as_without_it(self):
-        """The change under review at FlexMeasures gives every rule a curve
-        and still sends react and band. The curve is not read, so the
-        schedules compare equal; the count is reported, so the numbers of a
-        shadow run can be read per FlexMeasures version."""
+    def test_rules_with_a_curve_are_read_from_the_curve(self):
+        """FlexMeasures 1.2.0 serves a curve on every rule and still sends
+        react and band for older clients. The curve is the rule: the served
+        react and band are not read, so a schedule with them and one without
+        them compare equal."""
         rules = rules_of("schedule_with_curve")
-        assert rules == rules_of("schedule_with_reaction")
+        assert rules == rules_of("schedule_curve_only")
+        assert all(slot.curve is not None for slot in rules.rules)
         assert rules.rules_with_curve == 4
         assert repr(rules).endswith("slots=4, curve=yes)")
 
@@ -402,6 +404,7 @@ VALID_FIXTURES = [
     "schedule_reference_zero",
     "schedule_band_collapsed",
     "schedule_with_curve",
+    "schedule_curve_only",
 ]
 
 
@@ -459,3 +462,176 @@ class TestContractInvariants:
             _first_rule(band=[[0.0, 0.0], [0.0, 0.0074]]), sensor_id=CHARGER
         )
         assert_band(rules.rules[0].band, (0.0, 0.0), (0.0, 7400.0))
+
+
+def _curve_rule(index: int, **changes) -> dict:
+    schedule = fixture("schedule_curve_only")
+    schedule["reaction"][index].update(changes)
+    return schedule
+
+
+class TestCurve:
+    """A rule with a curve, as FlexMeasures 1.2.0 serves it: the client's
+    ReactionRule reads it, the setpoint is the curve's value."""
+
+    def test_band_and_share_follow_from_the_curve(self):
+        """The curve of each slot reaches what the served band of the same
+        slot in schedule_with_reaction.json allows, and its slope at zero
+        deviation is the served share."""
+        with_curve = rules_of("schedule_curve_only")
+        served = rules_of("schedule_with_reaction")
+        for slot, old in zip(with_curve.rules, served.rules, strict=True):
+            assert_band(slot.band, *old.band.ranges)
+            assert slot.react == old.react
+            assert slot.p_w == pytest.approx(old.p_w)
+            assert slot.reference_w == pytest.approx(old.reference_w)
+
+    def test_the_served_react_and_band_are_not_read(self):
+        """Not even checked: a band the parser would refuse on its own, such
+        as one whose ranges overlap by float noise around a jump, does not
+        take a rule with a curve down."""
+        schedule = fixture("schedule_with_curve")
+        schedule["reaction"][1]["band"] = [
+            [-0.0074, -0.0014],
+            [-1e-12, 0.0],
+            [-2e-12, 0.0074],
+        ]
+        schedule["reaction"][1]["react"] = 5.0
+        rules = parse_reaction(schedule, sensor_id=CHARGER)
+        assert_band(
+            rules.rules[1].band, (-7400.0, -1400.0), (0.0, 0.0), (1400.0, 7400.0)
+        )
+        assert rules.rules[1].react == 1.0
+
+    def test_float_noise_at_a_jump_keeps_the_dead_zone(self):
+        """A jump served with its two deviations a float's noise apart is a
+        jump, not a steep segment through the dead zone: the band keeps its
+        hole, and the setpoint never lands in it."""
+        noisy = [
+            [-0.003, 0.0074],
+            [0.003, 0.0014],
+            [0.0044, 0.0014],
+            [0.0044 + 1e-12, 0.0],
+            [0.0058, 0.0],
+            [0.0058 + 1e-12, -0.0014],
+            [0.0118, -0.0074],
+        ]
+        rules = parse_reaction(_curve_rule(1, curve=noisy), sensor_id=CHARGER)
+        slot = rules.rules[1]
+        assert_band(slot.band, (-7400.0, -1400.0), (0.0, 0.0), (1400.0, 7400.0))
+        for deviation_w in range(4300, 6000, 10):
+            assert slot.band.contains(react(slot, float(deviation_w)))
+
+    @pytest.mark.parametrize(
+        ("deviation_w", "setpoint_w"),
+        [
+            (-9000.0, 7400.0),  # flat beyond the first point
+            (0.0, 4400.0),  # the plan
+            (1000.0, 3400.0),  # one to one between the points
+            (3000.0, 1400.0),  # the minimum charge power
+            (4000.0, 1400.0),  # held there, in the charging mode
+            (5000.0, 0.0),  # idle: past the jump at 4.4 kW
+            (6000.0, -1600.0),  # discharging: past the jump at 5.8 kW
+            (20000.0, -7400.0),  # flat beyond the last point
+        ],
+    )
+    def test_the_setpoint_follows_the_curve(self, deviation_w, setpoint_w):
+        slot = rules_of("schedule_curve_only").rules[1]
+        assert react(slot, deviation_w) == pytest.approx(setpoint_w)
+
+    def test_a_curve_is_not_read_as_a_share(self):
+        """A curve with a flat stretch just past the plan: no single share
+        gives these setpoints, so they can only come from the curve."""
+        curve = [[-0.003, 0.0074], [0.0, 0.0044], [0.001, 0.0044], [0.004, 0.0014]]
+        slot = parse_reaction(_curve_rule(0, curve=curve), sensor_id=CHARGER).rules[0]
+        assert react(slot, 500.0) == pytest.approx(4400.0)
+        assert react(slot, 2000.0) == pytest.approx(3400.0)
+        assert react(slot, -1500.0) == pytest.approx(5900.0)
+        assert asked(slot, 6000.0) == pytest.approx(1400.0 - 2000.0)
+
+    def test_a_curve_that_is_flat_around_the_plan_still_reacts(self):
+        """An idle plan in the dead zone: the curve stays at 0 W until the
+        deviation is large enough to jump to a mode. Its share is 1, not
+        the slope of 0 W around zero deviation."""
+        curve = [
+            [-0.0048, 0.0048],
+            [-0.0014, 0.0014],
+            [-0.0014, 0.0],
+            [0.0014, 0.0],
+            [0.0014, -0.0014],
+            [0.0048, -0.0048],
+        ]
+        schedule = _curve_rule(2, curve=curve)
+        slot = parse_reaction(schedule, sensor_id=CHARGER).rules[2]
+        assert slot.react == 1.0
+        assert react(slot, 500.0) == 0.0
+        assert react(slot, -2000.0) == pytest.approx(2000.0)
+
+    def test_beyond_the_curve_asked_goes_past_the_band(self):
+        """Within the curve's ends the setpoint is all the rule asks; beyond
+        them what the curve leaves unabsorbed is asked on top, so a band exit
+        is measured as without a curve at react 1."""
+        slot = rules_of("schedule_curve_only").rules[0]
+        assert asked(slot, 2000.0) == pytest.approx(react(slot, 2000.0))
+        assert react(slot, 5000.0) == pytest.approx(1400.0)
+        assert asked(slot, 5000.0) == pytest.approx(-600.0)
+        assert asked(slot, -9000.0) == pytest.approx(13400.0)
+        old = rules_of("schedule_with_reaction").rules[0]
+        for deviation_w in (-9000.0, -3000.0, 0.0, 2000.0, 5000.0, 12000.0):
+            assert asked(slot, deviation_w) == pytest.approx(asked(old, deviation_w))
+
+    def test_a_flat_curve_follows_the_plan_and_asks_nothing_beyond_it(self):
+        """As react 0 with a point band: whatever the house does, the
+        setpoint is the plan, and nothing counts as past the band."""
+        slot = rules_of("schedule_curve_only").rules[2]
+        assert slot.react == 0.0
+        for deviation_w in (-5000.0, 0.0, 5000.0):
+            assert react(slot, deviation_w) == 0.0
+            assert asked(slot, deviation_w) == 0.0
+
+    def test_a_rule_without_a_curve_in_a_curve_schedule_uses_react_and_band(self):
+        schedule = fixture("schedule_with_curve")
+        del schedule["reaction"][0]["curve"]
+        rules = parse_reaction(schedule, sensor_id=CHARGER)
+        assert rules.rules[0].curve is None
+        assert rules.rules[1].curve is not None
+        assert react(rules.rules[0], 3000.0) == pytest.approx(1400.0)
+
+    @pytest.mark.parametrize(
+        ("schedule", "reason"),
+        [
+            (_curve_rule(0, curve="steep"), "slot 0: curve is not a list"),
+            (
+                _curve_rule(0, curve=[[0.0, 0.0, 0.0]]),
+                "slot 0: curve point 0 is not a [deviation, setpoint] pair",
+            ),
+            (
+                _curve_rule(0, curve=[[0.0, float("nan")]]),
+                "slot 0: curve point 0 is not a finite number",
+            ),
+            (
+                _curve_rule(0, curve=[[True, 0.0044]]),
+                "slot 0: curve point 0 is not a number",
+            ),
+            (
+                _curve_rule(0, curve=[[0.003, 0.0014], [-0.003, 0.0074]]),
+                "slot 0: ReactionRule.curve should have ascending deviations",
+            ),
+            (
+                _curve_rule(0, curve=[[-0.003, 0.0034], [0.003, 0.0014]]),
+                "slot 0: the plan (4400 W) lies outside the curve's band",
+            ),
+            (_curve_rule(0, reference=None), "slot 0: reference is not a number"),
+        ],
+    )
+    def test_a_malformed_curve_is_refused_with_the_reason(self, schedule, reason):
+        with pytest.raises(InvalidReactionError, match=re.escape(reason)):
+            parse_reaction(schedule, sensor_id=CHARGER)
+
+    def test_a_curve_rule_without_a_reference_is_refused(self):
+        schedule = fixture("schedule_curve_only")
+        del schedule["reaction"][3]["reference"]
+        with pytest.raises(
+            InvalidReactionError, match="slot 3: the rule lacks reference"
+        ):
+            parse_reaction(schedule, sensor_id=CHARGER)
