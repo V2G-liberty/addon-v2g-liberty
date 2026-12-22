@@ -1,12 +1,17 @@
 """The reaction rules FlexMeasures may serve with a schedule.
 
 The design calls them recourse rules. Next to ``values`` a schedule may
-carry a ``reaction`` array: one rule per slot, ``{reference, react, band}``.
-The rule says how the device may deviate from its plan when the uncontrolled
-part of the house differs from the power the plan is balanced against
-(the deviation from the balance point)::
+carry a ``reaction`` array: one rule per slot, ``{reference, curve}``, and
+for older clients also ``react`` and ``band``. The rule says how the device
+may deviate from its plan when the uncontrolled part of the house differs
+from the power the plan is balanced against (the deviation from the balance
+point)::
 
     deviation = (meter - realised device power) - reference
+    setpoint = curve(deviation)
+
+or, for a rule without a curve::
+
     setpoint = p - react * deviation, held inside the band
 
 This module is the contract: the dataclasses, the parser that checks a
@@ -14,8 +19,9 @@ schedule's rules against it, and ``react()``, the pure function the engine
 applies on every meter sample. The JSON fixtures in
 ``tests/v2g_liberty/fixtures/fm/`` are the examples the contract is tested
 against. Nothing here talks to FlexMeasures or to the charger, and nothing
-here keeps state. The flexmeasures-client is to offer the same parser and
-``react()`` behind the same names; ours goes when that lands.
+here keeps state. A rule with a curve is evaluated by the flexmeasures-client's
+own ``ReactionRule``, ``react()`` and ``unabsorbed()``, so the app reads a
+curve exactly as the client does.
 
 The contract, as agreed with Seita (kick-off document, 24 and 26 November
 2026):
@@ -61,13 +67,19 @@ The contract, as agreed with Seita (kick-off document, 24 and 26 November
   positive is import.
 - A FlexMeasures without the feature rejects ``react`` with HTTP 422, so
   nothing new goes into the trigger until the server version says it can.
-- ``curve`` (Seita, 9 December): a change under review at FlexMeasures,
-  marked experimental and in no release, gives every rule a response curve
-  of ``[deviation, setpoint]`` pairs and derives ``react`` and ``band`` from
-  it, which it still sends. This module reads only ``react`` and ``band``;
+- ``curve``: since FlexMeasures 1.2.0 every rule carries a response curve
+  of ``[deviation, setpoint]`` pairs with ascending deviations, linear
+  between the points and flat beyond them; a deviation listed twice is a
+  jump between two modes. The curve is the rule: ``react`` and ``band``
+  follow from it and are sent only for older clients, so with a curve they
+  are not read. The band is what the curve reaches, one range per mode, so
+  float noise around a jump cannot merge two modes or cut a band in two.
+  The share is 1 for a curve that moves and 0 for a flat one, which
+  follows the plan: for the log and the sensor only. A rule without a
+  curve, from an older server, is read from ``react`` and ``band`` as
+  above; an absent or null ``curve`` is no curve, an empty one is refused.
   ``ReactionSchedule.rules_with_curve`` says how many rules come with a
-  curve, so the numbers of a shadow run can be read per FlexMeasures
-  version.
+  curve.
 """
 
 import math
@@ -75,6 +87,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import isodate
+from flexmeasures_client.reaction import InvalidReactionError as _ClientInvalidReaction
+from flexmeasures_client.reaction import ReactionRule as CurveRule
+from flexmeasures_client.reaction import react as curve_react
+from flexmeasures_client.reaction import unabsorbed
 
 _UNIT_TO_W = {"W": 1.0, "kW": 1_000.0, "MW": 1_000_000.0}
 
@@ -155,6 +171,9 @@ class ReactionRule:
     balanced against (import positive); the deviation is measured against
     it, and it is 0.0 when FlexMeasures had no forecast. ``react`` is 0
     (follow the plan), 1 (absorb the deviation) or a share in between.
+    ``curve`` is the client's rule, in W, when the schedule served a curve:
+    then the curve decides the setpoint, and ``band`` and ``react`` are
+    derived from it.
     """
 
     start: datetime
@@ -162,6 +181,7 @@ class ReactionRule:
     reference_w: float
     react: float
     band: Band
+    curve: CurveRule | None = None
 
 
 @dataclass(frozen=True)
@@ -251,10 +271,10 @@ def parse_reaction(schedule: dict, sensor_id: int) -> ReactionSchedule | None:
         rules=rules,
         # Under the change every rule carries a curve and under today's
         # release none (Seita). Counting every rule shows a schedule that is
-        # neither, a half-rolled-out change or a bug, in the log. Absent,
-        # null or empty counts as no curve. The parse has made sure every
-        # entry is an object.
-        rules_with_curve=sum(1 for entry in reaction if entry.get("curve")),
+        # neither, a half-rolled-out change or a bug, in the log. Absent or
+        # null counts as no curve. The parse has made sure every entry is an
+        # object, and refused an empty curve.
+        rules_with_curve=sum(1 for entry in reaction if entry.get("curve") is not None),
     )
 
 
@@ -262,12 +282,35 @@ def react(rule: ReactionRule, deviation_w: float) -> float:
     """The setpoint for the device under ``rule``, in W.
 
     ``deviation_w`` is the measured uncontrolled power minus the reference,
-    import positive. The setpoint is the plan minus the share of the
-    deviation the rule says to absorb, held inside the band and, in a dead
-    zone, rounded towards the plan's mode. Pure: the engine adds the
-    sampling, the dwell and the mode-change policy around it.
+    import positive. With a curve the setpoint is the curve's value at the
+    deviation, as the client computes it. Without one it is the plan minus
+    the share of the deviation the rule says to absorb, held inside the band
+    and, in a dead zone, rounded towards the plan's mode. Pure: the engine
+    adds the sampling, the dwell and the mode-change policy around it.
     """
+    if rule.curve is not None:
+        return curve_react(rule.curve, rule.p_w, deviation_w)
     return rule.band.nearest(rule.p_w - rule.react * deviation_w, rule.p_w)
+
+
+def asked(rule: ReactionRule, deviation_w: float) -> float:
+    """The setpoint that would absorb what the rule says to absorb, before
+    the band, in W: beyond the band by as much as the band cannot take.
+
+    Without a curve that is the plan minus the share of the deviation. With
+    one it is ``react()`` minus what the curve leaves unabsorbed beyond its
+    ends, the client's ``unabsorbed()``; within the curve's ends it is the
+    setpoint itself. A flat curve follows the plan and asks nothing beyond
+    it, as ``react`` 0 does; the client counts the whole deviation there as
+    unabsorbed, which is a question for live mode, not for the shadow
+    numbers.
+    """
+    if rule.curve is None:
+        return rule.p_w - rule.react * deviation_w
+    setpoint_w = curve_react(rule.curve, rule.p_w, deviation_w)
+    if not rule.curve.reacts:
+        return setpoint_w
+    return setpoint_w - unabsorbed(rule.curve, rule.p_w, deviation_w, setpoint_w)
 
 
 def _unit_factor(unit) -> float:
@@ -283,6 +326,8 @@ def _parse_slot(
     what = f"slot {index}"
     if not isinstance(entry, dict):
         raise InvalidReactionError(f"{what}: the rule is not an object")
+    if entry.get("curve") is not None:
+        return _parse_curve_slot(what, entry, value, start, factor)
     missing = [key for key in ("reference", "react", "band") if key not in entry]
     if missing:
         raise InvalidReactionError(f"{what}: the rule lacks {', '.join(missing)}")
@@ -304,6 +349,56 @@ def _parse_slot(
         reference_w=_number(entry["reference"], f"{what}: reference") * factor,
         react=share,
         band=band,
+    )
+
+
+def _parse_curve_slot(
+    what: str, entry: dict, value, start: datetime, factor: float
+) -> ReactionRule:
+    """A rule with a curve: the curve is the rule, a served ``react`` and
+    ``band`` are not read. The client's ``ReactionRule`` checks the curve and
+    derives the band from it, in the schedule's unit first, so that its
+    tolerance for a jump's deviations served with float noise applies as the
+    server meant it; the result is then converted to W."""
+    if "reference" not in entry:
+        raise InvalidReactionError(f"{what}: the rule lacks reference")
+    reference = _number(entry["reference"], f"{what}: reference")
+    points = []
+    raw = entry["curve"]
+    if not isinstance(raw, list):
+        raise InvalidReactionError(f"{what}: curve is not a list of points")
+    for position, point in enumerate(raw):
+        if not isinstance(point, list) or len(point) != 2:
+            raise InvalidReactionError(
+                f"{what}: curve point {position} is not a [deviation, setpoint] pair"
+            )
+        points.append(
+            tuple(_number(n, f"{what}: curve point {position}") for n in point)
+        )
+    try:
+        served = CurveRule(reference=reference, curve=points)
+    except _ClientInvalidReaction as e:
+        raise InvalidReactionError(f"{what}: {e}") from None
+    curve = CurveRule(
+        reference=reference * factor,
+        curve=[(d * factor, s * factor) for d, s in served.curve],
+    )
+    p_w = _number(value, f"{what}: value") * factor
+    band = Band(tuple(curve.band))
+    if abs(band.nearest(p_w, p_w) - p_w) > _TIE_W:
+        raise InvalidReactionError(
+            f"{what}: the plan ({p_w:.0f} W) lies outside the curve's band"
+        )
+    return ReactionRule(
+        start=start,
+        p_w=p_w,
+        reference_w=curve.reference,
+        # Whether the curve moves at all, as the share's 1 and 0 said it:
+        # its slope at zero deviation would read 0 for a plan idling in a
+        # flat stretch of a curve that does react to a larger deviation.
+        react=1.0 if curve.reacts else 0.0,
+        band=band,
+        curve=curve,
     )
 
 

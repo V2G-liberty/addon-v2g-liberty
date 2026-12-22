@@ -589,9 +589,44 @@ class TestMeter:
         assert "Meter back" not in caplog.text
         clock.tick(eng.STALE_AFTER_S + 1)
         await engine._tick()
-        with caplog.at_level(logging.INFO):
+        with caplog.at_level(logging.DEBUG):
             await sample(engine, PLAN_W - 1400)
         assert "Meter back" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_silence_warns_once_per_schedule(self, engine, clock, caplog):
+        """The meter sends a sample only when its reading changes, so a
+        quiet house falls silent again and again. The first silence of a
+        schedule is a warning and its end is info, so the log shows the
+        meter came back; later silences and their ends are debug."""
+
+        async def silence():
+            clock.tick(eng.STALE_AFTER_S + 1)
+            await engine._tick()
+            await sample(engine, PLAN_W - 1400)
+
+        await start(engine)
+        await sample(engine, PLAN_W - 1400)
+        with caplog.at_level(logging.INFO):
+            await silence()
+            await silence()
+            await silence()
+        warnings = [r for r in caplog.records if "No grid sample" in r.getMessage()]
+        assert [r.levelname for r in warnings] == ["WARNING"]
+        backs = [r for r in caplog.records if "Meter back" in r.getMessage()]
+        assert [r.levelname for r in backs] == ["INFO"]
+        assert caplog.records.index(backs[0]) > caplog.records.index(warnings[0])
+        caplog.clear()
+        with caplog.at_level(logging.DEBUG):
+            await silence()
+        assert "No grid sample" in caplog.text  # still there, at debug
+        assert "Meter back" in caplog.text
+        caplog.clear()
+        await engine.install(rules())  # a new schedule warns again
+        with caplog.at_level(logging.INFO):
+            await silence()
+        warnings = [r for r in caplog.records if "No grid sample" in r.getMessage()]
+        assert [r.levelname for r in warnings] == ["WARNING"]
 
     @pytest.mark.asyncio
     async def test_it_waits_for_a_sample_of_every_phase(self, engine, monkeypatch):
@@ -917,3 +952,68 @@ class TestANewScheduleThatStartsLater:
         state, attributes = sensor(engine)
         assert state == "unavailable"
         assert attributes["reason"] == "outside the schedule"
+
+
+class TestCurve:
+    """The same slots served as FlexMeasures 1.2.0 does, with a curve and
+    without react and band: the curve gives the setpoint, and a deviation
+    beyond the curve's ends is a band exit."""
+
+    @pytest.mark.asyncio
+    async def test_the_curve_gives_the_setpoint(self, engine):
+        await start(engine, "schedule_curve_only")
+        await sample(engine, PLAN_W - 1400)  # deviation +3 kW
+        state, attributes = sensor(engine)
+        assert state == 1400
+        assert attributes["react"] == 1.0
+        assert attributes["band_w"] == [[1400, 7400]]
+        assert attributes["outside_band"] is False
+
+    @pytest.mark.asyncio
+    async def test_beyond_the_curve_is_a_band_exit(self, engine, clock, caplog):
+        """Deviation +4 kW, beyond the curve's end at +3 kW: the curve holds
+        1.4 kW and leaves 1 kW unabsorbed, so the rule asks 0.4 kW."""
+        await start(engine, "schedule_curve_only")
+        with caplog.at_level(logging.INFO):
+            await sample(engine, PLAN_W - 400)
+            assert sensor(engine)[0] == 1400
+            assert sensor(engine)[1]["outside_band"] is True
+            clock.tick(eng.DWELL_S + 1)
+            await sample(engine, PLAN_W - 401)
+        assert "Band exit #1: the rules ask 401 W, the band allows 1400 W" in (
+            caplog.text
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_flat_curve_ignores_the_house(self, engine, clock):
+        """Slot 3: the curve is the single point (0, 0). A 5 kW deviation
+        changes nothing and is no band exit."""
+        clock.tick(10 * 60)
+        await start(engine, "schedule_curve_only")
+        engine._on_charge_power_change(0)
+        await sample(engine, 5000)
+        state, attributes = sensor(engine)
+        assert state == 0
+        assert attributes["react"] == 0.0
+        assert attributes["outside_band"] is False
+
+    @pytest.mark.asyncio
+    async def test_an_exit_is_measured_against_the_curve_not_a_share(self, engine):
+        """A curve that is flat just past the plan has no share there, yet a
+        deviation beyond its end is still more than the charger may absorb."""
+        schedule = json.loads((FIXTURES / "schedule_curve_only.json").read_text())
+        schedule["reaction"][0]["curve"] = [
+            [-0.003, 0.0074],
+            [0.0, 0.0044],
+            [0.001, 0.0044],
+            [0.004, 0.0014],
+        ]
+        await engine.initialize()
+        await engine.install(parse_reaction(schedule, sensor_id=65))
+        engine._on_charge_power_change(PLAN_W)
+        await sample(engine, PLAN_W + 1600)  # deviation +6 kW, 2 kW past the end
+        state, attributes = sensor(engine)
+        assert state == 1400
+        assert attributes["deviation_w"] == 6000
+        assert attributes["react"] == 1.0
+        assert attributes["outside_band"] is True

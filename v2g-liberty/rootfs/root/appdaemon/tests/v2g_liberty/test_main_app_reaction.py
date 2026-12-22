@@ -149,6 +149,21 @@ async def test_a_schedule_turned_away_says_so_and_changes_nothing(v2g, why):
     assert v2g.scheduling_timer_handles == ["the previous schedule's timer"]
 
 
+@pytest.mark.parametrize("rules", [MagicMock(name="ReactionSchedule"), None])
+@pytest.mark.asyncio
+async def test_a_failing_engine_does_not_stop_the_schedule(v2g, rules):
+    """The engine runs in shadow: when it fails on a new schedule, the
+    schedule still goes into force and its prognosis still reaches the
+    chart."""
+    v2g.reaction_engine.install.side_effect = RuntimeError("boom")
+    v2g.reaction_engine.clear.side_effect = RuntimeError("boom")
+    v2g.set_records_in_chart = AsyncMock()
+    assert await v2g._V2Gliberty__process_schedule(_schedule(rules)) is True
+    assert len(v2g.scheduling_timer_handles) == 13
+    v2g.set_records_in_chart.assert_awaited_once()
+    assert v2g.set_records_in_chart.await_args.kwargs["records"]
+
+
 @pytest.mark.asyncio
 async def test_without_an_engine_a_schedule_still_goes_through(v2g):
     v2g.reaction_engine = None

@@ -31,6 +31,7 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: The charge power per 5 minutes booked the time before a change at the new power (#594)
 - 🪲 BUG: Phase detection could save a wrong phase, or one nobody chose to save (#595)
 - 🪲 BUG: A password or a calendar URL with credentials could end up in the log (#596)
+- 🪲 BUG: Reaction rules are read from their curve, and a silent meter warns once (#597)
 
 ### Changed
 
