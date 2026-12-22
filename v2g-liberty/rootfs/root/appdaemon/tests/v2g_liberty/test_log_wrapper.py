@@ -11,7 +11,7 @@ import logging
 
 import pytest
 
-from apps.v2g_liberty.log_wrapper import get_class_method_logger
+from apps.v2g_liberty.log_wrapper import MAX_MESSAGE_LENGTH, get_class_method_logger
 
 
 class TestGetClassMethodLogger:
@@ -52,6 +52,23 @@ class TestGetClassMethodLogger:
         with caplog.at_level(logging.DEBUG):
             log("check name")
         assert caplog.records[-1].name == "AppDaemon.v2g-app.my_module"
+
+    def test_a_message_that_is_too_long_is_cut(self, caplog):
+        """A message carrying a whole web page must not flood the log."""
+        log = get_class_method_logger(module_name="test_mod")
+        with caplog.at_level(logging.DEBUG):
+            log("x" * 3_000_000, level="WARNING")
+        message = caplog.records[-1].getMessage()
+        assert len(message) < MAX_MESSAGE_LENGTH + 100
+        assert message.endswith("more characters)")
+
+    def test_a_long_schedule_is_not_cut(self, caplog):
+        """The longest ordinary messages, schedules, stay whole."""
+        log = get_class_method_logger(module_name="test_mod")
+        schedule = "y" * 5_000
+        with caplog.at_level(logging.DEBUG):
+            log(schedule)
+        assert caplog.records[-1].getMessage().endswith(schedule)
 
 
 class TestThreadSafety:

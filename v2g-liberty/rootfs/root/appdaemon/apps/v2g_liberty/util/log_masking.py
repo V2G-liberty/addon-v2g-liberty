@@ -33,6 +33,24 @@ def without_credentials(text) -> str:
     return _URL_USER_INFO.sub("***@", str(text))
 
 
+# An error from a server can carry the whole page the server sent: a CalDAV
+# server under maintenance answered with a 2.8 MB HTML page, which pushed
+# every earlier line out of the rotating log. What matters is in the start.
+ERROR_LENGTH_IN_THE_LOG = 300
+
+
+def error_for_the_log(error, limit: int = ERROR_LENGTH_IN_THE_LOG) -> str:
+    """An error message as the log may show it: without credentials, on one
+    line and at most about limit characters long.
+
+    The credentials go first, so a cut can never leave half a URL that the
+    mask no longer recognises."""
+    text = " ".join(without_credentials(error).split())
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}… ({len(text) - limit} more characters)"
+
+
 def setting_for_the_log(entity_id: str, value) -> str:
     """A setting's value as the log may show it."""
     return MASK if entity_id in SECRET_SETTINGS else without_credentials(value)
