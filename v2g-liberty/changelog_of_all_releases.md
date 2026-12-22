@@ -36,6 +36,7 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: A typed decimal point could vanish, and cards missed saves after a view switch (#598)
 - 🪲 BUG: After a restart while charging, the fuse guard briefly held the charger too low (#601)
 - 🪲 BUG: After a restart, charge history missed the charger's power and state for a while (#602)
+- 🪲 BUG: A calendar server's error page could fill the log and push out its history (#604)
 
 ### Changed
 

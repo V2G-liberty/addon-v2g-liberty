@@ -21,6 +21,11 @@ or ``%(funcName)s``.
 import logging
 import sys
 
+# A safety net for messages nobody expected to be this long, such as an error
+# that carries a whole web page. The longest ordinary message (a schedule) is
+# about 4000 characters.
+MAX_MESSAGE_LENGTH = 10_000
+
 
 def get_class_method_logger(module_name=""):
     """Create a log function for a module.
@@ -42,6 +47,11 @@ def get_class_method_logger(module_name=""):
         lineno = frame.f_lineno
         func_name = frame.f_code.co_name
         formatted = f"{lineno} > {func_name} > {msg}"
+        if len(formatted) > MAX_MESSAGE_LENGTH:
+            left_out = len(formatted) - MAX_MESSAGE_LENGTH
+            formatted = (
+                f"{formatted[:MAX_MESSAGE_LENGTH]}… ({left_out} more characters)"
+            )
         logger.log(log_level, formatted)
 
     return log

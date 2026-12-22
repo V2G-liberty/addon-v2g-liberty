@@ -38,6 +38,7 @@ from .util.conversion_util import parse_to_int  # noqa: F401  re-exported for ma
 from .util.log_masking import (
     MASK,
     SECRET_SETTINGS,
+    error_for_the_log,
     setting_for_the_log,
     without_credentials,
 )
@@ -62,7 +63,7 @@ def _guard_credentials(result_event: str, **failure):
             except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
                 _log(
                     f"{method.__name__} failed: "
-                    f"{type(e).__name__}: {without_credentials(e)}",
+                    f"{type(e).__name__}: {error_for_the_log(e)}",
                     level="WARNING",
                 )
                 self.hass.fire_event(result_event, **failure)
@@ -2412,7 +2413,7 @@ class V2GLibertyGlobals:
             msg = "Successfully connected"
         except Exception as e:
             self.__log(
-                f"failed. {type(e).__name__}: {without_credentials(e)}",
+                f"failed. {type(e).__name__}: {error_for_the_log(e)}",
                 level="WARNING",
             )
             assets = None
@@ -2935,7 +2936,7 @@ class V2GLibertyGlobals:
             # client catches what it knows; this is the last net.
             self.__log(
                 "Calendar could not be initialised: "
-                f"{type(e).__name__}: {without_credentials(e)}",
+                f"{type(e).__name__}: {error_for_the_log(e)}",
                 level="WARNING",
             )
             return
