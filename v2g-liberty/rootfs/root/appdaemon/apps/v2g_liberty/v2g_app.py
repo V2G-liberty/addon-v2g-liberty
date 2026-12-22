@@ -268,6 +268,7 @@ class V2GLibertyApp(Hass):
             use_vat_and_markup=v2g_globals.use_vat_and_markup,
             energy_price_vat=v2g_globals.energy_price_vat,
             markup_per_kwh=v2g_globals.energy_price_markup_per_kwh,
+            feed_in_payment_per_kwh=v2g_globals.energy_price_feed_in_payment_per_kwh,
         )
         self._log_init_time("get_fm_data.initialize()", start_module)
 

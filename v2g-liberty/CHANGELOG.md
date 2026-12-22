@@ -1,10 +1,12 @@
 # After updating
 
-1. **On the generic Dutch contract? Check your markup and VAT.**<br>
-   From 1 January the schedule uses them: with a markup of 0, taking power from the grid looks
-   as cheap as feeding it in, and V2G Liberty charges and discharges the car at a loss. Under
-   *Electricity contract* in V2G Liberty's settings, enter your supplier's fee plus the energy
-   tax per kWh, excluding VAT, and the VAT percentage.
+1. **On the generic Dutch contract? Check your purchase costs, VAT and feed-in payment.**<br>
+   From 1 January the schedule uses them: with purchase costs of 0, taking power from the grid
+   looks as cheap as feeding it in, and V2G Liberty charges and discharges the car at a loss.
+   Under *Electricity contract* in V2G Liberty's settings, enter as *Purchase costs* your
+   supplier's fee plus the energy tax per kWh, excluding VAT, then the VAT percentage. As
+   *Feed-in payment*, enter what your supplier pays on top of the market price per kWh you feed
+   in, or a negative amount if it withholds one (feed-in costs).
 2. **Restart Home Assistant once**<br>
    Only then does Home Assistant see the new entities; restarting the app alone is not enough.
 3. **Set up your grid connection.**<br>
@@ -26,6 +28,7 @@
 - 🚀 FEAT: A notification when the charger does not charge a car below its minimum SoC (#567)
 - 🚀 FEAT: Schedules plan around house and solar forecasts where feed-in pays less (#566, #581)
 - 🚀 FEAT: Schedules keep the whole home within the capacity of its connection (#569)
+- 🚀 FEAT: Generic Dutch contract: a feed-in payment or fee per kWh counts from 2027 (#600)
 
 ### Fixed
 

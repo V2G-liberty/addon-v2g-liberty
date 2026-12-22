@@ -14,9 +14,14 @@ slot:
 
     (day-ahead price + markup) × (100 + VAT) / 100
 
+From 1 January a kWh fed in earns the day-ahead price plus the feed-in
+payment the user entered: what the supplier pays on top of the market price,
+negative when it withholds an amount. Neither VAT nor energy tax is added to
+it: a household receives neither on what it feeds in.
+
 They go to FlexMeasures as time series in the schedule request: taking from
 the grid at that price throughout, feeding in at it until 1 January and at the
-bare day-ahead price from then on. The price of taking from the grid so runs
+day-ahead price plus the feed-in payment from then on. The price of taking from the grid so runs
 on over midnight without a jump; only the price of feeding in drops to bare,
 as feeding in on 31 December still counts in the netting over 2026. The chart
 and the local price log show the same prices, so they show what FlexMeasures
@@ -60,15 +65,22 @@ def production_price_segments(
     resolution: timedelta,
     vat: int,
     markup: float,
+    feed_in_payment: float = 0,
     net_metering_end: datetime = NET_METERING_END,
 ) -> list[dict]:
-    """The price of feeding in: markup and VAT until net metering ends, bare
-    from then on.
+    """The price of feeding in: markup and VAT until net metering ends, the
+    bare price plus the feed-in payment from then on.
 
     See ``_price_segments`` for the arguments and what comes back.
     """
     return _price_segments(
-        start, prices, resolution, vat, markup, bare_from=net_metering_end
+        start,
+        prices,
+        resolution,
+        vat,
+        markup,
+        bare_from=net_metering_end,
+        bare_add=feed_in_payment,
     )
 
 
@@ -79,6 +91,7 @@ def _price_segments(
     vat: int,
     markup: float,
     bare_from: datetime | None,
+    bare_add: float = 0,
 ) -> list[dict]:
     """A price as time-series segments for FlexMeasures.
 
@@ -91,6 +104,8 @@ def _price_segments(
         markup: the markup in ct/kWh, energy tax included.
         bare_from: the moment from which a slot gets the bare price; None for
             markup and VAT on every slot.
+        bare_add: added to the bare price from ``bare_from`` on, in ct/kWh,
+            without VAT: the feed-in payment.
 
     Returns:
         One ``{"start", "end", "value"}`` segment per price slot, the value in
@@ -114,6 +129,8 @@ def _price_segments(
         slot_end = (first_slot + (i + 1) * resolution).astimezone(start.tzinfo)
         if bare_from is None or slot_start < bare_from:
             price = (price + markup) * (100 + vat) / 100
+        else:
+            price = price + bare_add
         segments.append(
             {
                 "start": slot_start.isoformat(),

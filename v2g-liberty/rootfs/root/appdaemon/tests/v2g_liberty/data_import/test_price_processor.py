@@ -309,6 +309,23 @@ class TestBareFrom:
         # trailing point repeats the last, bare price.
         assert [point["price"] for point in price_points] == [18.15, 10.0, 10.0]
 
+    def test_bare_add_comes_on_top_of_the_bare_price(self, price_processor):
+        """The feed-in payment, without VAT; before bare_from it does not count."""
+        amsterdam_tz = ZoneInfo("Europe/Amsterdam")
+        start = datetime(2026, 12, 31, 23, 45, tzinfo=amsterdam_tz)
+
+        price_points, _, _, _ = price_processor.process_prices(
+            [10.0, 10.0],
+            start,
+            now=start,
+            vat_factor=1.21,
+            markup_per_kwh=5.0,
+            bare_from=datetime(2027, 1, 1, tzinfo=amsterdam_tz),
+            bare_add=-2.53,
+        )
+
+        assert [point["price"] for point in price_points] == [18.15, 7.47, 7.47]
+
     def test_a_negative_bare_price_is_still_noticed(self, price_processor):
         amsterdam_tz = ZoneInfo("Europe/Amsterdam")
         start = datetime(2027, 1, 2, 12, 0, tzinfo=amsterdam_tz)

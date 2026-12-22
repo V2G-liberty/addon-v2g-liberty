@@ -23,6 +23,7 @@ _PACKAGE = (
 _RESULT = "save_electricity_contract_settings.result"
 _VAT = "input_number.energy_price_vat"
 _MARKUP = "input_number.energy_price_markup_per_kwh"
+_FEED_IN = "input_number.energy_price_feed_in_payment_per_kwh"
 
 
 @pytest.fixture
@@ -49,6 +50,7 @@ def globals_instance(hass_mock, settings_manager_mock):
     instance.use_vat_and_markup = True
     instance.energy_price_vat = 0
     instance.energy_price_markup_per_kwh = 0
+    instance.energy_price_feed_in_payment_per_kwh = 0
     instance._V2GLibertyGlobals__initialise_electricity_contract_settings = AsyncMock()
     instance.v2g_main_app = MagicMock()
     instance.v2g_main_app.kick_off_v2g_liberty = AsyncMock()
@@ -91,6 +93,7 @@ def test_limits_match_the_home_assistant_package():
     for setting in (
         V2GLibertyGlobals.SETTING_ENERGY_PRICE_VAT,
         V2GLibertyGlobals.SETTING_ENERGY_PRICE_MARKUP_PER_KWH,
+        V2GLibertyGlobals.SETTING_ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH,
     ):
         helper = helpers[setting["entity_name"]]
         assert (setting["min"], setting["max"]) == (helper["min"], helper["max"]), (
@@ -168,6 +171,46 @@ async def test_save_refuses_and_stores_nothing(
     settings_manager_mock.store_setting.assert_not_called()
     globals_instance._V2GLibertyGlobals__initialise_electricity_contract_settings.assert_not_awaited()
     globals_instance.v2g_main_app.kick_off_v2g_liberty.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_feed_in_fee_is_stored_as_a_negative_number(
+    globals_instance, settings_manager_mock, hass_mock
+):
+    await _save(globals_instance, feedInPayment="-2.53")
+
+    stored = _stored(settings_manager_mock)
+    assert stored[_FEED_IN] == -2.53
+    assert _result(hass_mock) == {}
+    init = globals_instance.fm_data_retrieve_client.initialize.await_args.kwargs
+    assert "feed_in_payment_per_kwh" in init
+
+
+@pytest.mark.asyncio
+async def test_without_a_feed_in_payment_the_stored_one_stays(
+    globals_instance, settings_manager_mock
+):
+    """A dialog from before the setting does not send it: no refusal, and the
+    stored value is left alone."""
+    await _save(globals_instance)
+
+    stored = _stored(settings_manager_mock)
+    assert _FEED_IN not in stored
+    assert stored[_MARKUP] == 15.5
+
+
+@pytest.mark.parametrize("value", [-10.5, 10.5, "", None, "abc"])
+@pytest.mark.asyncio
+async def test_a_wrong_feed_in_payment_refuses_and_stores_nothing(
+    globals_instance, settings_manager_mock, hass_mock, value
+):
+    await _save(globals_instance, feedInPayment=value)
+
+    assert (
+        "Feed-in payment must be a number between -10 and 10"
+        in (_result(hass_mock)["error"])
+    )
+    settings_manager_mock.store_setting.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -26,9 +26,11 @@ def instance(monkeypatch):
     return obj
 
 
-async def load_contract(obj, provider, vat=21, markup=0):
+async def load_contract(obj, provider, vat=21, markup=0, feed_in=0):
     """The loading at start-up, with these stored values."""
-    answers = [True, provider] + ([vat, markup] if provider == "nl_generic" else [])
+    answers = [True, provider] + (
+        [vat, markup, feed_in] if provider == "nl_generic" else []
+    )
     obj._V2GLibertyGlobals__process_setting = AsyncMock(side_effect=answers)
     await obj._V2GLibertyGlobals__initialise_electricity_contract_settings()
 
@@ -68,6 +70,16 @@ async def test_the_stored_markup_and_vat_reach_the_schedule_request(
     request would go at the bare price, and nothing would look wrong."""
     monkeypatch.setattr(c, "ENERGY_PRICE_VAT", 0, raising=False)
     monkeypatch.setattr(c, "ENERGY_PRICE_MARKUP_PER_KWH", 0, raising=False)
-    await load_contract(instance, "nl_generic", vat=21, markup=15.5)
+    monkeypatch.setattr(c, "ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH", 0, raising=False)
+    await load_contract(instance, "nl_generic", vat=21, markup=15.5, feed_in=-2.53)
     assert c.ENERGY_PRICE_VAT == 21
     assert c.ENERGY_PRICE_MARKUP_PER_KWH == 15.5
+    assert c.ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH == -2.53
+
+
+@pytest.mark.asyncio
+async def test_another_contract_resets_the_feed_in_payment(instance, monkeypatch):
+    """A contract with its own prices gets nothing added to feeding in."""
+    monkeypatch.setattr(c, "ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH", -2.53, raising=False)
+    await load_contract(instance, "nl_anwb_energie", markup=None)
+    assert c.ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH == 0

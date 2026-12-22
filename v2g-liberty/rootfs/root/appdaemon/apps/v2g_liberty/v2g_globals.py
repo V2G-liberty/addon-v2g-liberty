@@ -161,6 +161,17 @@ class V2GLibertyGlobals:
         "min": 0,
         "max": 200,
     }
+    # What the supplier pays on top of the market price per kWh fed in;
+    # negative when it withholds an amount (a feed-in fee). No VAT comes on it.
+    # 0 is the bare market price, as before this setting.
+    SETTING_ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH = {
+        "entity_name": "energy_price_feed_in_payment_per_kwh",
+        "entity_type": "input_number",
+        "value_type": "float",
+        "factory_default": 0,
+        "min": -10,
+        "max": 10,
+    }
 
     # The entity_name's to which the third party integration
     # writes the Consumption- and Production Price (Forecasts)
@@ -472,6 +483,7 @@ class V2GLibertyGlobals:
         self.use_vat_and_markup: bool = False
         self.energy_price_vat: int = 0
         self.energy_price_markup_per_kwh: float = 0
+        self.energy_price_feed_in_payment_per_kwh: float = 0
 
     async def initialize(self):
         self.__log("Initializing V2GLibertyGlobals")
@@ -875,7 +887,16 @@ class V2GLibertyGlobals:
             markup, markup_error = self.__validate_price_component(
                 self.SETTING_ENERGY_PRICE_MARKUP_PER_KWH, data.get("markup"), "Markup"
             )
-            error = vat_error or markup_error
+            # Optional: a dialog from before this setting does not send it, and
+            # then the stored value stays.
+            feed_in, feed_in_error = None, None
+            if "feedInPayment" in data:
+                feed_in, feed_in_error = self.__validate_price_component(
+                    self.SETTING_ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH,
+                    data["feedInPayment"],
+                    "Feed-in payment",
+                )
+            error = vat_error or markup_error or feed_in_error
             if error:
                 self.__log(
                     f"refused electricity contract settings: {error}", level="WARNING"
@@ -886,6 +907,10 @@ class V2GLibertyGlobals:
                 return
             self.__store_setting("input_number.energy_price_vat", vat)
             self.__store_setting("input_number.energy_price_markup_per_kwh", markup)
+            if feed_in is not None:
+                self.__store_setting(
+                    "input_number.energy_price_feed_in_payment_per_kwh", feed_in
+                )
         elif data["contract"] == "au_amber_electric":
             self.__store_setting(
                 "input_text.own_consumption_price_entity_id",
@@ -912,6 +937,7 @@ class V2GLibertyGlobals:
             use_vat_and_markup=self.use_vat_and_markup,
             energy_price_vat=self.energy_price_vat,
             markup_per_kwh=self.energy_price_markup_per_kwh,
+            feed_in_payment_per_kwh=self.energy_price_feed_in_payment_per_kwh,
         )
         self.__log("Completed saving electricity contract settings")
 
@@ -3275,13 +3301,20 @@ class V2GLibertyGlobals:
             self.energy_price_markup_per_kwh = await self.__process_setting(
                 setting_object=self.SETTING_ENERGY_PRICE_MARKUP_PER_KWH,
             )
+            self.energy_price_feed_in_payment_per_kwh = await self.__process_setting(
+                setting_object=self.SETTING_ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH,
+            )
         else:
             # Reset to defaults when not using VAT/markup
             self.energy_price_vat = 0
             self.energy_price_markup_per_kwh = 0
-        # For the price of taking from the grid that fm_client sends.
+            self.energy_price_feed_in_payment_per_kwh = 0
+        # For the prices that fm_client sends.
         c.ENERGY_PRICE_VAT = self.energy_price_vat
         c.ENERGY_PRICE_MARKUP_PER_KWH = self.energy_price_markup_per_kwh
+        c.ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH = (
+            self.energy_price_feed_in_payment_per_kwh
+        )
         self.__remind_of_a_markup_of_zero()
 
         await self.__set_fm_optimisation_context()
@@ -3303,27 +3336,29 @@ class V2GLibertyGlobals:
             # English below is for those whose Home Assistant is in English.
             self.notifier.post_sticky_memo(
                 message=(
-                    "Je energiecontract heeft een opslag van 0. Vanaf 1 januari "
+                    "Je energiecontract heeft inkoopkosten van 0. Vanaf 1 januari "
                     "2027, als de salderingsregeling stopt, rekent V2G Liberty met "
-                    "de opslag en de btw uit wat stroom van het net je kost. Met "
-                    "een opslag van 0 rekenen je schema's met de kale marktprijs, "
+                    "de inkoopkosten en de btw uit wat stroom van het net je kost. "
+                    "Met inkoopkosten van 0 rekenen je schema's met de kale "
+                    "marktprijs, "
                     "en die is te laag: elke kWh kost minstens de energiebelasting."
                     "\n\n"
                     "Vul bij de instellingen van het energiecontract in V2G Liberty "
-                    "je opslag excl. btw in (de inkoopvergoeding van je leverancier "
-                    "plus de energiebelasting, per kWh) en de btw.\n\n"
+                    "je inkoopkosten in (de inkoopvergoeding van je leverancier plus "
+                    "de energiebelasting, per kWh, excl. btw) en de btw.\n\n"
                     "---\n\n"
-                    "Your electricity contract has a markup of 0. From 1 January "
+                    "Your electricity contract has purchase costs of 0. From 1 January "
                     "2027, when net metering (saldering) ends, V2G Liberty uses the "
-                    "markup and the VAT to work out what taking electricity from "
-                    "the grid costs you. With a markup of 0 your schedules count "
+                    "purchase costs and the VAT to work out what taking electricity "
+                    "from the grid costs you. With purchase costs of 0 your "
+                    "schedules count "
                     "that at the bare market price, which is too low: every kWh "
                     "costs at least the energy tax.\n\n"
-                    "Please enter your markup excl. VAT (your supplier's fee plus "
-                    "the energy tax, per kWh) and the VAT in the electricity "
-                    "contract settings of V2G Liberty."
+                    "Please enter your purchase costs (your supplier's fee plus the "
+                    "energy tax, per kWh, excl. VAT) and the VAT in the "
+                    "electricity contract settings of V2G Liberty."
                 ),
-                title="Vul de opslag van je energiecontract in",
+                title="Vul de inkoopkosten van je energiecontract in",
                 memo_id=self._MARKUP_ZERO_MEMO_ID,
             )
         else:

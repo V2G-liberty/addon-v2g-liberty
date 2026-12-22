@@ -29,6 +29,7 @@ class EditElectricityContractSettingsDialog extends DialogBase {
   @state() private _electricityContract: string;
   @state() private _energyPriceVat: string;
   @state() private _energyPriceMarkup: string;
+  @state() private _energyPriceFeedInPayment: string;
   @state() private _ownConsumptionPriceEntityId: string;
   @state() private _ownProductionPriceEntityId: string;
   @state() private _octopusImportCode: string;
@@ -63,6 +64,12 @@ class EditElectricityContractSettingsDialog extends DialogBase {
           this.hass.states[entityIds.energyPriceMarkup].state,
           this.hass
         )
+      : '';
+    // 0 when nothing is stored yet: it is the bare market price, what the
+    // app planned with before this setting existed.
+    const feedInState = this.hass.states[entityIds.energyPriceFeedInPayment];
+    this._energyPriceFeedInPayment = feedInState
+      ? numberFieldValue(isGenericStored ? feedInState.state : '0', this.hass)
       : '';
     this._ownConsumptionPriceEntityId = defaultState(
       this.hass.states[entityIds.ownConsumptionPriceEntityId],
@@ -275,23 +282,69 @@ class EditElectricityContractSettingsDialog extends DialogBase {
     const vatState = this.hass.states[entityIds.energyPriceVat];
     const markupState = this.hass.states[entityIds.energyPriceMarkup];
 
+    // Unknown to Home Assistant until it restarts after the update: then the
+    // field is left out, and the save leaves the stored value alone.
+    const feedInState = this.hass.states[entityIds.energyPriceFeedInPayment];
+
     const vatChanged = evt => (this._energyPriceVat = `${evt.target.value}`);
     const markupChanged = evt =>
       (this._energyPriceMarkup = `${evt.target.value}`);
+    const feedInChanged = evt =>
+      (this._energyPriceFeedInPayment = `${evt.target.value}`);
 
+    // One width for all three, so they line up; enough for "-10,000 ct/kWh".
+    const width = '150px';
     return html`
-      ${renderInputNumber(this._energyPriceVat, vatState, vatChanged)}
-      ${this._renderPriceComponentError(this._energyPriceVat, vatState, true)}
-      ${renderInputNumber(this._energyPriceMarkup, markupState, markupChanged)}
+      <p class="section-title">
+        <strong>${tp('nl-generic-section-consumption')}</strong>
+      </p>
+      ${renderInputNumber(
+        this._energyPriceMarkup,
+        markupState,
+        markupChanged,
+        undefined,
+        { description: tp('nl-generic-markup-description'), width }
+      )}
       ${this._renderPriceComponentError(
         this._energyPriceMarkup,
         markupState,
         false
       )}
-      <details class="hint">
+      <details class="hint" name="nl-generic-hint">
         <summary>${tp('nl-generic-markup-hint-summary')}</summary>
         <p>${tp('nl-generic-markup-hint-body')}</p>
       </details>
+      ${renderInputNumber(this._energyPriceVat, vatState, vatChanged, undefined, {
+        width,
+      })}
+      ${this._renderPriceComponentError(this._energyPriceVat, vatState, true)}
+      ${feedInState
+        ? html`
+            <p class="section-title">
+              <strong>${tp('nl-generic-section-feed-in')}</strong>
+            </p>
+            ${renderInputNumber(
+              this._energyPriceFeedInPayment,
+              feedInState,
+              feedInChanged,
+              undefined,
+              {
+                description: tp('nl-generic-feed-in-description'),
+                signed: true,
+                width,
+              }
+            )}
+            ${this._renderPriceComponentError(
+              this._energyPriceFeedInPayment,
+              feedInState,
+              false
+            )}
+            <details class="hint" name="nl-generic-hint">
+              <summary>${tp('nl-generic-feed-in-hint-summary')}</summary>
+              <p>${tp('nl-generic-feed-in-hint-body')}</p>
+            </details>
+          `
+        : nothing}
     `;
   }
 
@@ -336,6 +389,7 @@ class EditElectricityContractSettingsDialog extends DialogBase {
 
   private async _save(): Promise<void> {
     const selected = this._electricityContract;
+    const feedInState = this.hass.states[entityIds.energyPriceFeedInPayment];
     if (selected === 'nl_generic') {
       this._hasTriedToSave = true;
       const isValid =
@@ -348,7 +402,13 @@ class EditElectricityContractSettingsDialog extends DialogBase {
           this._energyPriceMarkup,
           this.hass.states[entityIds.energyPriceMarkup],
           false
-        );
+        ) &&
+        (!feedInState ||
+          isPriceComponentValid(
+            this._energyPriceFeedInPayment,
+            feedInState,
+            false
+          ));
       if (!isValid) return;
     }
     const nlGenericArgs =
@@ -356,6 +416,13 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         ? {
             vat: parseNumberField(this._energyPriceVat),
             markup: parseNumberField(this._energyPriceMarkup),
+            ...(feedInState
+              ? {
+                  feedInPayment: parseNumberField(
+                    this._energyPriceFeedInPayment
+                  ),
+                }
+              : {}),
           }
         : {};
     const amberArgs =
@@ -424,8 +491,14 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         color: var(--error-color);
         font-size: 0.875em;
       }
+      p.section-title {
+        margin: 16px 0 0 0;
+      }
+      /* Close to the field it explains, with room before the next field: the
+         settings row above already ends in padding of its own. */
       details.hint {
-        margin-top: 8px;
+        margin-top: -8px;
+        margin-bottom: 24px;
         font-size: 0.875em;
         color: var(--secondary-text-color);
       }

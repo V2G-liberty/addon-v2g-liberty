@@ -737,6 +737,7 @@ def nl_generic(monkeypatch):
     monkeypatch.setattr(c, "CURRENCY", "EUR", raising=False)
     monkeypatch.setattr(c, "ENERGY_PRICE_VAT", 21, raising=False)
     monkeypatch.setattr(c, "ENERGY_PRICE_MARKUP_PER_KWH", 15.0, raising=False)
+    monkeypatch.setattr(c, "ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH", 0, raising=False)
 
 
 async def _get_at(fm, now):
@@ -781,6 +782,29 @@ async def test_nl_generic_sends_the_price_of_taking_from_the_grid(fm, nl_generic
     # Feeding in keeps the bare price of the sensor.
     assert sent["production-price"] == {"sensor": 14}
     # The shared context is left as it was.
+    assert c.FM_OPTIMISATION_CONTEXT == PRICE_CONTEXT
+
+
+@pytest.mark.asyncio
+async def test_after_2027_a_feed_in_payment_sends_feeding_in_as_a_series(
+    fm, nl_generic, monkeypatch
+):
+    """The sensor gives the bare price only; a fee per kWh fed in comes off it,
+    without VAT."""
+    monkeypatch.setattr(c, "ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH", -2.53)
+    fm.client.get_sensor_data = AsyncMock(return_value={"values": [10.0, -5.0]})
+    await _get_at(fm, datetime(2027, 1, 5, 12, 7, tzinfo=TEST_TZ))
+
+    sent = fm.client.trigger_and_get_schedule.await_args.kwargs["flex_context"]
+    # 10 - 2.53 = 7.47 ct/kWh; -5 - 2.53 = -7.53 ct/kWh.
+    assert [s["value"] for s in sent["production-price"]] == [
+        "74.7 EUR/MWh",
+        "-75.3 EUR/MWh",
+    ]
+    assert [s["value"] for s in sent["consumption-price"]] == [
+        "302.5 EUR/MWh",
+        "121.0 EUR/MWh",
+    ]
     assert c.FM_OPTIMISATION_CONTEXT == PRICE_CONTEXT
 
 
