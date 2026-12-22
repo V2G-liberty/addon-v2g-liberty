@@ -2034,10 +2034,19 @@ class V2Gliberty:
             # schedule without rules takes them away at once.
             rules = schedule.get("reaction_rules")
             if self.reaction_engine is not None:
-                if rules is not None:
-                    await self.reaction_engine.install(rules)
-                else:
-                    await self.reaction_engine.clear()
+                try:
+                    if rules is not None:
+                        await self.reaction_engine.install(rules)
+                    else:
+                        await self.reaction_engine.clear()
+                except Exception as e:  # pylint: disable=broad-exception-caught
+                    # The engine runs in shadow: a fault in it must not keep
+                    # the schedule's prognosis from the chart.
+                    self.__log(
+                        f"Reaction engine failed on the new schedule: "
+                        f"{type(e).__name__}: {e}.",
+                        level="WARNING",
+                    )
 
         exp_soc_values = list(
             accumulate(
