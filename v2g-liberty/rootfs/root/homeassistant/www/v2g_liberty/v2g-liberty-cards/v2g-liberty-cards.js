@@ -14904,14 +14904,14 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
         const _isNew = (0, $4dbea3927e6cdc74$export$1c4516d5ce51d99c)(this.hass);
         const isSelection = this._currentPage === 'contract-selection';
         const content = isSelection ? this._renderContractSelection() : this._renderContractDetails();
-        const subtitle = isSelection ? null : this._contractSubtitle();
+        const subtitle = isSelection ? undefined : this._contractSubtitle();
         return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
       <ha-dialog
         open
         @closed=${this.closeDialog}
         .heading=${_isNew ? null : (0, $4dbea3927e6cdc74$export$c695b36f298a6297)(this.hass, header)}
         .headerTitle=${_isNew ? header : null}
-        .headerSubtitle=${_isNew ? subtitle : null}
+        .headerSubtitle=${_isNew ? subtitle : undefined}
       >
         ${subtitle && !_isNew ? (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`<p><strong>${subtitle}</strong></p>` : (0, $f58f44579a4747ac$export$45b790e32b2810ee)}
         ${content}
@@ -14951,7 +14951,7 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
     }
     /** The chosen contract under the title, for the Dutch contracts. */ _contractSubtitle() {
         const contract = this._electricityContract;
-        if (contract === 'au_amber_electric' || contract === 'gb_octopus_energy') return null;
+        if (contract === 'au_amber_electric' || contract === 'gb_octopus_energy') return undefined;
         return `${(0, $aa1795080f053cd4$export$2c618a4308a30424)(contract)} (${$528a5968cd9760bd$var$tp('nl')})`;
     }
     _renderContractDetails() {

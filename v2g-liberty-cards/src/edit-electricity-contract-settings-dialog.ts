@@ -106,14 +106,14 @@ class EditElectricityContractSettingsDialog extends DialogBase {
     const content = isSelection
       ? this._renderContractSelection()
       : this._renderContractDetails();
-    const subtitle = isSelection ? null : this._contractSubtitle();
+    const subtitle = isSelection ? undefined : this._contractSubtitle();
     return html`
       <ha-dialog
         open
         @closed=${this.closeDialog}
         .heading=${_isNew ? null : renderDialogHeader(this.hass, header)}
         .headerTitle=${_isNew ? header : null}
-        .headerSubtitle=${_isNew ? subtitle : null}
+        .headerSubtitle=${_isNew ? subtitle : undefined}
       >
         ${subtitle && !_isNew
           ? html`<p><strong>${subtitle}</strong></p>`
@@ -162,10 +162,10 @@ class EditElectricityContractSettingsDialog extends DialogBase {
   }
 
   /** The chosen contract under the title, for the Dutch contracts. */
-  private _contractSubtitle(): string | null {
+  private _contractSubtitle(): string | undefined {
     const contract = this._electricityContract;
     if (contract === 'au_amber_electric' || contract === 'gb_octopus_energy') {
-      return null;
+      return undefined;
     }
     return `${to(contract)} (${tp('nl')})`;
   }
