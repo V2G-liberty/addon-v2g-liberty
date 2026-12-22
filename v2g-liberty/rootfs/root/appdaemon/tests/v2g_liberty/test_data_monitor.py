@@ -2092,6 +2092,25 @@ class TestChargerPowerPerInterval:
 
         assert monitor.current_power == 0
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reported_state", "app_state"),
+        [(0, "not_connected"), (8, "error"), (None, "automatic")],
+    )
+    async def test_a_restart_starts_from_the_reported_charger_state(
+        self, monitor, evse_client, data_store, reported_state, app_state
+    ):
+        """Without it, a restart with no car connected, or with the charger
+        in error, recorded "automatic" until the state changed."""
+        data_store.get_last_meter_totals = MagicMock(return_value=(None, None))
+        evse_client.reported_charge_power = None
+        evse_client.reported_charger_state = reported_state
+
+        await monitor.initialize()
+
+        assert monitor._current_charger_state == reported_state
+        assert monitor._current_app_state == app_state
+
 
 class TestPanelsChangedOneAtATime:
     @pytest.mark.asyncio
