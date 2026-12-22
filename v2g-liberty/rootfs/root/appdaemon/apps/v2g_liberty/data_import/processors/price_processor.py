@@ -33,6 +33,7 @@ class PriceProcessor:
         markup_per_kwh: float,
         end_of_fixed_prices_dt: Optional[datetime] = None,
         bare_from: Optional[datetime] = None,
+        bare_add: float = 0,
     ) -> Tuple[List[Dict[str, any]], Optional[Dict[str, any]], int, Optional[str]]:
         """
         Process raw price data into UI-ready format.
@@ -48,6 +49,8 @@ class PriceProcessor:
             bare_from: From this moment on prices are shown without VAT and markup,
                        as feeding in earns the bare price once net metering has ended.
                        None applies VAT and markup to every price.
+            bare_add: Added to the bare price from bare_from on, as entered (VAT
+                      included): the feed-in payment of the generic Dutch contract.
 
         Returns:
             Tuple containing:
@@ -70,7 +73,7 @@ class PriceProcessor:
 
             dt = start + timedelta(minutes=(i * self.price_resolution_minutes))
             if bare_from is not None and dt >= bare_from:
-                net_price = round(price, 2)
+                net_price = round(price + bare_add, 2)
             else:
                 net_price = round((price + markup_per_kwh) * vat_factor, 2)
 

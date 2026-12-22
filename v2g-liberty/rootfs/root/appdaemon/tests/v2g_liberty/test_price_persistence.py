@@ -356,6 +356,26 @@ class TestPersistEpexPricesToDb:
             0.05
         ] * 3
 
+    @patch("apps.v2g_liberty.fm_data_importer.c")
+    def test_after_net_metering_the_feed_in_payment_counts_without_vat(
+        self, mock_c, importer, data_store
+    ):
+        mock_c.PRICE_RESOLUTION_MINUTES = 15
+        importer.vat_factor = 1.21
+        importer.markup_per_kwh = 5.0
+        importer.feed_in_payment_per_kwh = -2.5
+        start = datetime(2026, 12, 31, 23, 45, tzinfo=TEST_TZ)
+        importer._latest_raw_consumption_result = make_raw_result([10.0, 10.0], start)
+        importer._latest_raw_production_result = make_raw_result([5.0, 5.0], start)
+
+        importer._persist_epex_prices_to_db()
+
+        rows = data_store.upsert_prices.call_args[0][0]
+        # Before midnight net metering: (5 + 5) x 1.21; after: 5 - 2.5.
+        assert [row[2] for row in rows] == [round(10.0 * 1.21 / 100, 6)] * 3 + [
+            0.025
+        ] * 3
+
 
 class TestPersistAmberPricesToDb:
     """Tests for ManageAmberPriceData._persist_prices_to_db()."""

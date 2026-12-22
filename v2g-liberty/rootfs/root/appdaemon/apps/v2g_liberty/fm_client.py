@@ -1618,7 +1618,8 @@ class FMClient(AsyncIOEventEmitter):
                     self.__log(
                         "FlexMeasures refused the schedule request with the price "
                         f"series ({e}). Asking again at once with the price "
-                        "sensors: markup and VAT do not count in this schedule.",
+                        "sensors: markup, VAT and feed-in payment do not count in "
+                        "this schedule.",
                         level="WARNING",
                     )
                     # A new dict, so the refused request stays as it was sent.
@@ -1723,16 +1724,16 @@ class FMClient(AsyncIOEventEmitter):
 
         Read from the price sensor at every request, so FlexMeasures plans
         with the prices it holds now, its forecasts included; see
-        nl_generic_price.py for how markup and VAT come in. The price of
-        taking from the grid always goes as a series. The price of feeding
-        in goes as a series while the schedule starts before net metering
-        ends; from then on it is the bare price, which the sensor already
-        gives.
+        nl_generic_price.py for how markup, VAT and the feed-in payment come
+        in. The price of taking from the grid always goes as a series. The
+        price of feeding in goes as a series while the schedule starts before
+        net metering ends, or when there is a feed-in payment; otherwise it is
+        the bare price, which the sensor already gives.
 
         When the reading fails, the part of the last good reading that still
         lies ahead is used. Without that: no fields, and the flex-context
-        keeps the sensors, without markup and VAT. Empty for every other
-        contract and in emissions mode.
+        keeps the sensors, without markup, VAT and feed-in payment. Empty for
+        every other contract and in emissions mode.
         """
         if c.ELECTRICITY_PROVIDER != "nl_generic" or c.OPTIMISATION_MODE != "price":
             return {}
@@ -1760,20 +1761,28 @@ class FMClient(AsyncIOEventEmitter):
             "vat": c.ENERGY_PRICE_VAT,
             "markup": c.ENERGY_PRICE_MARKUP_PER_KWH,
         }
+        feed_in_payment = c.ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH
         consumption = consumption_price_segments(**args)
         if not consumption:
             self.__log(
                 f"No prices from sensor {sensor_id}, nor from an earlier reading: "
                 "the request sends the sensor as the price of taking from the grid "
-                "and of feeding in, without markup and VAT.",
+                "and of feeding in, without markup, VAT and feed-in payment.",
                 level="WARNING",
             )
             return {}
         fields = {"consumption-price": consumption}
         feeding_in = "the sensor, bare"
-        if first_slot < NET_METERING_END:
-            fields["production-price"] = production_price_segments(**args)
-            feeding_in = f"a series, bare from {NET_METERING_END:%Y-%m-%d}"
+        # After net metering a feed-in payment of 0 leaves the bare price,
+        # which the sensor already gives; any other needs the series.
+        if first_slot < NET_METERING_END or feed_in_payment:
+            fields["production-price"] = production_price_segments(
+                **args, feed_in_payment=feed_in_payment
+            )
+            feeding_in = (
+                f"a series, from {NET_METERING_END:%Y-%m-%d} bare plus a feed-in "
+                f"payment of {feed_in_payment} ct/kWh"
+            )
         source = f"sensor {sensor_id}" if read_now else "the last good reading"
         self.__log(
             f"Prices from {source}: {len(consumption)} slots, taking from the grid "

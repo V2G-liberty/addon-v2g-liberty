@@ -11,6 +11,7 @@ That file also contains possible changes that the next release might include.
 - 🚀 FEAT: A notification when the charger does not charge a car below its minimum SoC (#567)
 - 🚀 FEAT: Schedules plan around house and solar forecasts where feed-in pays less (#566, #581)
 - 🚀 FEAT: Schedules keep the whole home within the capacity of its connection (#569)
+- 🚀 FEAT: Generic Dutch contract: a feed-in payment or fee per kWh counts from 2027 (#600)
 
 ### Fixed
 

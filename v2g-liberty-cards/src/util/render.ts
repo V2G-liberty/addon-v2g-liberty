@@ -406,6 +406,8 @@ export interface HaInputOptions {
   testId?: string;
   style?: string;
   noSpinButtons?: boolean;
+  // Right-align as a number even with the full keyboard (a signed number).
+  isNumber?: boolean;
 }
 
 // Single source of truth for our text/number inputs. Renders Home Assistant's
@@ -418,6 +420,7 @@ export function renderHaInput(opts: HaInputOptions): TemplateResult {
   // A number field gets the class that numberInputStyles (card.styles)
   // right-aligns. A numeric keyboard marks a number field as well.
   const isNumber =
+    opts.isNumber ||
     opts.type === 'number' ||
     opts.inputmode === 'numeric' ||
     opts.inputmode === 'decimal';
@@ -466,22 +469,42 @@ export function renderInputNumber(
   // pattern is kept for signature compatibility; the dialogs validate with
   // isNumberFieldValid().
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  pattern: string = '^[0-9\\.]+$'
+  pattern: string = '^[0-9\\.]+$',
+  {
+    description,
+    signed = false,
+    width,
+  }: {
+    // A few words under the label, in ha-settings-row's description slot.
+    description?: string;
+    // A fixed width for the field, such as '150px', so the label and its
+    // description keep the room the field does not need.
+    width?: string;
+    // A field that takes a negative number needs the full keyboard: the
+    // numeric keyboard of iOS has no minus key.
+    signed?: boolean;
+  } = {}
 ): TemplateResult {
   const name = t(stateObj.entity_id) || stateObj.attributes.friendly_name;
+  const numericMode = Number(stateObj.attributes.step) < 1 ? 'decimal' : 'numeric';
   return html`
     <ha-settings-row>
       ${renderSettingsRowHeading(stateObj.attributes.icon, name)}
+      ${description
+        ? html`<span slot="description">${description}</span>`
+        : nothing}
       ${renderHaInput({
         value: value ?? '',
         onChange: changedCallback,
         type: 'text',
         // A step below 1 needs a decimal separator, which 'numeric' lacks on
         // phones.
-        inputmode: Number(stateObj.attributes.step) < 1 ? 'decimal' : 'numeric',
+        inputmode: signed ? 'text' : numericMode,
+        isNumber: true,
         suffix: stateObj.attributes.unit_of_measurement || undefined,
         id: 'inputField',
         testId: stateObj.entity_id,
+        style: width ? `width: ${width};` : undefined,
       })}
     </ha-settings-row>
   `;

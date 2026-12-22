@@ -92,6 +92,11 @@ PRICE_RESOLUTION_MINUTES: int = 15  # For some ELECTRICITY_PROVIDER-s this can b
 # them to the prices it sends FlexMeasures, see nl_generic_price.py.
 ENERGY_PRICE_VAT: int = 0
 ENERGY_PRICE_MARKUP_PER_KWH: float = 0
+# Likewise the feed-in payment in ct/kWh: what the supplier pays on top of the
+# market price for a kWh fed in, negative when it withholds an amount. Entered as
+# the contract states it, VAT included: the app adds no VAT or energy tax to it.
+# It counts once net metering has ended.
+ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH: float = 0
 
 # FlexMeasures settings
 # This represents how often schedules should refresh. Keep at this setting.
