@@ -236,13 +236,18 @@ class FuseGuard:
         # One sensor write at a time: two in flight could reach HA in the
         # wrong order and leave it showing the older one (see _publish).
         self._publish_lock = asyncio.Lock()
+        # Here, not in initialize(): the guard is initialised after
+        # kick_off_settings, which starts the charger. The driver reports
+        # the charger's power only when it changes, the first time during
+        # its first poll; a listener registered later misses it and takes
+        # the charger for household load until the power changes by a watt.
+        self.event_bus.add_event_listener(
+            "charge_power_change", self._on_charge_power_change
+        )
 
     async def initialize(self):
         self._started_at = self._now()
         self.event_bus.add_event_listener("grid_power_sample", self._on_grid_sample)
-        self.event_bus.add_event_listener(
-            "charge_power_change", self._on_charge_power_change
-        )
         self.event_bus.add_event_listener(
             "grid_settings_changed", self._on_grid_settings_changed
         )
@@ -413,8 +418,13 @@ class FuseGuard:
                 allowed = bound if direction == CHARGE else -bound
                 result = ClipResult(requested_w, allowed, None)
 
-        self._commanded_w = result.allowed_w
-        self._commanded_at = now
+        if self.is_active():
+            # An inactive guard has nothing to do with the command. Right
+            # after a start that includes one sent before the settings are
+            # loaded, which the driver may refuse: counted as the charger's
+            # power, it would hide the household load in the first samples.
+            self._commanded_w = result.allowed_w
+            self._commanded_at = now
         if result.is_clipped:
             self._clip_count += 1
             where = f"on L{result.phase}" if result.phase else "without a meter sample"

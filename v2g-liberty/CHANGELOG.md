@@ -52,6 +52,7 @@
 - 🪲 BUG: A password or a calendar URL with credentials could end up in the log (#596)
 - 🪲 BUG: Reaction rules are read from their curve, and a silent meter warns once (#597)
 - 🪲 BUG: A typed decimal point could vanish, and cards missed saves after a view switch (#598)
+- 🪲 BUG: After a restart in Max boost, the first command could exceed the fuse guard (#601)
 
 ### Changed
 
