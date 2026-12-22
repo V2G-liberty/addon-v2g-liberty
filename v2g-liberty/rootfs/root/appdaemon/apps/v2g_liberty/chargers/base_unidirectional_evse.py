@@ -57,6 +57,11 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     # at rest.
     reported_charge_power: int | float | None = None
 
+    # The charger state the driver last announced with charger_state_change;
+    # None before the first. Like the power, it is announced only when it
+    # changes, so a module that starts listening later begins from this.
+    reported_charger_state: int | None = None
+
     @property
     def is_active(self) -> bool:
         """Whether the app drives the charger: set_active, not set_inactive

@@ -280,6 +280,18 @@ async def test_a_power_report_after_a_stop_is_no_deviation(charger):
 
 
 @pytest.mark.asyncio
+async def test_the_driver_remembers_the_state_it_announced(charger):
+    """The charge history starts from it after a restart: the state is
+    announced only when it changes."""
+    error_state = charger.ERROR_STATES[0]
+    await charger._handle_charger_state_change(
+        new_charger_state=error_state,
+        old_charger_state=charger.AVAILABILITY_STATES[0],
+    )
+    assert charger.reported_charger_state == error_state
+
+
+@pytest.mark.asyncio
 async def test_the_driver_remembers_the_power_the_charger_reported(charger):
     """The phase detection waits for 0 W before it measures the meter."""
     charger.requested_charge_power = None

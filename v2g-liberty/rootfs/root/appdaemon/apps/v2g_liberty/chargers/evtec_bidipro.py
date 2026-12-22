@@ -636,6 +636,7 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             )
 
         charger_state_text = self.CHARGER_STATES.get(new_charger_state, None)
+        self.reported_charger_state = new_charger_state
         self.event_bus.emit_event(
             "charger_state_change",
             new_charger_state=new_charger_state,

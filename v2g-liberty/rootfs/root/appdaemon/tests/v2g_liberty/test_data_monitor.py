@@ -2068,6 +2068,49 @@ class TestChargerPowerPerInterval:
         average = monitor.period_power_x_duration / monitor.power_period_duration
         assert average == 740
 
+    @pytest.mark.asyncio
+    async def test_a_restart_while_charging_starts_from_the_reported_power(
+        self, monitor, evse_client, data_store
+    ):
+        """The driver's first report comes with its first poll, before the
+        monitor is initialised; it counted 0 W until the power changed."""
+        data_store.get_last_meter_totals = MagicMock(return_value=(None, None))
+        evse_client.reported_charge_power = 4200
+
+        await monitor.initialize()
+
+        assert monitor.current_power == 4200
+
+    @pytest.mark.asyncio
+    async def test_without_a_report_yet_the_power_starts_at_0(
+        self, monitor, evse_client, data_store
+    ):
+        data_store.get_last_meter_totals = MagicMock(return_value=(None, None))
+        evse_client.reported_charge_power = None
+
+        await monitor.initialize()
+
+        assert monitor.current_power == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reported_state", "app_state"),
+        [(0, "not_connected"), (8, "error"), (None, "automatic")],
+    )
+    async def test_a_restart_starts_from_the_reported_charger_state(
+        self, monitor, evse_client, data_store, reported_state, app_state
+    ):
+        """Without it, a restart with no car connected, or with the charger
+        in error, recorded "automatic" until the state changed."""
+        data_store.get_last_meter_totals = MagicMock(return_value=(None, None))
+        evse_client.reported_charge_power = None
+        evse_client.reported_charger_state = reported_state
+
+        await monitor.initialize()
+
+        assert monitor._current_charger_state == reported_state
+        assert monitor._current_app_state == app_state
+
 
 class TestPanelsChangedOneAtATime:
     @pytest.mark.asyncio

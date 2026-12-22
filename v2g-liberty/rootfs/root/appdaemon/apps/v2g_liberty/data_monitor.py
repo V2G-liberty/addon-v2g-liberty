@@ -160,7 +160,16 @@ class DataMonitor:
 
         # State initialisation — must come before availability check
         self.connected_car_soc = None
-        self._current_charger_state = None
+        # The driver announces the charger state only when it changes, the
+        # first time during its first poll, before this. Starting from None
+        # recorded "automatic" for a car that is not connected, or a charger
+        # in error, until the state changed: often hours.
+        reported_state = getattr(self.evse_client_app, "reported_charger_state", None)
+        self._current_charger_state = (
+            reported_state
+            if isinstance(reported_state, int) and not isinstance(reported_state, bool)
+            else None
+        )
         charge_mode = await self.hass.get_state("input_select.charge_mode")
         self._current_charge_mode = (
             charge_mode if charge_mode not in self.EMPTY_STATES else ""
@@ -173,7 +182,19 @@ class DataMonitor:
         self.current_power_since = local_now
         self.power_period_duration = 0
         self.period_power_x_duration = 0
-        self.current_power = 0
+        # The driver reports the charger's power only when it changes, the
+        # first time during its first poll. That comes before this, as
+        # kick_off_settings starts the charger: after a restart while
+        # charging, starting at 0 W would count 0 W until the power changed.
+        reported = getattr(self.evse_client_app, "reported_charge_power", None)
+        is_number = isinstance(reported, (int, float)) and not isinstance(
+            reported, bool
+        )
+        self.current_power = reported if is_number else 0
+        self.__log(
+            f"At the start: charger power {self.current_power} W, "
+            f"charger state {self._current_charger_state}."
+        )
 
         # Availability — after state is initialised
         self.availability_duration_in_current_interval = 0
