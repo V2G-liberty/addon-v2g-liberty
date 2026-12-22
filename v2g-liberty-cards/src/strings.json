@@ -531,7 +531,9 @@
       "nl-generic-markup-hint-summary": "What is the markup?",
       "nl-generic-markup-hint-body": "Everything you pay per kWh on top of the market price, excluding VAT: your supplier's fee plus the energy tax. Your contract or energy bill lists both, often in euros per kWh. Enter the sum in cents: €0.12154 becomes 12.154. Update it when your rates change: the energy tax changes every year on 1 January.",
       "nl-generic-error-whole": "Enter a whole number between %{min} and %{max}.",
-      "nl-generic-error-number": "Enter a number between %{min} and %{max}."
+      "nl-generic-error-number": "Enter a number between %{min} and %{max}.",
+      "saving": "Saving…",
+      "save-error-unreachable": "Could not reach the app. Please check that V2G Liberty is running and try again."
     },
     "optimisation": {
       "header": "Optimisation",

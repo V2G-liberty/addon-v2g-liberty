@@ -275,7 +275,9 @@
       "nl-generic-markup-hint-summary": "Wat is de opslag?",
       "nl-generic-markup-hint-body": "Alles wat je per kWh bovenop de marktprijs betaalt, exclusief btw: de inkoopvergoeding van je leverancier plus de energiebelasting. Beide staan in je contract of op je energierekening, vaak in euro per kWh. Vul de som in centen in: € 0,12154 wordt 12,154. Pas de opslag aan als je tarieven veranderen: de energiebelasting verandert elk jaar op 1 januari.",
       "nl-generic-error-whole": "Vul een heel getal tussen %{min} en %{max} in.",
-      "nl-generic-error-number": "Vul een getal tussen %{min} en %{max} in."
+      "nl-generic-error-number": "Vul een getal tussen %{min} en %{max} in.",
+      "saving": "Opslaan…",
+      "save-error-unreachable": "Kon de app niet bereiken. Controleer of V2G Liberty draait en probeer het opnieuw."
     },
     "charger": {
       "header": "Lader",

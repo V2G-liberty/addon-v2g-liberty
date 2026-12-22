@@ -450,11 +450,21 @@ export function renderHaInput(opts: HaInputOptions): TemplateResult {
   `;
 }
 
+/**
+ * A number field that leaves what the user types alone. It is a text field
+ * with a numeric keyboard, not a number field: a number field reports an
+ * unfinished number such as "12." or "." as empty, and the dialog's next
+ * render then wrote that back, so typing a decimal point could wipe the
+ * field or turn 0.05 into 5. The dialog checks the text when the user saves,
+ * with parseNumberField() and isNumberFieldValid(), and fills the field with
+ * numberFieldValue(), in the number format of the user's profile.
+ */
 export function renderInputNumber(
   value: string,
   stateObj: HassEntity,
   changedCallback,
-  // pattern is kept for signature compatibility; ha-input validates via min/max.
+  // pattern is kept for signature compatibility; the dialogs validate with
+  // isNumberFieldValid().
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   pattern: string = '^[0-9\\.]+$'
 ): TemplateResult {
@@ -463,23 +473,100 @@ export function renderInputNumber(
     <ha-settings-row>
       ${renderSettingsRowHeading(stateObj.attributes.icon, name)}
       ${renderHaInput({
-        // An empty field stays empty: Number('') is 0, a value nobody typed.
-        value: value === '' ? '' : Number(value).toString(),
+        value: value ?? '',
         onChange: changedCallback,
-        type: 'number',
+        type: 'text',
         // A step below 1 needs a decimal separator, which 'numeric' lacks on
         // phones.
         inputmode: Number(stateObj.attributes.step) < 1 ? 'decimal' : 'numeric',
-        noSpinButtons: true,
-        min: stateObj.attributes.min,
-        max: stateObj.attributes.max,
-        step: stateObj.attributes.step,
         suffix: stateObj.attributes.unit_of_measurement || undefined,
         id: 'inputField',
         testId: stateObj.entity_id,
       })}
     </ha-settings-row>
   `;
+}
+
+/**
+ * The number in a number field's text, or NaN when it holds none. A comma
+ * and a point both count as the decimal separator, whatever the number
+ * format, so a value typed either way is read as meant; spaces around the
+ * number are ignored. Anything else, such as a unit, a thousands separator
+ * or a lone separator, is no number.
+ */
+export function parseNumberField(value: string | null | undefined): number {
+  const text = `${value ?? ''}`.trim().replace(',', '.');
+  if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(text)) return NaN;
+  return Number(text);
+}
+
+/**
+ * Whether a number field's text is a number within the entity's min and max,
+ * and a whole number when the entity's step is whole.
+ */
+export function isNumberFieldValid(
+  value: string | null | undefined,
+  stateObj: HassEntity
+): boolean {
+  const number = parseNumberField(value);
+  const step = Number(stateObj.attributes.step ?? 1);
+  return (
+    !isNaN(number) &&
+    number >= Number(stateObj.attributes.min) &&
+    number <= Number(stateObj.attributes.max) &&
+    (!(step >= 1 && Number.isInteger(step)) || Number.isInteger(number))
+  );
+}
+
+/**
+ * The locale Home Assistant formats numbers with, from the number format in
+ * the user's profile; the same mapping as the frontend's own.
+ */
+function numberFormatLocale(hass: HomeAssistant): string | string[] | undefined {
+  const locale = (hass as any)?.locale;
+  switch (locale?.number_format) {
+    case 'comma_decimal':
+      return ['en-US', 'en'];
+    case 'decimal_comma':
+      return ['de', 'es', 'it'];
+    case 'space_comma':
+      return ['fr', 'sv', 'cs'];
+    case 'quote_decimal':
+      return ['de-CH'];
+    case 'none':
+      // HA shows unformatted numbers then, with a point.
+      return 'en-US';
+    case 'system':
+      return undefined;
+    default:
+      return locale?.language ?? (hass as any)?.language;
+  }
+}
+
+/** The decimal separator of the number format in the user's profile. */
+export function decimalSeparator(hass: HomeAssistant): string {
+  try {
+    const parts = new Intl.NumberFormat(numberFormatLocale(hass)).formatToParts(1.5);
+    return parts.find(part => part.type === 'decimal')?.value ?? '.';
+  } catch {
+    return '.';
+  }
+}
+
+/**
+ * A stored number as a field shows it, with the decimal separator of the
+ * user's number format and without grouping: an input_number's state comes
+ * as "12.05" or "21.0", which reads as 12,05 and 21 in Dutch. Empty, unknown
+ * and unavailable give an empty field.
+ */
+export function numberFieldValue(
+  state: string | null | undefined,
+  hass: HomeAssistant
+): string {
+  const number = parseNumberField(state);
+  return isNaN(number)
+    ? ''
+    : number.toString().replace('.', decimalSeparator(hass));
 }
 
 export enum InputText {
