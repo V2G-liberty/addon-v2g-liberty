@@ -419,10 +419,11 @@ class FuseGuard:
                 result = ClipResult(requested_w, allowed, None)
 
         if self.is_active():
-            # An inactive guard has nothing to do with the command. Right
-            # after a start that includes one sent before the settings are
-            # loaded, which the driver may refuse: counted as the charger's
-            # power, it would hide the household load in the first samples.
+            # An inactive guard has nothing to do with the command, which the
+            # driver may even refuse. Counted as the charger's power, it would
+            # hide the household load in the first samples once the guard is
+            # active. The main app sends nothing before its kick-off, which
+            # comes after the grid settings, so this is a safety net.
             self._commanded_w = result.allowed_w
             self._commanded_at = now
         if result.is_clipped:

@@ -205,11 +205,13 @@ def test_the_guard_hears_the_charger_power_before_it_is_initialised(guard):
 async def test_a_command_before_the_guard_is_active_does_not_count_as_the_charger(
     guard, clock, three_phase, monkeypatch
 ):
-    """After a restart during a Max boost, the first command goes out before
-    the grid settings are loaded: the guard is inactive and lets it pass, and
-    the driver refuses it. Taken as the charger's power, those 5600 W made
-    the household on L2 negative in the first samples and the headroom too
-    large, so the next command went out unbounded."""
+    """A command that passes an inactive guard is not the charger's power.
+    Seen after a restart during a Max boost, before the main app waited for
+    its kick-off: the first command went out before the grid settings were
+    loaded and the driver refused it; taken as the charger's power, those 5600 W made the household
+    on L2 negative in the first samples and the headroom too large, so the
+    next command went out unbounded. The main app now waits for its kick-off,
+    so this is a safety net."""
     monkeypatch.setattr(c, "GRID_CONSUMPTION_ENTITIES", [])
     assert (await guard.clip(5600)).allowed_w == 5600
 
