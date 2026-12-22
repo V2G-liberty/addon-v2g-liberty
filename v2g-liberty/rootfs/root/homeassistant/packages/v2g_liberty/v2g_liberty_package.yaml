@@ -18,7 +18,8 @@ lovelace:
 
 frontend:
   # Keep these URLs without quotes and ending in .js: the app's start script
-  # appends ?v=<version> to every /local/v2g_liberty/...js path in this file.
+  # appends ?v=<version> to every module URL under /local/v2g_liberty/ that
+  # ends in .js.
   extra_module_url:
     - /local/v2g_liberty/lovelace-card-mod/card-mod.js
     - /local/v2g_liberty/apexcharts-card/apexcharts-card-v2-1-2.js
