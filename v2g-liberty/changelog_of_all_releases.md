@@ -7,15 +7,14 @@ That file also contains possible changes that the next release might include.
 
 ### Added
 
-- 🚀 FEAT: Generic Dutch contract: markup and VAT count in the schedule from 2027 (#561, #562)
+- 🚀 FEAT: Generic Dutch contract: schedules use your contract's prices from 2027 (#561, #562, #600)
 - 🚀 FEAT: A notification when the charger does not charge a car below its minimum SoC (#567)
 - 🚀 FEAT: Schedules plan around house and solar forecasts where feed-in pays less (#566, #581)
 - 🚀 FEAT: Schedules keep the whole home within the capacity of its connection (#569)
-- 🚀 FEAT: Generic Dutch contract: a feed-in payment or fee per kWh counts from 2027 (#600)
 
 ### Fixed
 
-- 🪲 BUG: A markup or VAT saved empty stopped V2G Liberty at every start (#562)
+- 🪲 BUG: Purchase costs or VAT saved empty stopped V2G Liberty at every start (#562)
 - 🪲 BUG: A missing or unavailable solar or grid sensor gave 0 or an old value, not a gap (#563)
 - 🪲 BUG: Stop and then Automatic in quick succession could leave the charger not driven (#568)
 - 🪲 BUG: A solar panel added or changed while running was only measured after a restart (#570)
@@ -28,7 +27,7 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: A calendar item without an end time, or a missing calendar, stopped V2G Liberty (#586)
 - 🪲 BUG: A CalDAV server that stopped answering could freeze V2G Liberty (#586)
 - 🪲 BUG: FlexMeasures not reachable at start-up meant no schedules until a restart (#587)
-- 🪲 BUG: No reminder when the generic Dutch contract had a markup of 0 (#589)
+- 🪲 BUG: No reminder when the generic Dutch contract had purchase costs of 0 (#589)
 - 🪲 BUG: Stop and Automatic in quick succession could leave the charger in the wrong mode (#592)
 - 🪲 BUG: The charge power per 5 minutes booked the time before a change at the new power (#594)
 - 🪲 BUG: Phase detection could save a wrong phase, or one nobody chose to save (#595)

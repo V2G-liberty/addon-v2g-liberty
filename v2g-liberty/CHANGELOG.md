@@ -24,15 +24,14 @@
 
 ### Added
 
-- 🚀 FEAT: Generic Dutch contract: markup and VAT count in the schedule from 2027 (#561, #562)
+- 🚀 FEAT: Generic Dutch contract: schedules use your contract's prices from 2027 (#561, #562, #600)
 - 🚀 FEAT: A notification when the charger does not charge a car below its minimum SoC (#567)
 - 🚀 FEAT: Schedules plan around house and solar forecasts where feed-in pays less (#566, #581)
 - 🚀 FEAT: Schedules keep the whole home within the capacity of its connection (#569)
-- 🚀 FEAT: Generic Dutch contract: a feed-in payment or fee per kWh counts from 2027 (#600)
 
 ### Fixed
 
-- 🪲 BUG: A markup or VAT saved empty stopped V2G Liberty at every start (#562)
+- 🪲 BUG: Purchase costs or VAT saved empty stopped V2G Liberty at every start (#562)
 - 🪲 BUG: A missing or unavailable solar or grid sensor gave 0 or an old value, not a gap (#563)
 - 🪲 BUG: Stop and then Automatic in quick succession could leave the charger not driven (#568)
 - 🪲 BUG: A solar panel added or changed while running was only measured after a restart (#570)
@@ -45,7 +44,7 @@
 - 🪲 BUG: A calendar item without an end time, or a missing calendar, stopped V2G Liberty (#586)
 - 🪲 BUG: A CalDAV server that stopped answering could freeze V2G Liberty (#586)
 - 🪲 BUG: FlexMeasures not reachable at start-up meant no schedules until a restart (#587)
-- 🪲 BUG: No reminder when the generic Dutch contract had a markup of 0 (#589)
+- 🪲 BUG: No reminder when the generic Dutch contract had purchase costs of 0 (#589)
 - 🪲 BUG: Stop and Automatic in quick succession could leave the charger in the wrong mode (#592)
 - 🪲 BUG: The charge power per 5 minutes booked the time before a change at the new power (#594)
 - 🪲 BUG: Phase detection could save a wrong phase, or one nobody chose to save (#595)
@@ -59,33 +58,6 @@
 
 - ⬆️ Bump card-mod to 3.4.6, and version its URL so browsers load the update (#573)
 - ⬆️ Bump flexmeasures-client to 0.11.0 (#577)
-
-## 0.9.1 2026-12-17
-
-### Added
-
-- 🚀 FEAT: Built-in load balancing per phase, also for 3-phase connections (#524, #553, #555, #556)
-- 🚀 FEAT: Prepared for reaction rules in schedules: computed, not yet acted on (#529, #530)
-- 🚀 FEAT: Measurements go to FlexMeasures every five minutes instead of hourly (#528)
-- 🚀 FEAT: A sensor shows how long the charger takes to follow a new setpoint (#532)
-
-### Fixed
-
-- 🪲 BUG: A grid or solar sensor that appeared after start-up was read as kW (#524)
-- 🪲 BUG: A setpoint that failed to reach the charger was not sent again (#554)
-- 🪲 BUG: After a restart the settings cards sometimes could not reach V2G Liberty (#557)
-- 🪲 BUG: After a restart a car below its minimum SoC was not charged and got no schedule (#564)
-- 🪲 BUG: A boost to the minimum SoC that does not get the car charging is sent again (#564)
-- 🪲 BUG: The grid connection card flagged a power sensor standing still at 0 W as faulty (#565)
-
-### Removed
-
-- 🛠️ The Modbus-proxy load balancer; its users: check charger host and grid connection (#525, #541)
-
-### Changed
-
-- 🛠️ Cards show the grid connection's power limit, not load balancer advice (#527)
-- ⬆️ Bump flexmeasures-client to 0.10.0 (#552)
 
 ## Complete changelog of all releases
 
