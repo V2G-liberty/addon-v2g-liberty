@@ -173,7 +173,16 @@ class DataMonitor:
         self.current_power_since = local_now
         self.power_period_duration = 0
         self.period_power_x_duration = 0
-        self.current_power = 0
+        # The driver reports the charger's power only when it changes, the
+        # first time during its first poll. That comes before this, as
+        # kick_off_settings starts the charger: after a restart while
+        # charging, starting at 0 W would count 0 W until the power changed.
+        reported = getattr(self.evse_client_app, "reported_charge_power", None)
+        is_number = isinstance(reported, (int, float)) and not isinstance(
+            reported, bool
+        )
+        self.current_power = reported if is_number else 0
+        self.__log(f"Charger power at the start: {self.current_power} W.")
 
         # Availability — after state is initialised
         self.availability_duration_in_current_interval = 0
