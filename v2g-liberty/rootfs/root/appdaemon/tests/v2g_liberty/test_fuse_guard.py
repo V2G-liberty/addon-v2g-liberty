@@ -189,6 +189,43 @@ async def test_the_guard_subscribes_to_a_saved_charger_phase(guard, one_phase):
     assert registered["charger_phase_changed"] == guard._on_charger_phase_changed
 
 
+def test_the_guard_hears_the_charger_power_before_it_is_initialised(guard):
+    """The guard is initialised after the charger has started, and the driver
+    reports its power only when it changes: the first report comes with the
+    first poll. Missed, the charger counts as household load until its power
+    changes by a watt."""
+    registered = {
+        call.args[0]: call.args[1]
+        for call in guard.event_bus.add_event_listener.call_args_list
+    }
+    assert registered["charge_power_change"] == guard._on_charge_power_change
+
+
+@pytest.mark.asyncio
+async def test_a_command_before_the_guard_is_active_does_not_count_as_the_charger(
+    guard, clock, three_phase, monkeypatch
+):
+    """A command that passes an inactive guard is not the charger's power.
+    Seen after a restart during a Max boost, before the main app waited for
+    its kick-off: the first command went out before the grid settings were
+    loaded and the driver refused it. Taken as the charger's power, those
+    5600 W made the household on L2 negative in the first samples and the
+    headroom too large, so the next command went out unbounded. The main app
+    now waits for its kick-off, so this is a safety net."""
+    monkeypatch.setattr(c, "GRID_CONSUMPTION_ENTITIES", [])
+    assert (await guard.clip(5600)).allowed_w == 5600
+
+    monkeypatch.setattr(
+        c, "GRID_CONSUMPTION_ENTITIES", [f"sensor.cons_l{p}" for p in (1, 2, 3)]
+    )
+    guard._on_charge_power_change(4586)  # the driver's first poll
+    await _sample(guard, clock, net_w=5297, phase=2)  # household 711 W
+
+    result = await guard.clip(5600)
+    assert result.is_clipped
+    assert result.allowed_w <= CAP - 711
+
+
 @pytest.mark.asyncio
 async def test_a_sensor_in_both_lists_keeps_the_guard_inactive_and_warns(
     guard, one_phase, monkeypatch

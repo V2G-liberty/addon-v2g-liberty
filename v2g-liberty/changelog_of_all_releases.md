@@ -36,6 +36,7 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: Reaction rules are read from their curve, and a silent meter warns once (#597)
 - 🪲 BUG: A typed decimal point could vanish, and cards missed saves after a view switch (#598)
 - 🪲 BUG: After a restart while charging, the charge history counted 0 W for a while (#602)
+- 🪲 BUG: After a restart while charging, the fuse guard briefly held the charger too low (#601)
 
 ### Changed
 
