@@ -66,10 +66,16 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         )
       : '';
     // 0 when nothing is stored yet: it is the bare market price, what the
-    // app planned with before this setting existed.
+    // app planned with before this setting existed. Home Assistant starts a
+    // new input_number at its minimum, -10 here, until the app has written
+    // the stored value; saving that would store -10, so it counts as nothing
+    // stored too.
     const feedInState = this.hass.states[entityIds.energyPriceFeedInPayment];
+    const isFeedInStored =
+      isGenericStored &&
+      Number(feedInState?.state) !== Number(feedInState?.attributes.min);
     this._energyPriceFeedInPayment = feedInState
-      ? numberFieldValue(isGenericStored ? feedInState.state : '0', this.hass)
+      ? numberFieldValue(isFeedInStored ? feedInState.state : '0', this.hass)
       : '';
     this._ownConsumptionPriceEntityId = defaultState(
       this.hass.states[entityIds.ownConsumptionPriceEntityId],
@@ -96,17 +102,22 @@ class EditElectricityContractSettingsDialog extends DialogBase {
 
     const header = tp('header');
     const _isNew = isNewHaDialogAPI(this.hass);
-    const content =
-      this._currentPage === 'contract-selection'
-        ? this._renderContractSelection()
-        : this._renderContractDetails();
+    const isSelection = this._currentPage === 'contract-selection';
+    const content = isSelection
+      ? this._renderContractSelection()
+      : this._renderContractDetails();
+    const subtitle = isSelection ? null : this._contractSubtitle();
     return html`
       <ha-dialog
         open
         @closed=${this.closeDialog}
         .heading=${_isNew ? null : renderDialogHeader(this.hass, header)}
         .headerTitle=${_isNew ? header : null}
+        .headerSubtitle=${_isNew ? subtitle : null}
       >
+        ${subtitle && !_isNew
+          ? html`<p><strong>${subtitle}</strong></p>`
+          : nothing}
         ${content}
         ${this._saveError
           ? html`<ha-alert alert-type="error">${this._saveError}</ha-alert>`
@@ -148,6 +159,15 @@ class EditElectricityContractSettingsDialog extends DialogBase {
       result.sort();
       return result;
     }
+  }
+
+  /** The chosen contract under the title, for the Dutch contracts. */
+  private _contractSubtitle(): string | null {
+    const contract = this._electricityContract;
+    if (contract === 'au_amber_electric' || contract === 'gb_octopus_energy') {
+      return null;
+    }
+    return `${to(contract)} (${tp('nl')})`;
   }
 
   private _renderContractDetails() {
@@ -255,10 +275,9 @@ class EditElectricityContractSettingsDialog extends DialogBase {
   private _renderNLContractDetails() {
     // The generic contract gets the bare market price, not an all-in one.
     const isGeneric = this._electricityContract === 'nl_generic';
-    const subHeader = tp(isGeneric ? 'nl-generic-description' : 'nl-sub-header', {
-      contract: to(this._electricityContract),
-      country: tp('nl'),
-    });
+    const subHeader = tp(
+      isGeneric ? 'nl-generic-description' : 'nl-sub-header'
+    );
     return html`
       <ha-markdown breaks .content=${subHeader}></ha-markdown>
       ${this._renderNLGenericContractDetails()}
@@ -322,6 +341,9 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         ? html`
             <p class="section-title">
               <strong>${tp('nl-generic-section-feed-in')}</strong>
+            </p>
+            <p class="section-intro">
+              ${tp('nl-generic-section-feed-in-intro')}
             </p>
             ${renderInputNumber(
               this._energyPriceFeedInPayment,
@@ -493,6 +515,10 @@ class EditElectricityContractSettingsDialog extends DialogBase {
       }
       p.section-title {
         margin: 16px 0 0 0;
+      }
+      p.section-intro {
+        margin: 4px 0 0 0;
+        line-height: 1.4;
       }
       /* Close to the field it explains, with room before the next field: the
          settings row above already ends in padding of its own. */

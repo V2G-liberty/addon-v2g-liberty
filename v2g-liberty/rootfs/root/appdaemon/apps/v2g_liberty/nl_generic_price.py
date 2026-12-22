@@ -4,8 +4,9 @@ Until 2027 net metering lets a Dutch household offset what it feeds in against
 what it takes from the grid: a kWh fed in earns what a kWh taken costs, energy
 tax, markup and VAT included. So both prices carry markup and VAT, and a kWh
 lost to charging and discharging costs the full price. Net metering ends on 1
-January 2027. From then on a kWh fed in earns the bare price, while a kWh
-taken still costs the energy tax, the supplier's markup and VAT.
+January 2027. From then on a kWh fed in earns the bare price plus the feed-in
+payment, while a kWh taken still costs the energy tax, the supplier's markup
+and VAT.
 
 For the suppliers V2G Liberty lists, FlexMeasures fills a price sensor per
 supplier. For the generic contract the user enters the markup (including the
@@ -16,14 +17,16 @@ slot:
 
 From 1 January a kWh fed in earns the day-ahead price plus the feed-in
 payment the user entered: what the supplier pays on top of the market price,
-negative when it withholds an amount. Neither VAT nor energy tax is added to
-it: a household receives neither on what it feeds in.
+negative when it withholds an amount. The user enters it as the contract
+states it, VAT included, so the app adds no VAT to it; nor to the day-ahead
+price, as a household receives neither VAT nor energy tax on what it feeds in.
 
 They go to FlexMeasures as time series in the schedule request: taking from
 the grid at that price throughout, feeding in at it until 1 January and at the
-day-ahead price plus the feed-in payment from then on. The price of taking from the grid so runs
-on over midnight without a jump; only the price of feeding in drops to bare,
-as feeding in on 31 December still counts in the netting over 2026. The chart
+day-ahead price plus the feed-in payment from then on. The price of taking
+from the grid so runs on over midnight without a jump; only the price of
+feeding in drops, as feeding in on 31 December still counts in the netting
+over 2026. The chart
 and the local price log show the same prices, so they show what FlexMeasures
 plans with.
 
@@ -34,14 +37,15 @@ fee per kWh fed in. A household that feeds in more over the year earns just
 the supplier's feed-in tariff for each extra kWh, and many Dutch suppliers
 charged a feed-in fee in 2025 and 2026. For them discharging to the grid is
 too attractive in the plan. It is a matter of weeks, and closer than the
-bare price; from 1 January feeding in is bare and the question is gone.
+bare price; from 1 January the feed-in payment covers such a fee and the
+question is gone.
 """
 
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-# From this moment on feeding in earns the bare price; before it, it earns what
-# taking from the grid costs.
+# From this moment on feeding in earns the bare price plus the feed-in payment;
+# before it, it earns what taking from the grid costs.
 NET_METERING_END = datetime(2027, 1, 1, tzinfo=ZoneInfo("Europe/Amsterdam"))
 
 
@@ -105,7 +109,7 @@ def _price_segments(
         bare_from: the moment from which a slot gets the bare price; None for
             markup and VAT on every slot.
         bare_add: added to the bare price from ``bare_from`` on, in ct/kWh,
-            without VAT: the feed-in payment.
+            as entered, VAT included: the feed-in payment.
 
     Returns:
         One ``{"start", "end", "value"}`` segment per price slot, the value in

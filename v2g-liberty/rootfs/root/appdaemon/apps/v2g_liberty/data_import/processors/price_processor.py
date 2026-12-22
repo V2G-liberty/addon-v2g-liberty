@@ -49,8 +49,8 @@ class PriceProcessor:
             bare_from: From this moment on prices are shown without VAT and markup,
                        as feeding in earns the bare price once net metering has ended.
                        None applies VAT and markup to every price.
-            bare_add: Added to the bare price from bare_from on, without VAT: the
-                      feed-in payment of the generic Dutch contract.
+            bare_add: Added to the bare price from bare_from on, as entered (VAT
+                      included): the feed-in payment of the generic Dutch contract.
 
         Returns:
             Tuple containing:

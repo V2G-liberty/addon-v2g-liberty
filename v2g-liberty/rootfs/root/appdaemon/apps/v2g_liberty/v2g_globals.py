@@ -162,7 +162,8 @@ class V2GLibertyGlobals:
         "max": 200,
     }
     # What the supplier pays on top of the market price per kWh fed in;
-    # negative when it withholds an amount (a feed-in fee). No VAT comes on it.
+    # negative when it withholds an amount (a feed-in fee). Entered VAT included,
+    # as the contract states it: the app adds no VAT to it.
     # 0 is the bare market price, as before this setting.
     SETTING_ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH = {
         "entity_name": "energy_price_feed_in_payment_per_kwh",
@@ -885,7 +886,9 @@ class V2GLibertyGlobals:
                 self.SETTING_ENERGY_PRICE_VAT, data.get("vat"), "VAT"
             )
             markup, markup_error = self.__validate_price_component(
-                self.SETTING_ENERGY_PRICE_MARKUP_PER_KWH, data.get("markup"), "Markup"
+                self.SETTING_ENERGY_PRICE_MARKUP_PER_KWH,
+                data.get("markup"),
+                "Purchase costs",
             )
             # Optional: a dialog from before this setting does not send it, and
             # then the stored value stays.

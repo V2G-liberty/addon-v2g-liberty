@@ -93,8 +93,9 @@ PRICE_RESOLUTION_MINUTES: int = 15  # For some ELECTRICITY_PROVIDER-s this can b
 ENERGY_PRICE_VAT: int = 0
 ENERGY_PRICE_MARKUP_PER_KWH: float = 0
 # Likewise the feed-in payment in ct/kWh: what the supplier pays on top of the
-# market price for a kWh fed in, negative when it withholds an amount. No VAT
-# or energy tax comes on it. It counts once net metering has ended.
+# market price for a kWh fed in, negative when it withholds an amount. Entered as
+# the contract states it, VAT included: the app adds no VAT or energy tax to it.
+# It counts once net metering has ended.
 ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH: float = 0
 
 # FlexMeasures settings
