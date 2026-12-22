@@ -1,14 +1,19 @@
 # After updating
 
-1. **Restart Home Assistant once**<br>
+1. **On the generic Dutch contract? Check your markup and VAT.**<br>
+   From 1 January the schedule uses them: with a markup of 0, taking power from the grid looks
+   as cheap as feeding it in, and V2G Liberty charges and discharges the car at a loss. Under
+   *Electricity contract* in V2G Liberty's settings, enter your supplier's fee plus the energy
+   tax per kWh, excluding VAT, and the VAT percentage.
+2. **Restart Home Assistant once**<br>
    Only then does Home Assistant see the new entities; restarting the app alone is not enough.
-2. **Set up your grid connection.**<br>
+3. **Set up your grid connection.**<br>
    In V2G Liberty's settings, if *Grid connection* shows "Not fully set up", click *Fix this*.
    Enter the capacity per phase (the value of your main fuse, usually 25 A or 35 A) and
    choose your charger's phase. Until then, charging is not limited to your connection's capacity.
-3. **Used the load balancer?**<br>
+4. **Used the load balancer?**<br>
    Check the host name or IP address under *Charger*: it should now be the address of the charger
-   itself. Then set up your grid connection (step 2). Until you do, there is no limit at all, not
+   itself. Then set up your grid connection (step 3). Until you do, there is no limit at all, not
    even the load balancer's.
 
 # What's changed?
@@ -19,7 +24,8 @@
 
 - 🚀 FEAT: Generic Dutch contract: markup and VAT count in the schedule from 2027 (#561, #562)
 - 🚀 FEAT: A notification when the charger does not charge a car below its minimum SoC (#567)
-- 🚀 FEAT: Schedules plan the car around house and solar forecasts where feed-in pays less (#581)
+- 🚀 FEAT: Schedules plan around house and solar forecasts where feed-in pays less (#566, #581)
+- 🚀 FEAT: Schedules keep the whole home within the capacity of its connection (#569)
 
 ### Fixed
 
