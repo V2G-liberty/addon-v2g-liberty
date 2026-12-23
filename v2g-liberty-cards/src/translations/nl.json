@@ -271,9 +271,10 @@
       "amber-description": "Bij het energiecontract **Amber Electric (Australië)** haalt V2G Liberty de stroomprijzen op via de [Amber Electric-integratie van Home Assistant](https://www.home-assistant.io/integrations/amberelectric). Zorg dat die geïnstalleerd is en werkt.\n\nVul de entity_id in van de entiteiten voor afname (`sensor.****_general_forecast`) en teruglevering (`sensor.****_feed_in_forecast`) die de Amber Electric-integratie vult.",
       "octopus-description": "Bij het energiecontract **Octopus Energy (Groot-Brittannië)** haalt V2G Liberty de stroomprijzen op via de API van Octopus.\n\nVul de import- en exportcode van je contract in, bijvoorbeeld `AGILE-FLEX-22-11-25` / `AGILE-OUTGOING-19-05-13`. Heb je ze niet, dan kan de helpdesk van Octopus ze je geven.",
       "available-from-1-january": "Dit contract kun je kiezen vanaf 1 januari 2027.",
-      "frank-hint-summary": "Frank Energie: met of zonder Slim Terugleveren?",
-      "frank-hint-body": "Met Slim Terugleveren geeft Frank Energie overdag een bonus op de stroom die je teruglevert. Kies deze variant alleen als je dat in de Frank-app hebt geactiveerd, anders rekent V2G Liberty overdag met meer dan je echt krijgt. Kiezen kan vanaf 1 januari 2027.",
-      "nl-sub-header": "De prijzen van je leverancier komen compleet binnen, met opslag, energiebelasting en btw. Je hoeft hier niets in te vullen.",
+      "frank-hint-summary": "Frank Energie: met of zonder terugleverbonus?",
+      "frank-hint-body": "Frank geeft overdag een bonus op teruggeleverde stroom als Frank je omvormer aanstuurt (Slim Terugleveren aan in de app en een geschikte omvormer). Kies anders Frank Energie. Heb je Slim Terugleveren bij je aanmelding niet aangevinkt? Dan betaal je per teruggeleverde kWh een vergoeding in plaats van er een te krijgen. Kies dan Andere leverancier en vul die vergoeding in als negatieve verkoopvergoeding.",
+      "frank-hint-until-1-january": "Kiezen kan vanaf 1 januari 2027. Kies tot die tijd Frank Energie.",
+      "nl-sub-header": "De prijzen van je leverancier komen compleet binnen, met opslag, energiebelasting en btw, en worden automatisch bijgewerkt.",
       "nl-generic-description": "De marktprijs verandert door de dag heen en vormt de basis. Vul hieronder de bedragen uit jouw contract in, dan rekent V2G Liberty met de prijs die je echt betaalt.",
       "nl-generic-markup-hint-summary": "Wat zijn de inkoopkosten?",
       "nl-generic-markup-hint-body": "Alles wat je per kWh bovenop de marktprijs betaalt, exclusief btw: de opslag (ook wel inkoopvergoeding) van je leverancier plus de energiebelasting. Beide staan in je contract of op je energierekening, vaak in euro per kWh. Vul de som in centen in: € 0,12154 wordt 12,154. Pas de inkoopkosten aan als je tarieven veranderen: de energiebelasting verandert elk jaar op 1 januari.",
@@ -508,6 +509,6 @@
   },
   "option": {
     "nl_generic": "Andere leverancier",
-    "nl_frank_energie_bonus": "Frank Energie met Slim Terugleveren"
+    "nl_frank_energie_bonus": "Frank Energie met terugleverbonus"
   }
 }

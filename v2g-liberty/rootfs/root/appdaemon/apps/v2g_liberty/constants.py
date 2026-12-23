@@ -130,8 +130,11 @@ DEFAULT_UTILITY_CONTEXTS = {
         "emissions-sensor": 27,
         "display-name": "ANWB Energie",
     },
-    # Frank Energie twice: FlexMeasures counts the daylight bonus on feeding
-    # in, which only customers with Slim Terugleveren get.
+    # Frank Energie twice: Frank pays a bonus on feeding in during the day only
+    # if it controls the customer's inverter, and FlexMeasures counts it in its
+    # production tariff. Customers who did not tick Slim Terugleveren when they
+    # signed up pay a fee per kWh fed in instead of getting one; they are left
+    # to the generic contract, where they enter that fee.
     "nl_frank_energie": {
         "consumption-sensor": 437,
         "production-sensor": 1261,
@@ -142,7 +145,7 @@ DEFAULT_UTILITY_CONTEXTS = {
         "consumption-sensor": 437,
         "production-sensor": 438,
         "emissions-sensor": 27,
-        "display-name": "Frank Energie met Slim Terugleveren",
+        "display-name": "Frank Energie met terugleverbonus",
     },
     "nl_greenchoice": {
         "consumption-sensor": 129,

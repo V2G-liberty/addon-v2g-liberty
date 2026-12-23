@@ -164,7 +164,12 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         ? html`
             <details class="hint under-options">
               <summary>${tp('frank-hint-summary')}</summary>
-              <p>${tp('frank-hint-body')}</p>
+              <p>
+                ${tp('frank-hint-body')}
+                ${new Date() < AVAILABLE_FROM.nl_frank_energie_bonus
+                  ? tp('frank-hint-until-1-january')
+                  : nothing}
+              </p>
             </details>
           `
         : nothing}

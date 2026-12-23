@@ -1,6 +1,8 @@
 # After updating
 
-1. **On the generic Dutch contract? Check your purchase costs, VAT and feed-in payment.**<br>
+1. **On the contract *Other supplier* (previously *Generic*)? Check your purchase costs, VAT
+   and feed-in payment.**<br>
+   With Frank Energie or Zonneplan, choose your supplier instead: it is now in the list.
    From 1 January the schedule uses them: with purchase costs of 0, taking power from the grid
    looks as cheap as feeding it in, and V2G Liberty charges and discharges the car at a loss.
    Under *Electricity contract* in V2G Liberty's settings, enter as *Purchase costs* your
@@ -29,7 +31,7 @@
 - 🚀 FEAT: Schedules plan around house and solar forecasts where feed-in pays less (#566, #581)
 - 🚀 FEAT: Schedules keep the whole home within the capacity of its connection (#569)
 - 🚀 FEAT: Log to FlexMeasures how the reaction rules would steer the charger (#605)
-- 🚀 FEAT: Frank Energie (with or without Slim Terugleveren) and Zonneplan as suppliers (#606)
+- 🚀 FEAT: Frank Energie (with or without feed-in bonus) and Zonneplan as suppliers (#606)
 
 ### Fixed
 
