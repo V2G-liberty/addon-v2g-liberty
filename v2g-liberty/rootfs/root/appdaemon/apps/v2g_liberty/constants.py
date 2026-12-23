@@ -271,6 +271,8 @@ FM_EMS_STATUS_SENSOR_ID: int | None = None
 # registers). kW-defined FM sensors; filled with per-interval kWh increments.
 FM_AGGREGATE_CONSUMPTION_SENSOR_ID: int | None = None
 FM_AGGREGATE_PRODUCTION_SENSOR_ID: int | None = None
+# The reaction log's sensors (recourse/reaction_log.py), by its keys.
+FM_REACTION_LOG_SENSOR_IDS: dict[str, int] = {}
 
 # SOLAR PANEL CONSTANTS
 # Set from solar panel settings (JSON, no HA entities). Each entry is a

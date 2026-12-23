@@ -39,9 +39,9 @@ without one the plan minus the share of the deviation, held inside the band
   HEARTBEAT_S; never for the attributes alone, so a follow-the-plan night
   writes nothing. The log gets band exits only.
 - Every evaluated sample also goes out as ``reaction_sample`` on the event
-  bus, when something listens: the dev tools' recorder writes those to a
-  CSV a probe can follow live. The add-on ships no listener, so a normal
-  installation writes nothing.
+  bus, when something listens: the reaction log (reaction_log.py) counts
+  from them what it posts to FlexMeasures every five minutes, and the dev
+  tools' recorder writes them to a CSV a probe can follow live.
 - Absorbing a deviation inside the band never shows as a band exit, but it
   moves the car's state of charge away from the plan, and with one-sided
   bands in one direction only. The **drift** is the integral of (setpoint
@@ -498,9 +498,9 @@ class ReactionEngine:
         return None if self._last_exit_wh is None else round(self._last_exit_wh, 1)
 
     def _emit_sample(self, now: datetime, verdict: Evaluation, phase: int):
-        """One event per evaluated meter sample, for a recorder. Only when
-        something listens: the bus warns about an event nobody hears, and a
-        normal installation has no recorder. ``time`` is when the engine
+        """One event per evaluated meter sample, for the reaction log and the
+        dev tools' recorder. Only when something listens: the bus warns about
+        an event nobody hears. ``time`` is when the engine
         evaluated the sample, milliseconds after the meter read it; the
         meter's own timestamp does not travel on the bus. ``phase`` is the
         phase whose sample this was: the other phases still hold the previous

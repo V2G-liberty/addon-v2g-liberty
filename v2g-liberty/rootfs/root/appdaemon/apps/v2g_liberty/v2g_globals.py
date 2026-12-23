@@ -26,6 +26,7 @@ from .grid_connection.charger_phase_detector import (
 from .grid_connection.fuse_guard import shared_power_sensors
 from .grid_connection.grid_entity_detector import detect_grid_entities
 from .grid_connection.meter_register_detector import detect_meter_registers
+from .recourse.reaction_log import SENSORS as REACTION_LOG_SENSORS
 from .chargers.factory import DEFAULT_CHARGER_TYPE, create_evse_client
 from .settings_manager import SettingsManager
 from .timer_utils import (
@@ -423,6 +424,7 @@ class V2GLibertyGlobals:
     # success/fm_error to the UI before the frontend gives up.
     _FM_PROVISION_TIMEOUT: int = 45
     _grid_prov_in_flight: bool = False
+    _reaction_log_sensors_task: asyncio.Task | None = None
     # Forecasting automations (with the reaction opt-in only): one run at a
     # time, in the background. A request while one runs is remembered and
     # done once that run ends, so a panel saved or removed meanwhile is not
@@ -1785,6 +1787,43 @@ class V2GLibertyGlobals:
         # Only now do the Residential Load sensors exist (the panels' exist
         # since they were saved), so their forecasts can be set up.
         self.__ensure_forecast_automations_soon()
+        self.__ensure_reaction_log_sensors_soon(mains_asset_id)
+
+    def __ensure_reaction_log_sensors_soon(self, mains_asset_id: int):
+        """Create the reaction log's sensors (recourse/reaction_log.py) in the
+        background, after and apart from the grid sensors: a refusal or a slow
+        server leaves the grid connection as it is, and a save does not wait
+        for them. A failure is only logged; the next provisioning, at the next
+        start or save, tries again. Not shown on the asset's page."""
+        task = self._reaction_log_sensors_task
+        if task is not None and not task.done():
+            return
+        self._reaction_log_sensors_task = asyncio.create_task(
+            self.__ensure_reaction_log_sensors(mains_asset_id)
+        )
+
+    async def __ensure_reaction_log_sensors(self, mains_asset_id: int):
+        ids: dict[str, int] = {}
+        try:
+            for key, (name, resolution, unit) in REACTION_LOG_SENSORS.items():
+                ids[key] = await asyncio.wait_for(
+                    self.fm_client_app.ensure_sensor(
+                        name=name,
+                        unit=unit,
+                        asset_id=mains_asset_id,
+                        event_resolution=resolution,
+                    ),
+                    timeout=self._FM_PROVISION_TIMEOUT,
+                )
+        except Exception as e:  # noqa: BLE001  # best effort, see the docstring
+            self.__log(
+                "Could not create the reaction log's sensors; it sends nothing "
+                f"until the next start or save: {error_for_the_log(e)}",
+                level="WARNING",
+            )
+            return
+        c.FM_REACTION_LOG_SENSOR_IDS = ids
+        self.__log(f"Reaction log sensors: {ids}.")
 
     async def __provision_grid_assets_best_effort(self):
         """Provision FM grid assets in the background (startup / FM reconnect).

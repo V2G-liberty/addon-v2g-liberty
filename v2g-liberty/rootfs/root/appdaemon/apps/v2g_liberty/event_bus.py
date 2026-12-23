@@ -180,7 +180,8 @@ class EventBus(AsyncIOEventEmitter):
     - `interval_concluded`:
         - **Description**: Emitted after a 5-min interval has been written to
           the database. Used by the naive charging simulator to update its
-          state in real-time.
+          state in real-time, and by the reaction log to close and post its
+          figures of that interval.
         - **Emitted by** data_monitor
         - **Arguments**:
             - `timestamp` (str): ISO 8601 UTC timestamp of the interval start.
@@ -222,9 +223,10 @@ class EventBus(AsyncIOEventEmitter):
 
     - `reaction_sample`:
         - **Description**: The reaction engine's verdict on one meter sample,
-          for a recorder (dev tools). Emitted on every `grid_power_sample` the
-          engine evaluates with rules installed, and only when something
-          listens: a normal installation has no recorder.
+          for the reaction log (recourse/reaction_log.py), which counts
+          switches, writes, deviation and coverage for FlexMeasures, and for
+          the dev tools' recorder. Emitted on every `grid_power_sample` the
+          engine evaluates with rules installed, when something listens.
         - **Emitted by** reaction_engine
         - **Arguments**:
             - `time` (datetime): when the engine evaluated the sample, local

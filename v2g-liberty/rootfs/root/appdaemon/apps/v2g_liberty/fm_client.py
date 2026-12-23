@@ -1,9 +1,13 @@
 """Module to manage the communication with the FlexMeasures platform"""
 
 import asyncio
+import csv
 import json
+import logging
 import math
+import os
 import re
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from pyee.asyncio import AsyncIOEventEmitter
@@ -140,6 +144,22 @@ def reaction_opt_in_on() -> bool:
         and _test_file(TEST_REACTION_OFF_FILES) is None
     )
 
+
+class _WithoutUploadErrors(logging.Filter):
+    """flexmeasures-client logs an ERROR of its own for every failed file
+    upload and then raises; against an answer that is not JSON, such as a
+    proxy's error page, it logs a second one first. Only the reaction log
+    uploads files, and it classifies and limits its own failure messages
+    (post_reaction_data), so these lines are dropped: during an outage they
+    would come every five minutes, and an error page can make them long."""
+
+    _PREFIXES = ("Error uploading file", "Error parsing response")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not str(record.msg).startswith(self._PREFIXES)
+
+
+logging.getLogger("flexmeasures_client.client").addFilter(_WithoutUploadErrors())
 
 _STATUS_CODE = re.compile(r"status code (\d{3})")
 # The answers of a server that will not take the request as it is.
@@ -1069,6 +1089,72 @@ class FMClient(AsyncIOEventEmitter):
 
         self._clear_data_issue(sensor_id)
         return True
+
+    async def post_reaction_data(
+        self,
+        sensor_id: int,
+        uom: str,
+        start: str,
+        duration: str,
+        values: list[float] | None = None,
+        events: list[tuple[datetime, float]] | None = None,
+    ) -> str:
+        """Post the reaction log's data (recourse/reaction_log.py): either one
+        interval's ``values``, or ``events`` with their own timestamps.
+
+        The JSON post spreads its values evenly over the duration, so events
+        go as a CSV file, already in the sensor's unit, with the time each
+        was measured as its belief time. These are diagnostics: unlike
+        post_sensor_data, a failure raises no warning for the user and does
+        not mark the connection as down.
+
+        Returns "ok", "refused" (a 4xx other than 401 or 429: the server will
+        not take these data) or "failed" (anything else; worth another go
+        next interval)."""
+        if self.client is None:
+            return "failed"
+        try:
+            if events is not None:
+                with tempfile.NamedTemporaryFile(
+                    "w", suffix=".csv", delete=False, newline=""
+                ) as file:
+                    writer = csv.writer(file)
+                    writer.writerow(["event_start", "event_value"])
+                    for time, value in events:
+                        writer.writerow(
+                            [time.isoformat(timespec="milliseconds"), value]
+                        )
+                    path = file.name
+                try:
+                    await self.client.post_sensor_data(
+                        sensor_id=sensor_id,
+                        file_path=path,
+                        belief_time_measured_instantly=True,
+                        await_ingestion=False,
+                    )
+                finally:
+                    os.unlink(path)
+            else:
+                await self.client.post_sensor_data(
+                    sensor_id=sensor_id,
+                    values=values,
+                    start=start,
+                    duration=duration,
+                    unit=uom,
+                    await_ingestion=False,
+                )
+        except Exception as e:  # noqa: BLE001  # every failure is classified
+            status = _fm_http_status(e)
+            if status is not None and 200 <= status < 300:
+                return "ok"
+            self.__log(
+                f"Reaction data for sensor {sensor_id} not accepted: {e}",
+                level="DEBUG",
+            )
+            if status is not None and 400 <= status < 500 and status not in (401, 429):
+                return "refused"
+            return "failed"
+        return "ok"
 
     def _clear_data_issue(self, sensor_id: int):
         """Mark a sensor's data post as healthy again.
