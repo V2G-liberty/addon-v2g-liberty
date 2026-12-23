@@ -26,6 +26,7 @@ from .grid_connection.charger_phase_detector import (
 from .grid_connection.fuse_guard import shared_power_sensors
 from .grid_connection.grid_entity_detector import detect_grid_entities
 from .grid_connection.meter_register_detector import detect_meter_registers
+from .recourse.reaction_log import SENSORS as REACTION_LOG_SENSORS
 from .chargers.factory import DEFAULT_CHARGER_TYPE, create_evse_client
 from .settings_manager import SettingsManager
 from .timer_utils import (
@@ -1728,6 +1729,17 @@ class V2GLibertyGlobals:
             asset_id=mains_asset_id,
         )
 
+        # The reaction log's sensors: how the rules would steer, for analysis
+        # (recourse/reaction_log.py). Not shown on the asset's page.
+        reaction_log_ids: dict[str, int] = {}
+        for key, (name, resolution, unit) in REACTION_LOG_SENSORS.items():
+            reaction_log_ids[key] = await self.fm_client_app.ensure_sensor(
+                name=name,
+                unit=unit,
+                asset_id=mains_asset_id,
+                event_resolution=resolution,
+            )
+
         # Show all provisioned grid sensors on the Mains Connection's FM
         # page. sensors_to_show is a top-level asset field (not an
         # attribute), so phases/capacity stay untouched.
@@ -1755,6 +1767,7 @@ class V2GLibertyGlobals:
         c.FM_AGGREGATE_CONSUMPTION_SENSOR_ID = aggregate_consumption_id
         c.FM_AGGREGATE_PRODUCTION_SENSOR_ID = aggregate_production_id
         c.FM_EMS_STATUS_SENSOR_ID = ems_status_id
+        c.FM_REACTION_LOG_SENSOR_IDS = reaction_log_ids
 
         self.__log(
             f"Grid FM provisioning complete: "
@@ -1766,6 +1779,7 @@ class V2GLibertyGlobals:
             f"aggregate_consumption={c.FM_AGGREGATE_CONSUMPTION_SENSOR_ID}, "
             f"aggregate_production={c.FM_AGGREGATE_PRODUCTION_SENSOR_ID}, "
             f"ems_status={c.FM_EMS_STATUS_SENSOR_ID}, "
+            f"reaction_log={c.FM_REACTION_LOG_SENSOR_IDS}, "
             f"sensors_to_show={sensors_to_show}"
         )
         # The flex-context is built before provisioning at start-up; rebuild it

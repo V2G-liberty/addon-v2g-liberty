@@ -28,6 +28,7 @@
 - 🚀 FEAT: A notification when the charger does not charge a car below its minimum SoC (#567)
 - 🚀 FEAT: Schedules plan around house and solar forecasts where feed-in pays less (#566, #581)
 - 🚀 FEAT: Schedules keep the whole home within the capacity of its connection (#569)
+- 🚀 FEAT: Log to FlexMeasures how the reaction rules would steer the charger (#605)
 
 ### Fixed
 

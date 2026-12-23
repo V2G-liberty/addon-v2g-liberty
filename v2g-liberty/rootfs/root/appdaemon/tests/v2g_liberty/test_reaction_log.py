@@ -1,0 +1,365 @@
+"""Tests for the reaction log: the counting of switches, writes, deviation,
+other mode and coverage from the engine's samples, the posting to
+FlexMeasures, and FMClient.post_reaction_data."""
+
+import csv
+import os
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from apps.v2g_liberty import constants as c
+from apps.v2g_liberty.fm_client import FMClient
+from apps.v2g_liberty.recourse.reaction_log import (
+    COVERAGE,
+    DEVIATION,
+    HOLD_MAX_S,
+    OTHER_MODE,
+    SWITCH,
+    WRITE,
+    ReactionLog,
+    ReactionLogSender,
+    mode_of,
+)
+
+T0 = datetime(2026, 12, 23, 17, 0, tzinfo=UTC)
+
+
+def at(seconds: float) -> datetime:
+    return T0 + timedelta(seconds=seconds)
+
+
+def feed(log: ReactionLog, samples):
+    """``samples``: (seconds, setpoint_w, plan_w)."""
+    for seconds, setpoint_w, plan_w in samples:
+        log.add_sample(at(seconds), setpoint_w, plan_w)
+
+
+class TestModeOf:
+    @pytest.mark.parametrize("power, mode", [(1500, 1), (0, 0), (-1400, -1), (0.0, 0)])
+    def test_mode(self, power, mode):
+        assert mode_of(power) == mode
+
+
+class TestSwitches:
+    def test_the_start_of_a_stretch_and_every_change_of_mode(self):
+        log = ReactionLog()
+        feed(
+            log,
+            [(0, 0, 0), (1, 0, 0), (2, 1500, 0), (3, 1500, 0), (4, 0, 0), (5, 0, 0)],
+        )
+        switches, _ = log.take_events()
+        assert switches == [(at(0), 0), (at(2), 1), (at(4), 0)]
+
+    def test_a_flicker_within_a_second_is_no_switch(self):
+        """The half-updated sum between two phases' updates lasts
+        milliseconds: only the last sample of a second counts."""
+        log = ReactionLog()
+        feed(
+            log,
+            [(0, 0, 0), (1.1, -1500, 0), (1.2, 0, 0), (2, 0, 0), (3, 0, 0)],
+        )
+        switches, _ = log.take_events()
+        assert switches == [(at(0), 0)]
+
+    def test_the_last_second_waits_for_the_next(self):
+        log = ReactionLog()
+        feed(log, [(0, 0, 0), (1, -1500, 0)])
+        switches, _ = log.take_events()
+        assert switches == [(at(0), 0)]
+
+    def test_a_gap_longer_than_the_hold_starts_a_new_stretch(self):
+        log = ReactionLog()
+        gap = HOLD_MAX_S + 1
+        feed(log, [(0, 0, 0), (1, 0, 0), (1 + gap, 0, 0), (2 + gap, 0, 0)])
+        switches, writes = log.take_events()
+        assert switches == [(at(0), 0), (at(1 + gap), 0)]
+        assert writes == [(at(0), 0.0), (at(1 + gap), 0.0)]
+
+    def test_events_are_taken_once(self):
+        log = ReactionLog()
+        feed(log, [(0, 0, 0), (1, 0, 0)])
+        assert log.take_events()[0]
+        assert log.take_events() == ([], [])
+
+
+class TestWrites:
+    def test_a_write_once_the_setpoint_moved_the_step(self):
+        log = ReactionLog()
+        feed(
+            log,
+            [
+                (0, 1500, 1500),
+                (1, 1650, 1500),  # 150 W: no write
+                (2, 1700, 1500),  # 200 W from the last write
+                (3, 1750, 1500),  # 50 W from the last write
+                (4, 1200, 1500),  # 500 W
+                (5, 1200, 1500),
+            ],
+        )
+        _, writes = log.take_events()
+        assert writes == [(at(0), 1.5), (at(2), 1.7), (at(4), 1.2)]
+
+
+class TestIntervalFigures:
+    def test_a_full_interval_away_from_the_plan(self):
+        log = ReactionLog()
+        feed(log, [(s, 1500, 0) for s in range(300)])
+        figures = log.close(at(300))
+        assert figures.coverage_pct == 100.0
+        assert figures.other_mode_pct == 100.0
+        assert figures.deviation_kwh == pytest.approx(0.125)  # 1.5 kW for 5 min
+
+    def test_following_the_plan(self):
+        log = ReactionLog()
+        feed(log, [(s, -2000, -2000) for s in range(300)])
+        figures = log.close(at(300))
+        assert figures.coverage_pct == 100.0
+        assert figures.other_mode_pct == 0.0
+        assert figures.deviation_kwh == 0.0
+
+    def test_same_mode_other_power_counts_as_deviation_only(self):
+        log = ReactionLog()
+        feed(log, [(s, 3000, 2000) for s in range(300)])
+        figures = log.close(at(300))
+        assert figures.other_mode_pct == 0.0
+        assert figures.deviation_kwh == pytest.approx(
+            1000 * 300 / 3600 / 1000, abs=1e-4
+        )
+
+    def test_a_sample_holds_for_at_most_the_hold(self):
+        """One sample, then silence: it covers HOLD_MAX_S, not the rest."""
+        log = ReactionLog()
+        feed(log, [(0, 0, 0), (1, 0, 0)])
+        figures = log.close(at(300))
+        assert figures.coverage_pct == pytest.approx(
+            round(100 * (1 + HOLD_MAX_S) / 300, 1)
+        )
+
+    def test_no_samples_no_coverage(self):
+        assert ReactionLog().close(at(300)).coverage_pct == 0.0
+
+    def test_close_starts_the_next_interval_from_zero(self):
+        log = ReactionLog()
+        feed(log, [(s, 1500, 0) for s in range(300)])
+        log.close(at(300))
+        feed(log, [(s, 0, 0) for s in range(300, 600)])
+        figures = log.close(at(600))
+        assert figures.coverage_pct == 100.0
+        assert figures.other_mode_pct == 0.0
+        assert figures.deviation_kwh == 0.0
+
+    def test_coverage_is_capped(self):
+        """Seconds read just after the boundary count for the interval
+        closed a moment later."""
+        log = ReactionLog()
+        feed(log, [(s, 0, 0) for s in range(305)])
+        assert log.close(at(300)).coverage_pct == 100.0
+
+
+# ── The sender ───────────────────────────────────────────────────────────
+
+IDS = {SWITCH: 1, WRITE: 2, DEVIATION: 3, OTHER_MODE: 4, COVERAGE: 5}
+TIMESTAMP = T0.isoformat()
+
+
+@pytest.fixture
+def sender():
+    hass = MagicMock()
+    event_bus = MagicMock()
+    s = ReactionLogSender(hass, event_bus)
+    s.fm_client_app = MagicMock()
+    s.fm_client_app.post_reaction_data = AsyncMock(return_value="ok")
+    with patch.object(c, "FM_REACTION_LOG_SENSOR_IDS", dict(IDS)):
+        yield s
+
+
+def sample(sender, seconds, setpoint_w, plan_w):
+    sender._on_sample(time=at(seconds), setpoint_w=setpoint_w, plan_w=plan_w, phase=1)
+
+
+def posted(sender):
+    """{sensor_id: kwargs} of the posts made."""
+    return {
+        call.args[0]: call.kwargs
+        for call in sender.fm_client_app.post_reaction_data.await_args_list
+    }
+
+
+class TestSender:
+    pytestmark = pytest.mark.asyncio
+
+    async def test_initialize_listens_to_samples_and_intervals(self, sender):
+        await sender.initialize()
+        events = [
+            call.args[0] for call in sender.event_bus.add_event_listener.call_args_list
+        ]
+        assert events == ["reaction_sample", "interval_concluded"]
+
+    async def test_posts_the_figures_and_the_events(self, sender):
+        for s in range(300):
+            sample(sender, s, 1500 if s >= 150 else 0, 0)
+        await sender._on_interval_concluded(timestamp=TIMESTAMP)
+        posts = posted(sender)
+        assert set(posts) == {1, 2, 3, 4, 5}
+        assert posts[3]["values"] == [pytest.approx(0.0625)]
+        assert posts[4]["values"] == [50.0]
+        assert posts[5]["values"] == [100.0]
+        assert posts[3]["start"] == TIMESTAMP and posts[3]["duration"] == "PT5M"
+        assert posts[1]["events"] == [(at(0), 0), (at(150), 1)]
+        assert posts[2]["events"] == [(at(0), 0.0), (at(150), 1.5)]
+        assert posts[1]["uom"] == "dimensionless" and posts[2]["uom"] == "kW"
+
+    async def test_no_events_no_event_posts(self, sender):
+        await sender._on_interval_concluded(timestamp=TIMESTAMP)
+        assert set(posted(sender)) == {3, 4, 5}
+        assert posted(sender)[5]["values"] == [0.0]
+
+    async def test_nothing_without_sensors(self, sender):
+        with patch.object(c, "FM_REACTION_LOG_SENSOR_IDS", {}):
+            sample(sender, 0, 0, 0)
+            sample(sender, 1, 0, 0)
+            await sender._on_interval_concluded(timestamp=TIMESTAMP)
+        sender.fm_client_app.post_reaction_data.assert_not_awaited()
+        # The events of that interval are gone, not posted later.
+        await sender._on_interval_concluded(
+            timestamp=(T0 + timedelta(minutes=5)).isoformat()
+        )
+        assert set(posted(sender)) == {3, 4, 5}
+
+    async def test_a_refusal_stops_the_log_until_the_next_start(self, sender):
+        sender.fm_client_app.post_reaction_data.return_value = "refused"
+        await sender._on_interval_concluded(timestamp=TIMESTAMP)
+        assert sender.fm_client_app.post_reaction_data.await_count == 1
+        await sender._on_interval_concluded(
+            timestamp=(T0 + timedelta(minutes=5)).isoformat()
+        )
+        assert sender.fm_client_app.post_reaction_data.await_count == 1
+
+    async def test_a_failure_is_logged_once_an_hour_and_goes_on(self, sender):
+        sender.fm_client_app.post_reaction_data.return_value = "failed"
+        sender._log = MagicMock()
+        await sender._on_interval_concluded(timestamp=TIMESTAMP)
+        await sender._on_interval_concluded(
+            timestamp=(T0 + timedelta(minutes=5)).isoformat()
+        )
+        assert sender.fm_client_app.post_reaction_data.await_count == 6
+        warnings = [
+            call
+            for call in sender._log.call_args_list
+            if call.kwargs.get("level") == "WARNING"
+        ]
+        assert len(warnings) == 1
+
+
+def read_csv(path):
+    with open(path, newline="") as file:
+        return list(csv.reader(file))
+
+
+# ── FMClient.post_reaction_data ──────────────────────────────────────────
+
+
+@pytest.fixture
+def fm():
+    hass = AsyncMock()
+    hass.log = MagicMock()
+    with patch("apps.v2g_liberty.fm_client.isodate"):
+        client = FMClient(hass, MagicMock())
+    client.client = AsyncMock()
+    client.set_fm_connection_status = AsyncMock()
+    client.emit = MagicMock()
+    return client
+
+
+class TestPostReactionData:
+    pytestmark = pytest.mark.asyncio
+
+    async def test_values_go_as_json(self, fm):
+        result = await fm.post_reaction_data(
+            3, uom="kWh", start=TIMESTAMP, duration="PT5M", values=[0.1]
+        )
+        assert result == "ok"
+        kwargs = fm.client.post_sensor_data.await_args.kwargs
+        assert kwargs["values"] == [0.1] and kwargs["unit"] == "kWh"
+        assert kwargs["await_ingestion"] is False
+
+    async def test_events_go_as_a_csv_file(self, fm):
+        rows = []
+
+        async def capture(**kwargs):
+            rows.extend(read_csv(kwargs["file_path"]))
+
+        fm.client.post_sensor_data.side_effect = capture
+        result = await fm.post_reaction_data(
+            1,
+            uom="dimensionless",
+            start=TIMESTAMP,
+            duration="PT5M",
+            events=[(at(0), 0), (at(2), 1)],
+        )
+        assert result == "ok"
+        assert rows == [
+            ["event_start", "event_value"],
+            [at(0).isoformat(), "0"],
+            [at(2).isoformat(), "1"],
+        ]
+        kwargs = fm.client.post_sensor_data.await_args.kwargs
+        assert kwargs["belief_time_measured_instantly"] is True
+        assert "unit" not in kwargs  # already in the sensor's unit
+
+    async def test_the_file_is_removed(self, fm, tmp_path):
+        paths = []
+
+        async def capture(**kwargs):
+            paths.append(kwargs["file_path"])
+
+        fm.client.post_sensor_data.side_effect = capture
+        await fm.post_reaction_data(
+            1,
+            uom="dimensionless",
+            start=TIMESTAMP,
+            duration="PT5M",
+            events=[(at(0), 0)],
+        )
+        assert paths and not os.path.exists(paths[0])
+
+    @pytest.mark.parametrize(
+        "message, result",
+        [
+            ("Request failed with status code 422", "refused"),
+            ("Request failed with status code 403", "refused"),
+            ("Request failed with status code 401", "failed"),
+            ("Request failed with status code 429", "failed"),
+            ("Request failed with status code 500", "failed"),
+            ("Request failed with status code 202", "ok"),
+            ("Cannot connect to host", "failed"),
+        ],
+    )
+    async def test_classification(self, fm, message, result):
+        fm.client.post_sensor_data.side_effect = ValueError(message)
+        assert (
+            await fm.post_reaction_data(
+                3, uom="kWh", start=TIMESTAMP, duration="PT5M", values=[0.1]
+            )
+            == result
+        )
+
+    async def test_no_warning_for_the_user(self, fm):
+        fm.client.post_sensor_data.side_effect = ValueError(
+            "Request failed with status code 403"
+        )
+        await fm.post_reaction_data(
+            3, uom="kWh", start=TIMESTAMP, duration="PT5M", values=[0.1]
+        )
+        fm.emit.assert_not_called()
+        fm.set_fm_connection_status.assert_not_awaited()
+
+    async def test_without_a_client(self, fm):
+        fm.client = None
+        assert (
+            await fm.post_reaction_data(
+                3, uom="kWh", start=TIMESTAMP, duration="PT5M", values=[0.1]
+            )
+            == "failed"
+        )

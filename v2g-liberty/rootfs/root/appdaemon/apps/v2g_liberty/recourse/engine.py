@@ -39,9 +39,9 @@ without one the plan minus the share of the deviation, held inside the band
   HEARTBEAT_S; never for the attributes alone, so a follow-the-plan night
   writes nothing. The log gets band exits only.
 - Every evaluated sample also goes out as ``reaction_sample`` on the event
-  bus, when something listens: the dev tools' recorder writes those to a
-  CSV a probe can follow live. The add-on ships no listener, so a normal
-  installation writes nothing.
+  bus, when something listens: the reaction log (reaction_log.py) counts
+  from them what it posts to FlexMeasures every five minutes, and the dev
+  tools' recorder writes them to a CSV a probe can follow live.
 - Absorbing a deviation inside the band never shows as a band exit, but it
   moves the car's state of charge away from the plan, and with one-sided
   bands in one direction only. The **drift** is the integral of (setpoint
