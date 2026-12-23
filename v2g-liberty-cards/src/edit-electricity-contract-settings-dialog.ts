@@ -23,6 +23,14 @@ import * as entityIds from './entity-ids';
 export const tagName = 'edit-electricity-contract-settings-dialog';
 const tp = partial('settings.electricity-contract');
 
+// Contracts that can only be chosen from a given moment. Until 1 January 2027
+// FlexMeasures gives Frank Energie's feed-in price the bonus on every quarter
+// of an hour, at night too, so a schedule would charge and discharge the car
+// all night for it. From then on the bonus only counts in daylight.
+const AVAILABLE_FROM: Record<string, Date> = {
+  nl_frank_energie_bonus: new Date('2027-01-01T00:00:00+01:00'),
+};
+
 @customElement(tagName)
 class EditElectricityContractSettingsDialog extends DialogBase {
   @state() private _currentPage: string;
@@ -132,12 +140,34 @@ class EditElectricityContractSettingsDialog extends DialogBase {
     const nlProviders = filterNLProviders(stateObj.attributes.options);
     const current = this._electricityContract;
     const callback = evt => (this._electricityContract = evt.target.value);
-    const isSelectionValid = stateObj.attributes.options.includes(current);
+    const availableFrom = AVAILABLE_FROM[current];
+    const isAvailable = !availableFrom || new Date() >= availableFrom;
+    const isSelectionValid =
+      stateObj.attributes.options.includes(current) && isAvailable;
 
     return html`
       <p>${header}</p>
       <p><strong>${tp('nl')}</strong></p>
-      ${renderControlSelect(current, [...nlProviders, 'nl_generic'], callback)}
+      ${renderControlSelect(
+        current,
+        [...nlProviders, 'nl_generic'],
+        callback,
+        undefined,
+        option =>
+          option === current && !isAvailable
+            ? html`<ha-alert alert-type="warning" class="under-option"
+                >${tp('available-from-1-january')}</ha-alert
+              >`
+            : nothing
+      )}
+      ${nlProviders.includes('nl_frank_energie_bonus')
+        ? html`
+            <details class="hint under-options">
+              <summary>${tp('frank-hint-summary')}</summary>
+              <p>${tp('frank-hint-body')}</p>
+            </details>
+          `
+        : nothing}
       <p><strong>${tp('au')}</strong></p>
       ${renderControlSelect(current, ['au_amber_electric'], callback)}
       <p><strong>${tp('gb')}</strong></p>
@@ -535,6 +565,19 @@ class EditElectricityContractSettingsDialog extends DialogBase {
       details.hint p {
         margin: 4px 0 0 0;
         line-height: 1.4;
+      }
+      /* The rows of the radio list have 8px padding in front of the radio
+         button, and a 20px button and a 12px gap in front of the label. The
+         hint below the list lines up with the buttons, as it belongs to the
+         whole list; the note under one option lines up with its label. */
+      details.hint.under-options {
+        margin-top: 12px;
+        margin-bottom: 40px;
+        margin-left: 8px;
+      }
+      ha-alert.under-option {
+        display: block;
+        margin: 4px 0 8px 40px;
       }
     `,
   ];

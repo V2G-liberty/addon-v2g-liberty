@@ -130,6 +130,20 @@ DEFAULT_UTILITY_CONTEXTS = {
         "emissions-sensor": 27,
         "display-name": "ANWB Energie",
     },
+    # Frank Energie twice: FlexMeasures counts the daylight bonus on feeding
+    # in, which only customers with Slim Terugleveren get.
+    "nl_frank_energie": {
+        "consumption-sensor": 437,
+        "production-sensor": 1261,
+        "emissions-sensor": 27,
+        "display-name": "Frank Energie",
+    },
+    "nl_frank_energie_bonus": {
+        "consumption-sensor": 437,
+        "production-sensor": 438,
+        "emissions-sensor": 27,
+        "display-name": "Frank Energie met Slim Terugleveren",
+    },
     "nl_greenchoice": {
         "consumption-sensor": 129,
         "production-sensor": 130,
@@ -147,6 +161,12 @@ DEFAULT_UTILITY_CONTEXTS = {
         "production-sensor": 70,
         "emissions-sensor": 27,
         "display-name": "Tibber",
+    },
+    "nl_zonneplan": {
+        "consumption-sensor": 1244,
+        "production-sensor": 1245,
+        "emissions-sensor": 27,
+        "display-name": "Zonneplan",
     },
     "no_generic": {
         "consumption-sensor": 14,
