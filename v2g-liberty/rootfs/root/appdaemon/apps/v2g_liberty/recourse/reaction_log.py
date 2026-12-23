@@ -12,7 +12,7 @@ data monitor concludes an interval:
 - **Reaction switch** (instantaneous, dimensionless): one event per change of
   mode of the setpoint, with the new mode as its value: -1 discharging, 0
   idle, 1 charging. No dwell, so any dwell can be applied afterwards. The
-  first second of every covered stretch gets an event too, so that the kind
+  first sample of every covered stretch gets an event too, so that the kind
   of every switch follows from the event before it; such a start lies right
   after a gap in coverage.
 - **Reaction write** (instantaneous, kW): one event whenever the setpoint has
@@ -26,22 +26,27 @@ data monitor concludes an interval:
   verdict: rules installed, a fresh meter, the charger's power known.
 
 The engine evaluates every phase sample, and between the updates of two
-phases the sum is briefly half-updated. So the log reads one sample per
-second, the last one of that second, as the probes did: a switch shorter than
-a second is not one. Each such sample holds until the next, for at most
-HOLD_MAX_S: the engine's stale limit, after which it follows the plan without
-evaluating samples. A longer gap ends the stretch.
+phases the sum is briefly half-updated, for milliseconds up to some tens of
+them, also across a second's boundary. So a sample counts only once it has
+stood SETTLE_S, until the next sample came; one replaced sooner is dropped.
+A counted sample holds until the next one, for at most HOLD_MAX_S: the
+engine's stale limit, after which it follows the plan without evaluating
+samples. A longer gap ends the stretch.
 
-The figures of an interval are closed when the data monitor concludes it,
-a moment after the five-minute boundary; the samples of that moment count
-for the interval just closed. Coverage is capped at 100 %.
+Every second counts for the five-minute interval it lies in, by the
+sample's time. The data monitor closes an interval a moment after its end,
+and skips one that is too short, after a restart, or that it could not
+store: the sums of a skipped interval are dropped, not added to the next.
+An interval without coverage is posted as coverage only, so that it does not
+read as following the plan.
 
 Posting is best effort: no database, no catch-up, an interval that fails is
 dropped, and failures are logged at most once an hour. If the server refuses
 a post of these sensors (a 4xx other than 401 or 429), the sender stops until
 the app next starts, so FlexMeasures can switch it off for every installation.
-The sensors are created with the other grid sensors (v2g_globals) and are not
-shown on the asset's page.
+The sensors are created after the other grid sensors, in the background and
+apart from them (v2g_globals): a refusal there leaves the grid connection as
+it is. They are not shown on the asset's page.
 """
 
 from __future__ import annotations
@@ -57,6 +62,9 @@ from .engine import REACTION_SAMPLE_EVENT, STALE_AFTER_S
 WRITE_STEP_W = 200
 # A sample holds until the next one for at most this long.
 HOLD_MAX_S = STALE_AFTER_S
+# A sample counts once it has stood this long: between the updates of two
+# phases the sum is half-updated for milliseconds up to some tens of them.
+SETTLE_S = 0.25
 FAILURE_LOG_EVERY = timedelta(hours=1)
 
 # Keys of c.FM_REACTION_LOG_SENSOR_IDS, with each sensor's name, resolution
@@ -87,47 +95,67 @@ class IntervalFigures:
     coverage_pct: float
 
 
+@dataclass
+class _Bucket:
+    """The sums of one interval, in seconds and watt-hours."""
+
+    covered_s: float = 0.0
+    deviation_wh: float = 0.0
+    other_mode_s: float = 0.0
+
+
 class ReactionLog:
     """The counting, synchronous and without I/O. See the module docstring."""
 
     def __init__(self, interval: timedelta = timedelta(minutes=5)):
-        self._interval_s = interval.total_seconds()
-        # The last sample of the second being read: (second, setpoint, plan).
+        self._interval_s = int(interval.total_seconds())
+        # The newest sample, until it has stood SETTLE_S: (time, setpoint, plan).
         self._pending: tuple[datetime, float, float] | None = None
-        # The last second read, which holds until the next.
+        # The last settled sample, which holds until the next.
         self._held: tuple[datetime, float, float] | None = None
         self._integrated_until: datetime | None = None
         self._mode: int | None = None
         self._written_w: float | None = None
         self._switches: list[tuple[datetime, int]] = []
         self._writes: list[tuple[datetime, float]] = []
-        self._deviation_wh = 0.0
-        self._other_mode_s = 0.0
-        self._covered_s = 0.0
+        # Sums per interval, by the interval's start in epoch seconds.
+        self._buckets: dict[int, _Bucket] = {}
 
     def add_sample(self, time: datetime, setpoint_w: float, plan_w: float):
-        second = time.replace(microsecond=0)
-        if self._pending is not None and second != self._pending[0]:
-            self._read(*self._pending)
-        self._pending = (second, float(setpoint_w), float(plan_w))
+        """A newer sample settles the one before it if that one stood at
+        least SETTLE_S; else it replaces it, as a half-updated sum."""
+        pending = self._pending
+        if pending is not None and (time - pending[0]).total_seconds() >= SETTLE_S:
+            self._read(*pending)
+        self._pending = (time, float(setpoint_w), float(plan_w))
 
-    def close(self, interval_end: datetime) -> IntervalFigures:
-        """The figures of the interval that ends at ``interval_end``; the
-        next interval starts from zero. A second waiting to be read is
-        complete once the interval it lies in has ended."""
-        if self._pending is not None and self._pending[0] < interval_end:
-            self._read(*self._pending)
+    def close(self, interval_start: datetime) -> IntervalFigures:
+        """The figures of the interval that starts at ``interval_start``.
+        Each second counts for the interval it lies in, also when the data
+        monitor skipped an interval or concludes this one a moment late; the
+        sums of earlier intervals that were never closed are dropped."""
+        interval_end = interval_start + timedelta(seconds=self._interval_s)
+        pending = self._pending
+        if (
+            pending is not None
+            and pending[0] + timedelta(seconds=SETTLE_S) <= interval_end
+        ):
+            # Nothing newer came, so it stood until the end of the interval.
+            self._read(*pending)
             self._pending = None
         self._integrate(interval_end)
-        figures = IntervalFigures(
-            deviation_kwh=round(self._deviation_wh / 1000, 4),
+        key = self._key(interval_start)
+        bucket = self._buckets.pop(key, _Bucket())
+        self._buckets = {k: b for k, b in self._buckets.items() if k > key}
+        return IntervalFigures(
+            deviation_kwh=round(bucket.deviation_wh / 1000, 4),
             other_mode_pct=round(
-                min(100.0, 100 * self._other_mode_s / self._interval_s), 1
+                min(100.0, 100 * bucket.other_mode_s / self._interval_s), 1
             ),
-            coverage_pct=round(min(100.0, 100 * self._covered_s / self._interval_s), 1),
+            coverage_pct=round(
+                min(100.0, 100 * bucket.covered_s / self._interval_s), 1
+            ),
         )
-        self._deviation_wh = self._other_mode_s = self._covered_s = 0.0
-        return figures
 
     def take_events(
         self,
@@ -136,6 +164,10 @@ class ReactionLog:
         switches, writes = self._switches, self._writes
         self._switches, self._writes = [], []
         return switches, writes
+
+    def _key(self, time: datetime) -> int:
+        epoch = int(time.timestamp())
+        return epoch - epoch % self._interval_s
 
     def _read(self, t: datetime, setpoint_w: float, plan_w: float):
         self._integrate(t)
@@ -151,8 +183,9 @@ class ReactionLog:
         self._held = (t, setpoint_w, plan_w)
 
     def _integrate(self, until: datetime):
-        """Count the held second from where the counting stopped up to
-        ``until``, at most HOLD_MAX_S after it was read."""
+        """Count the held sample from where the counting stopped up to
+        ``until``, at most HOLD_MAX_S after it, each part in the interval it
+        lies in."""
         if self._held is None:
             return
         held_at, setpoint_w, plan_w = self._held
@@ -160,14 +193,21 @@ class ReactionLog:
         if self._integrated_until is not None and self._integrated_until > start:
             start = self._integrated_until
         end = min(until, held_at + timedelta(seconds=HOLD_MAX_S))
-        if end <= start:
-            return
-        dt_s = (end - start).total_seconds()
-        self._covered_s += dt_s
-        self._deviation_wh += abs(setpoint_w - plan_w) * dt_s / 3600
-        if mode_of(setpoint_w) != mode_of(plan_w):
-            self._other_mode_s += dt_s
-        self._integrated_until = end
+        other_mode = mode_of(setpoint_w) != mode_of(plan_w)
+        deviation_w = abs(setpoint_w - plan_w)
+        while start < end:
+            key = self._key(start)
+            boundary = datetime.fromtimestamp(key + self._interval_s, tz=start.tzinfo)
+            part_end = min(end, boundary)
+            dt_s = (part_end - start).total_seconds()
+            bucket = self._buckets.setdefault(key, _Bucket())
+            bucket.covered_s += dt_s
+            bucket.deviation_wh += deviation_w * dt_s / 3600
+            if other_mode:
+                bucket.other_mode_s += dt_s
+            start = part_end
+        if self._integrated_until is None or end > self._integrated_until:
+            self._integrated_until = end
 
 
 class ReactionLogSender:
@@ -198,17 +238,18 @@ class ReactionLogSender:
 
     async def _on_interval_concluded(self, timestamp: str, **kwargs):
         start = datetime.fromisoformat(timestamp)
-        duration = timedelta(minutes=c.FM_EVENT_RESOLUTION_IN_MINUTES)
-        figures = self.log.close(start + duration)
+        figures = self.log.close(start)
         switches, writes = self.log.take_events()
         ids = c.FM_REACTION_LOG_SENSOR_IDS
         if self._stopped or not ids or self.fm_client_app is None:
             return
-        posts = [
-            (DEVIATION, {"values": [figures.deviation_kwh]}),
-            (OTHER_MODE, {"values": [figures.other_mode_pct]}),
-            (COVERAGE, {"values": [figures.coverage_pct]}),
-        ]
+        posts = [(COVERAGE, {"values": [figures.coverage_pct]})]
+        if figures.coverage_pct > 0:
+            # Without coverage, 0 kWh and 0 % would read as following the plan.
+            posts += [
+                (DEVIATION, {"values": [figures.deviation_kwh]}),
+                (OTHER_MODE, {"values": [figures.other_mode_pct]}),
+            ]
         if switches:
             posts.append((SWITCH, {"events": switches}))
         if writes:

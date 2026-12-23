@@ -3,6 +3,7 @@
 import asyncio
 import csv
 import json
+import logging
 import math
 import os
 import re
@@ -143,6 +144,19 @@ def reaction_opt_in_on() -> bool:
         and _test_file(TEST_REACTION_OFF_FILES) is None
     )
 
+
+class _WithoutUploadErrors(logging.Filter):
+    """flexmeasures-client logs an ERROR of its own for every failed file
+    upload and then raises. Only the reaction log uploads files, and it
+    classifies and limits its own failure messages (post_reaction_data), so
+    that line is dropped: during an outage it would come every five
+    minutes, and a server's error page can make it long."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not str(record.msg).startswith("Error uploading file")
+
+
+logging.getLogger("flexmeasures_client.client").addFilter(_WithoutUploadErrors())
 
 _STATUS_CODE = re.compile(r"status code (\d{3})")
 # The answers of a server that will not take the request as it is.
@@ -1104,7 +1118,9 @@ class FMClient(AsyncIOEventEmitter):
                     writer = csv.writer(file)
                     writer.writerow(["event_start", "event_value"])
                     for time, value in events:
-                        writer.writerow([time.isoformat(), value])
+                        writer.writerow(
+                            [time.isoformat(timespec="milliseconds"), value]
+                        )
                     path = file.name
                 try:
                     await self.client.post_sensor_data(

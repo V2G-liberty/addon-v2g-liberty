@@ -62,6 +62,18 @@ class TestSwitches:
         switches, _ = log.take_events()
         assert switches == [(at(0), 0)]
 
+    def test_a_half_updated_sum_across_a_second_boundary_is_no_switch(self):
+        """Two phases jump in opposite directions 40 ms apart, just before
+        the second's end: the sum is constant but for those 40 ms."""
+        log = ReactionLog()
+        samples = []
+        for s in range(60):
+            samples += [(s + 0.98, -1500, 0), (s + 1.02, 0, 0)]
+        feed(log, samples)
+        switches, writes = log.take_events()
+        assert switches == [(at(1.02), 0)]
+        assert writes == [(at(1.02), 0.0)]
+
     def test_the_last_second_waits_for_the_next(self):
         log = ReactionLog()
         feed(log, [(0, 0, 0), (1, -1500, 0)])
@@ -105,7 +117,7 @@ class TestIntervalFigures:
     def test_a_full_interval_away_from_the_plan(self):
         log = ReactionLog()
         feed(log, [(s, 1500, 0) for s in range(300)])
-        figures = log.close(at(300))
+        figures = log.close(at(0))
         assert figures.coverage_pct == 100.0
         assert figures.other_mode_pct == 100.0
         assert figures.deviation_kwh == pytest.approx(0.125)  # 1.5 kW for 5 min
@@ -113,7 +125,7 @@ class TestIntervalFigures:
     def test_following_the_plan(self):
         log = ReactionLog()
         feed(log, [(s, -2000, -2000) for s in range(300)])
-        figures = log.close(at(300))
+        figures = log.close(at(0))
         assert figures.coverage_pct == 100.0
         assert figures.other_mode_pct == 0.0
         assert figures.deviation_kwh == 0.0
@@ -121,7 +133,7 @@ class TestIntervalFigures:
     def test_same_mode_other_power_counts_as_deviation_only(self):
         log = ReactionLog()
         feed(log, [(s, 3000, 2000) for s in range(300)])
-        figures = log.close(at(300))
+        figures = log.close(at(0))
         assert figures.other_mode_pct == 0.0
         assert figures.deviation_kwh == pytest.approx(
             1000 * 300 / 3600 / 1000, abs=1e-4
@@ -131,7 +143,7 @@ class TestIntervalFigures:
         """One sample, then silence: it covers HOLD_MAX_S, not the rest."""
         log = ReactionLog()
         feed(log, [(0, 0, 0), (1, 0, 0)])
-        figures = log.close(at(300))
+        figures = log.close(at(0))
         assert figures.coverage_pct == pytest.approx(
             round(100 * (1 + HOLD_MAX_S) / 300, 1)
         )
@@ -142,19 +154,36 @@ class TestIntervalFigures:
     def test_close_starts_the_next_interval_from_zero(self):
         log = ReactionLog()
         feed(log, [(s, 1500, 0) for s in range(300)])
-        log.close(at(300))
+        log.close(at(0))
         feed(log, [(s, 0, 0) for s in range(300, 600)])
-        figures = log.close(at(600))
+        figures = log.close(at(300))
         assert figures.coverage_pct == 100.0
         assert figures.other_mode_pct == 0.0
         assert figures.deviation_kwh == 0.0
 
-    def test_coverage_is_capped(self):
-        """Seconds read just after the boundary count for the interval
-        closed a moment later."""
+    def test_seconds_after_the_boundary_count_for_the_next_interval(self):
+        """The data monitor closes an interval a moment after its end."""
         log = ReactionLog()
-        feed(log, [(s, 0, 0) for s in range(305)])
-        assert log.close(at(300)).coverage_pct == 100.0
+        feed(log, [(s, 1500, 0) for s in range(305)])
+        assert log.close(at(0)).deviation_kwh == pytest.approx(0.125)
+        feed(log, [(s, 1500, 0) for s in range(305, 600)])
+        assert log.close(at(300)).deviation_kwh == pytest.approx(0.125)
+
+    def test_a_skipped_interval_is_not_added_to_the_next(self):
+        """After a restart at 17:01 the data monitor skips the short first
+        interval; 17:05 must hold only its own five minutes."""
+        log = ReactionLog()
+        feed(log, [(s, 1500, 0) for s in range(60, 600)])
+        figures = log.close(at(300))
+        assert figures.deviation_kwh == pytest.approx(0.125)
+        assert figures.coverage_pct == 100.0
+        assert figures.other_mode_pct == 100.0
+
+    def test_an_interval_never_closed_is_dropped(self):
+        log = ReactionLog()
+        feed(log, [(s, 1500, 0) for s in range(600)])
+        log.close(at(300))
+        assert log.close(at(0)).coverage_pct == 0.0
 
 
 # ── The sender ───────────────────────────────────────────────────────────
@@ -210,9 +239,10 @@ class TestSender:
         assert posts[2]["events"] == [(at(0), 0.0), (at(150), 1.5)]
         assert posts[1]["uom"] == "dimensionless" and posts[2]["uom"] == "kW"
 
-    async def test_no_events_no_event_posts(self, sender):
+    async def test_without_coverage_only_coverage(self, sender):
+        """0 kWh and 0 % would read as following the plan."""
         await sender._on_interval_concluded(timestamp=TIMESTAMP)
-        assert set(posted(sender)) == {3, 4, 5}
+        assert set(posted(sender)) == {5}
         assert posted(sender)[5]["values"] == [0.0]
 
     async def test_nothing_without_sensors(self, sender):
@@ -225,7 +255,7 @@ class TestSender:
         await sender._on_interval_concluded(
             timestamp=(T0 + timedelta(minutes=5)).isoformat()
         )
-        assert set(posted(sender)) == {3, 4, 5}
+        assert set(posted(sender)) == {5}
 
     async def test_a_refusal_stops_the_log_until_the_next_start(self, sender):
         sender.fm_client_app.post_reaction_data.return_value = "refused"
@@ -243,7 +273,7 @@ class TestSender:
         await sender._on_interval_concluded(
             timestamp=(T0 + timedelta(minutes=5)).isoformat()
         )
-        assert sender.fm_client_app.post_reaction_data.await_count == 6
+        assert sender.fm_client_app.post_reaction_data.await_count == 2
         warnings = [
             call
             for call in sender._log.call_args_list
@@ -301,8 +331,8 @@ class TestPostReactionData:
         assert result == "ok"
         assert rows == [
             ["event_start", "event_value"],
-            [at(0).isoformat(), "0"],
-            [at(2).isoformat(), "1"],
+            [at(0).isoformat(timespec="milliseconds"), "0"],
+            [at(2).isoformat(timespec="milliseconds"), "1"],
         ]
         kwargs = fm.client.post_sensor_data.await_args.kwargs
         assert kwargs["belief_time_measured_instantly"] is True
@@ -362,4 +392,25 @@ class TestPostReactionData:
                 3, uom="kWh", start=TIMESTAMP, duration="PT5M", values=[0.1]
             )
             == "failed"
+        )
+
+
+class TestClientUploadErrorFilter:
+    def test_the_clients_upload_error_is_dropped(self):
+        import logging
+
+        from apps.v2g_liberty.fm_client import _WithoutUploadErrors
+
+        f = _WithoutUploadErrors()
+
+        def record(msg):
+            return logging.LogRecord(
+                "flexmeasures_client.client", logging.ERROR, "", 0, msg, None, None
+            )
+
+        assert not f.filter(record("Error uploading file /tmp/x.csv: 500"))
+        assert f.filter(record("Error parsing response: x"))
+        assert any(
+            isinstance(x, _WithoutUploadErrors)
+            for x in logging.getLogger("flexmeasures_client.client").filters
         )

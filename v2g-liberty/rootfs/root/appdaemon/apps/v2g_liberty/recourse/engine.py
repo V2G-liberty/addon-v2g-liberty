@@ -498,9 +498,9 @@ class ReactionEngine:
         return None if self._last_exit_wh is None else round(self._last_exit_wh, 1)
 
     def _emit_sample(self, now: datetime, verdict: Evaluation, phase: int):
-        """One event per evaluated meter sample, for a recorder. Only when
-        something listens: the bus warns about an event nobody hears, and a
-        normal installation has no recorder. ``time`` is when the engine
+        """One event per evaluated meter sample, for the reaction log and the
+        dev tools' recorder. Only when something listens: the bus warns about
+        an event nobody hears. ``time`` is when the engine
         evaluated the sample, milliseconds after the meter read it; the
         meter's own timestamp does not travel on the bus. ``phase`` is the
         phase whose sample this was: the other phases still hold the previous

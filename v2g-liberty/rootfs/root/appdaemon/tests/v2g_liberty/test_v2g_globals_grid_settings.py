@@ -1017,7 +1017,9 @@ class TestProvisionGridAssets:
 
         # 9 grid sensors (3 phases x consumption/production/residential)
         # + Aggregate Power + Aggregate Consumption + Aggregate Production
-        # + EMS Status + 5 reaction log sensors = 18 ensure_sensor calls
+        # + EMS Status = 13 ensure_sensor calls, then the 5 reaction log
+        # sensors in the background
+        await globals_with_fm._reaction_log_sensors_task
         assert fm_client_connected.ensure_sensor.call_count == 18
 
         # Check grid sensor IDs are set for all 3 phases
@@ -1045,7 +1047,8 @@ class TestProvisionGridAssets:
 
         # 3 grid sensors (consumption/production/residential)
         # + Aggregate Power + Aggregate Consumption/Production + EMS Status
-        # + 5 reaction log sensors = 12
+        # + 5 reaction log sensors in the background = 12
+        await globals_with_fm._reaction_log_sensors_task
         assert fm_client_connected.ensure_sensor.call_count == 12
         assert len(c.FM_GRID_CONSUMPTION_SENSOR_IDS) == 1
         assert len(c.FM_GRID_PRODUCTION_SENSOR_IDS) == 1
@@ -1060,6 +1063,7 @@ class TestProvisionGridAssets:
         c.FM_REACTION_LOG_SENSOR_IDS = {}
 
         await globals_with_fm._V2GLibertyGlobals__provision_grid_assets()
+        await globals_with_fm._reaction_log_sensors_task
 
         created = {
             call.kwargs["name"]: call.kwargs
@@ -1089,6 +1093,35 @@ class TestProvisionGridAssets:
             if "sensors_to_show" in call.args[1]
         )
         assert not set(c.FM_REACTION_LOG_SENSOR_IDS.values()) & set(shown)
+
+    @pytest.mark.asyncio
+    async def test_a_refused_reaction_log_sensor_leaves_the_grid_as_it_is(
+        self, globals_with_fm, fm_client_connected, log_mock
+    ):
+        """A refusal of a reaction log sensor is only logged: the grid
+        sensors are published, the reaction log gets no ids."""
+        c.GRID_PHASES = 1
+        c.GRID_CONSUMPTION_ENTITIES = ["sensor.l1"]
+        c.FM_REACTION_LOG_SENSOR_IDS = {}
+        c.FM_GRID_CONSUMPTION_SENSOR_IDS = {}
+
+        def ensure_sensor(**kw):
+            if kw["name"] == "Reaction write":
+                raise ValueError("Request failed with status code 422")
+            return hash(kw["name"]) % 10000
+
+        fm_client_connected.ensure_sensor.side_effect = ensure_sensor
+
+        await globals_with_fm._V2GLibertyGlobals__provision_grid_assets()
+        await globals_with_fm._reaction_log_sensors_task
+
+        assert len(c.FM_GRID_CONSUMPTION_SENSOR_IDS) == 1
+        assert c.FM_REACTION_LOG_SENSOR_IDS == {}
+        assert any(
+            call.kwargs.get("level") == "WARNING"
+            and "reaction log's sensors" in call.args[0]
+            for call in log_mock.call_args_list
+        )
 
     @pytest.mark.asyncio
     async def test_consumption_sensors_have_attribute(
