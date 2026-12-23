@@ -147,13 +147,16 @@ def reaction_opt_in_on() -> bool:
 
 class _WithoutUploadErrors(logging.Filter):
     """flexmeasures-client logs an ERROR of its own for every failed file
-    upload and then raises. Only the reaction log uploads files, and it
-    classifies and limits its own failure messages (post_reaction_data), so
-    that line is dropped: during an outage it would come every five
-    minutes, and a server's error page can make it long."""
+    upload and then raises; against an answer that is not JSON, such as a
+    proxy's error page, it logs a second one first. Only the reaction log
+    uploads files, and it classifies and limits its own failure messages
+    (post_reaction_data), so these lines are dropped: during an outage they
+    would come every five minutes, and an error page can make them long."""
+
+    _PREFIXES = ("Error uploading file", "Error parsing response")
 
     def filter(self, record: logging.LogRecord) -> bool:
-        return not str(record.msg).startswith("Error uploading file")
+        return not str(record.msg).startswith(self._PREFIXES)
 
 
 logging.getLogger("flexmeasures_client.client").addFilter(_WithoutUploadErrors())

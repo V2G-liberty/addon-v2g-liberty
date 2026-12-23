@@ -28,15 +28,19 @@ data monitor concludes an interval:
 The engine evaluates every phase sample, and between the updates of two
 phases the sum is briefly half-updated, for milliseconds up to some tens of
 them, also across a second's boundary. So a sample counts only once it has
-stood SETTLE_S, until the next sample came; one replaced sooner is dropped.
+stood SETTLE_S, until the next sample came; one replaced sooner is dropped,
+unless nothing has counted for MAX_UNSETTLED_S, as with a meter that sends
+more than four updates a second: then the newest counts all the same.
 A counted sample holds until the next one, for at most HOLD_MAX_S: the
 engine's stale limit, after which it follows the plan without evaluating
 samples. A longer gap ends the stretch.
 
 Every second counts for the five-minute interval it lies in, by the
-sample's time. The data monitor closes an interval a moment after its end,
-and skips one that is too short, after a restart, or that it could not
-store: the sums of a skipped interval are dropped, not added to the next.
+sample's time, counted in UTC: in local time the hour in which the clock
+goes back would fall twice into the same intervals. The data monitor closes
+an interval a moment after its end, and skips one that is too short, after a
+restart, or that it could not store: the sums of a skipped interval are
+dropped, not added to the next.
 An interval without coverage is posted as coverage only, so that it does not
 read as following the plan.
 
@@ -52,7 +56,7 @@ it is. They are not shown on the asset's page.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from .. import constants as c
 from ..log_wrapper import get_class_method_logger
@@ -65,6 +69,8 @@ HOLD_MAX_S = STALE_AFTER_S
 # A sample counts once it has stood this long: between the updates of two
 # phases the sum is half-updated for milliseconds up to some tens of them.
 SETTLE_S = 0.25
+# Unless nothing has counted for this long: then the newest sample counts.
+MAX_UNSETTLED_S = 2.0
 FAILURE_LOG_EVERY = timedelta(hours=1)
 
 # Keys of c.FM_REACTION_LOG_SENSOR_IDS, with each sensor's name, resolution
@@ -113,6 +119,8 @@ class ReactionLog:
         self._pending: tuple[datetime, float, float] | None = None
         # The last settled sample, which holds until the next.
         self._held: tuple[datetime, float, float] | None = None
+        # The first sample replaced unsettled since the last one counted.
+        self._unsettled_since: datetime | None = None
         self._integrated_until: datetime | None = None
         self._mode: int | None = None
         self._written_w: float | None = None
@@ -123,10 +131,19 @@ class ReactionLog:
 
     def add_sample(self, time: datetime, setpoint_w: float, plan_w: float):
         """A newer sample settles the one before it if that one stood at
-        least SETTLE_S; else it replaces it, as a half-updated sum."""
+        least SETTLE_S, or if nothing has counted for MAX_UNSETTLED_S; else
+        it replaces it, as a half-updated sum."""
+        time = time.astimezone(UTC)
         pending = self._pending
-        if pending is not None and (time - pending[0]).total_seconds() >= SETTLE_S:
-            self._read(*pending)
+        if pending is not None:
+            unsettled_since = self._unsettled_since or pending[0]
+            if (time - pending[0]).total_seconds() >= SETTLE_S or (
+                time - unsettled_since
+            ).total_seconds() >= MAX_UNSETTLED_S:
+                self._read(*pending)
+                self._unsettled_since = None
+            else:
+                self._unsettled_since = unsettled_since
         self._pending = (time, float(setpoint_w), float(plan_w))
 
     def close(self, interval_start: datetime) -> IntervalFigures:
@@ -134,6 +151,7 @@ class ReactionLog:
         Each second counts for the interval it lies in, also when the data
         monitor skipped an interval or concludes this one a moment late; the
         sums of earlier intervals that were never closed are dropped."""
+        interval_start = interval_start.astimezone(UTC)
         interval_end = interval_start + timedelta(seconds=self._interval_s)
         pending = self._pending
         if (
@@ -143,6 +161,7 @@ class ReactionLog:
             # Nothing newer came, so it stood until the end of the interval.
             self._read(*pending)
             self._pending = None
+            self._unsettled_since = None
         self._integrate(interval_end)
         key = self._key(interval_start)
         bucket = self._buckets.pop(key, _Bucket())

@@ -6,6 +6,7 @@ import csv
 import os
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from apps.v2g_liberty import constants as c
@@ -184,6 +185,48 @@ class TestIntervalFigures:
         feed(log, [(s, 1500, 0) for s in range(600)])
         log.close(at(300))
         assert log.close(at(0)).coverage_pct == 0.0
+
+    def test_a_meter_with_more_than_four_updates_a_second_counts(self):
+        """No sample stands SETTLE_S, so every MAX_UNSETTLED_S the newest
+        counts all the same."""
+        log = ReactionLog()
+        for i in range(1525):
+            log.add_sample(T0 + timedelta(milliseconds=200 * i), 1500, 0)
+        figures = log.close(at(0))
+        assert figures.coverage_pct >= 99.0
+        assert figures.deviation_kwh == pytest.approx(0.125, rel=0.01)
+        switches, _ = log.take_events()
+        assert switches == [(T0 + timedelta(milliseconds=1800), 1)]
+
+
+class TestClockChange:
+    """The engine passes local times; across a change of the clock every
+    interval must still hold its own five minutes."""
+
+    AMSTERDAM = ZoneInfo("Europe/Amsterdam")
+
+    @pytest.mark.parametrize(
+        "utc_start",
+        [
+            datetime(2026, 10, 25, 0, 0, tzinfo=UTC),  # 03:00 summer -> 02:00 winter
+            datetime(2027, 3, 28, 0, 0, tzinfo=UTC),  # 02:00 winter -> 03:00 summer
+        ],
+    )
+    def test_every_interval_holds_its_own_five_minutes(self, utc_start):
+        log = ReactionLog()
+        fed = 0
+        for k in range(24):
+            interval_start = utc_start + timedelta(minutes=5 * k)
+            while fed <= 300 * (k + 1) + 5:
+                t = (utc_start + timedelta(seconds=fed)).astimezone(self.AMSTERDAM)
+                log.add_sample(t, 1500, 0)
+                fed += 1
+            figures = log.close(interval_start.astimezone(self.AMSTERDAM))
+            assert figures.deviation_kwh == pytest.approx(0.125), interval_start
+            assert figures.coverage_pct == 100.0, interval_start
+        switches, writes = log.take_events()
+        assert len(switches) == 1
+        assert len(writes) == 1
 
 
 # ── The sender ───────────────────────────────────────────────────────────
@@ -396,7 +439,7 @@ class TestPostReactionData:
 
 
 class TestClientUploadErrorFilter:
-    def test_the_clients_upload_error_is_dropped(self):
+    def test_the_clients_upload_errors_are_dropped(self):
         import logging
 
         from apps.v2g_liberty.fm_client import _WithoutUploadErrors
@@ -409,7 +452,8 @@ class TestClientUploadErrorFilter:
             )
 
         assert not f.filter(record("Error uploading file /tmp/x.csv: 500"))
-        assert f.filter(record("Error parsing response: x"))
+        assert not f.filter(record("Error parsing response: <html>"))
+        assert f.filter(record("Request failed with status code 500"))
         assert any(
             isinstance(x, _WithoutUploadErrors)
             for x in logging.getLogger("flexmeasures_client.client").filters
