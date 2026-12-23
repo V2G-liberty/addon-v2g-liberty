@@ -2,13 +2,15 @@
 
 1. **On the contract *Other supplier* (previously *Generic*)? Check your purchase costs, VAT
    and feed-in payment.**<br>
-   With Frank Energie or Zonneplan, choose your supplier instead: it is now in the list.
    From 1 January the schedule uses them: with purchase costs of 0, taking power from the grid
    looks as cheap as feeding it in, and V2G Liberty charges and discharges the car at a loss.
    Under *Electricity contract* in V2G Liberty's settings, enter as *Purchase costs* your
    supplier's fee plus the energy tax per kWh, excluding VAT, then the VAT percentage. As
    *Feed-in payment*, enter what your supplier pays on top of the market price per kWh you feed
    in, or a negative amount if it withholds one (feed-in costs).
+   With Zonneplan, or Frank Energie with Slim Terugleveren (ticked when you signed up), choose
+   your supplier instead: it is now in the list. With Frank Energie without Slim Terugleveren,
+   stay on *Other supplier* and enter Frank's fee as a negative feed-in payment.
 2. **Restart Home Assistant once**<br>
    Only then does Home Assistant see the new entities; restarting the app alone is not enough.
 3. **Set up your grid connection.**<br>
@@ -31,7 +33,7 @@
 - 🚀 FEAT: Schedules plan around house and solar forecasts where feed-in pays less (#566, #581)
 - 🚀 FEAT: Schedules keep the whole home within the capacity of its connection (#569)
 - 🚀 FEAT: Log to FlexMeasures how the reaction rules would steer the charger (#605)
-- 🚀 FEAT: Frank Energie (with or without feed-in bonus) and Zonneplan as suppliers (#606)
+- 🚀 FEAT: Frank Energie (with or without feed-in bonus) and Zonneplan as suppliers (#606, #607)
 
 ### Fixed
 
