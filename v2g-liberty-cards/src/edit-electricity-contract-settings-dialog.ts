@@ -153,12 +153,22 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         [...nlProviders, 'nl_generic'],
         callback,
         undefined,
-        option =>
-          option === current && !isAvailable
-            ? html`<ha-alert alert-type="warning" class="under-option"
-                >${tp('available-from-1-january')}</ha-alert
-              >`
-            : nothing
+        option => {
+          if (option !== current) return nothing;
+          if (!isAvailable) {
+            return html`<ha-alert alert-type="warning" class="under-option"
+              >${tp('available-from-1-january')}</ha-alert
+            >`;
+          }
+          // Customers who did not tick Slim Terugleveren pay a fee per kWh fed
+          // in; the price FlexMeasures gives for Frank Energie does not.
+          if (option === 'nl_frank_energie') {
+            return html`<ha-alert alert-type="info" class="under-option"
+              >${tp('frank-no-slim-terugleveren')}</ha-alert
+            >`;
+          }
+          return nothing;
+        }
       )}
       ${nlProviders.includes('nl_frank_energie_bonus')
         ? html`
