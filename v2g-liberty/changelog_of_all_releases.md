@@ -12,6 +12,7 @@ That file also contains possible changes that the next release might include.
 - 🚀 FEAT: Schedules plan around house and solar forecasts where feed-in pays less (#566, #581)
 - 🚀 FEAT: Schedules keep the whole home within the capacity of its connection (#569)
 - 🚀 FEAT: Log to FlexMeasures how the reaction rules would steer the charger (#605)
+- 🚀 FEAT: Frank Energie (with or without feed-in bonus) and Zonneplan as suppliers (#606)
 
 ### Fixed
 

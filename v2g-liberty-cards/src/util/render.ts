@@ -282,13 +282,15 @@ export function renderRadioIndicator(isChecked: boolean): TemplateResult {
 // A plain, left-aligned radio list (no segmented background). Each option is a
 // clickable row with a radio indicator in front. The click synthesises the same
 // {target:{value}} shape the old radio @change handler gave, so callers are
-// unchanged.
+// unchanged. renderAfter, if given, puts something right under an option,
+// such as a note on the chosen one.
 export function renderControlSelect(
   currentValue: string,
   options: string[],
   changedCallback,
   labelFor: (option: string) => string | TemplateResult = option =>
-    to(option) || option
+    to(option) || option,
+  renderAfter?: (option: string) => unknown
 ): TemplateResult {
   return html`
     <div role="radiogroup">
@@ -317,6 +319,7 @@ export function renderControlSelect(
             ${renderRadioIndicator(isChecked)}
             <span style="flex:1;">${labelFor(option)}</span>
           </div>
+          ${renderAfter ? renderAfter(option) : ''}
         `;
       })}
     </div>

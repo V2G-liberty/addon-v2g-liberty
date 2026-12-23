@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 import yaml
+from apps.v2g_liberty import constants as c
 from apps.v2g_liberty.v2g_globals import V2GLibertyGlobals
 
 _PACKAGE = (
@@ -99,6 +100,21 @@ def test_limits_match_the_home_assistant_package():
         assert (setting["min"], setting["max"]) == (helper["min"], helper["max"]), (
             setting["entity_name"]
         )
+
+
+def test_every_dutch_supplier_in_the_list_has_price_sensors():
+    """A supplier the dialog offers needs a price context, and a context
+    needs an option in the list; otherwise a choice silently falls back to
+    the generic contract's bare price, or a supplier can never be chosen."""
+    with open(_PACKAGE, encoding="utf-8") as f:
+        options = yaml.safe_load(f)["input_select"]["electricity_provider"]["options"]
+
+    suppliers = {o for o in options if o.startswith("nl_") and o != "nl_generic"}
+    contexts = {k for k in c.DEFAULT_UTILITY_CONTEXTS if k.startswith("nl_")}
+    assert suppliers == contexts - {"nl_generic"}
+    for supplier in suppliers:
+        context = c.DEFAULT_UTILITY_CONTEXTS[supplier]
+        assert context["consumption-sensor"] and context["production-sensor"]
 
 
 @pytest.mark.asyncio
