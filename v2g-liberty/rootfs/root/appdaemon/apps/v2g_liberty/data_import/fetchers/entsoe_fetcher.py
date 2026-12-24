@@ -25,9 +25,11 @@ class EntsoeFetcher(BaseFetcher):
     so no caching is needed.
     """
 
-    # ENTSOE sensor and source IDs in FlexMeasures
+    # ENTSOE sensor ID in FlexMeasures, and the type of source that records published prices on it.
+    # Not a source ID: that changes when the import in FlexMeasures is updated.
+    # The sensor also holds price forecasts, from sources of type "forecaster".
     ENTSOE_SENSOR_ID: int = 14
-    ENTSOE_SOURCE_ID: int = 37
+    ENTSOE_SOURCE_TYPE: str = "market"
 
     def __init__(
         self,
@@ -71,7 +73,7 @@ class EntsoeFetcher(BaseFetcher):
                 duration=str_duration,
                 resolution=resolution,
                 uom=f"c{c.CURRENCY}/kWh",
-                source=self.ENTSOE_SOURCE_ID,
+                source_type=self.ENTSOE_SOURCE_TYPE,
             )
 
             if entsoe_data is None or "values" not in entsoe_data:
