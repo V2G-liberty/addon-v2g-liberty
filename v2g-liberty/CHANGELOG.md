@@ -57,6 +57,7 @@
 
 - ⬆️ Bump card-mod to 3.4.6, and version its URL so browsers load the update (#573)
 - ⬆️ Bump flexmeasures-client to 0.11.0 (#577)
+- 🛠️ REFACTOR: Find tomorrow's prices by source type, not source ID (#608)
 
 ## Complete changelog of all releases
 

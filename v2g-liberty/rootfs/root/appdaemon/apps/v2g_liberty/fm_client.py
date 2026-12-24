@@ -937,6 +937,7 @@ class FMClient(AsyncIOEventEmitter):
         uom: str,
         resolution: str | timedelta,
         source: int = None,
+        source_type: str = None,
     ) -> dict:
         """
         :param sensor_id: fm sensor id
@@ -944,6 +945,8 @@ class FMClient(AsyncIOEventEmitter):
         :param duration:
         :param uom: unit of measurement
         :param resolution:
+        :param source: only data from the source with this ID
+        :param source_type: only data from sources of this type, e.g. "market"
         :return: sensor data as dictionary, for example:
                 {
                     'values': [2.15, 3, 2],
@@ -970,6 +973,8 @@ class FMClient(AsyncIOEventEmitter):
         }
         if source is not None:
             kwargs["source"] = source
+        if source_type is not None:
+            kwargs["source-type"] = source_type
 
         try:
             res = await self.client.get_sensor_data(**kwargs)
