@@ -151,7 +151,7 @@ class _WithoutUploadErrors(logging.Filter):
     proxy's error page, it logs a second one first. Only the reaction log
     uploads files, and it classifies and limits its own failure messages
     (post_reaction_data), so these lines are dropped: during an outage they
-    would come every five minutes, and an error page can make them long."""
+    would come every hour, and an error page can make them long."""
 
     _PREFIXES = ("Error uploading file", "Error parsing response")
 
@@ -1099,13 +1099,14 @@ class FMClient(AsyncIOEventEmitter):
         self,
         sensor_id: int,
         uom: str,
-        start: str,
-        duration: str,
+        start: str | None = None,
+        duration: str | None = None,
         values: list[float] | None = None,
         events: list[tuple[datetime, float]] | None = None,
     ) -> str:
-        """Post the reaction log's data (recourse/reaction_log.py): either one
-        interval's ``values``, or ``events`` with their own timestamps.
+        """Post the reaction log's data (recourse/reaction_log.py): either the
+        ``values`` of a run of intervals, from ``start`` over ``duration``,
+        or ``events`` with their own timestamps.
 
         The JSON post spreads its values evenly over the duration, so events
         go as a CSV file, already in the sensor's unit, with the time each
@@ -1114,8 +1115,8 @@ class FMClient(AsyncIOEventEmitter):
         not mark the connection as down.
 
         Returns "ok", "refused" (a 4xx other than 401 or 429: the server will
-        not take these data) or "failed" (anything else; worth another go
-        next interval)."""
+        not take these data) or "failed" (anything else; worth another
+        try)."""
         if self.client is None:
             return "failed"
         try:
