@@ -31,12 +31,12 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: A typed decimal point could vanish, and cards missed saves after a view switch (#598)
 - 🪲 BUG: After a restart while charging, the fuse guard briefly held the charger too low (#601)
 - 🪲 BUG: After a restart, charge history missed the charger's power and state for a while (#602)
-- 🪲 BUG: Tomorrow's prices were missed when FlexMeasures recorded them under a new source (#608)
 
 ### Changed
 
 - ⬆️ Bump card-mod to 3.4.6, and version its URL so browsers load the update (#573)
 - ⬆️ Bump flexmeasures-client to 0.11.0 (#577)
+- 🛠️ REFACTOR: Find tomorrow's prices by source type, not source ID (#608)
 
 ## 0.9.1 2026-12-17
 
