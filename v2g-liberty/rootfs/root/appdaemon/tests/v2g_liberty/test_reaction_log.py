@@ -2,6 +2,7 @@
 other mode and coverage from the engine's samples, the posting to
 FlexMeasures, and FMClient.post_reaction_data."""
 
+import asyncio
 import csv
 import os
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,8 @@ from apps.v2g_liberty.recourse.reaction_log import (
     DEVIATION,
     HOLD_MAX_S,
     OTHER_MODE,
+    POST_DELAY_S,
+    RETRY_AFTER_S,
     SWITCH,
     WRITE,
     ReactionLog,
@@ -236,7 +239,16 @@ TIMESTAMP = T0.isoformat()
 
 
 @pytest.fixture
-def sender():
+def sleep():
+    """asyncio.sleep in the reaction log, returning at once."""
+    with patch(
+        "apps.v2g_liberty.recourse.reaction_log.asyncio.sleep", new=AsyncMock()
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture
+def sender(sleep):
     hass = MagicMock()
     event_bus = MagicMock()
     s = ReactionLogSender(hass, event_bus)
@@ -272,9 +284,11 @@ def stamp(minutes: int) -> str:
 
 
 async def conclude(sender, minutes):
-    """Conclude the intervals that start ``minutes`` after T0."""
+    """Conclude the intervals that start ``minutes`` after T0, and let the
+    posting of each hour finish."""
     for m in minutes:
         await sender._on_interval_concluded(timestamp=stamp(m))
+        await asyncio.gather(*list(sender._post_tasks))
 
 
 HOUR = range(0, 60, 5)
@@ -374,6 +388,7 @@ class TestSender:
             await sender._on_interval_concluded(
                 timestamp=(T0 + timedelta(minutes=m)).astimezone(amsterdam).isoformat()
             )
+            await asyncio.gather(*list(sender._post_tasks))
         [post] = posts_to(sender, 5)
         assert post["start"] == "2026-12-23T18:00:00+01:00"
 
@@ -394,11 +409,73 @@ class TestSender:
         await conclude(sender, range(60, 120, 5))
         assert sender.fm_client_app.post_reaction_data.await_count == 1
 
+    async def test_the_hour_waits_a_delay_drawn_per_start(self, sender, sleep):
+        low, high = POST_DELAY_S
+        assert low <= sender._post_delay_s <= high
+        await conclude(sender, HOUR)
+        sleep.assert_awaited_once_with(sender._post_delay_s)
+        delays = {
+            ReactionLogSender(MagicMock(), MagicMock())._post_delay_s for _ in range(2)
+        }
+        assert len(delays) == 2
+
+    async def test_concluding_does_not_wait_for_the_posting(self, sender):
+        """An interval concluded while the hour is still being posted, as
+        with a slow server, takes its own place."""
+        gate = asyncio.Event()
+
+        async def slow(*args, **kwargs):
+            await gate.wait()
+            return "ok"
+
+        sender.fm_client_app.post_reaction_data.side_effect = slow
+        for m in range(0, 55, 5):
+            await sender._on_interval_concluded(timestamp=stamp(m))
+        await sender._on_interval_concluded(timestamp=stamp(60))  # 55 skipped
+        await asyncio.sleep(0)  # the hour's post starts and waits
+        await sender._on_interval_concluded(timestamp=stamp(65))
+        assert [start for _, start, _ in sender._unposted] == [
+            T0 + timedelta(minutes=60),
+            T0 + timedelta(minutes=65),
+        ]
+        gate.set()
+        await asyncio.gather(*list(sender._post_tasks))
+
+    async def test_a_failed_post_is_tried_once_more_later(self, sender, sleep):
+        post = sender.fm_client_app.post_reaction_data
+        post.side_effect = ["failed", "ok"]
+        sender._log = MagicMock()
+        await conclude(sender, HOUR)
+        first, second = post.await_args_list
+        assert first == second
+        assert [call.args[0] for call in sleep.await_args_list] == [
+            sender._post_delay_s,
+            RETRY_AFTER_S,
+        ]
+        assert not [
+            call for call in sender._log.call_args_list if call.kwargs.get("level")
+        ]
+
+    async def test_only_the_failed_posts_are_tried_again(self, sender):
+        for s in range(3600):
+            sample(sender, s, 0, 0)
+        post = sender.fm_client_app.post_reaction_data
+        post.side_effect = ["ok", "failed", "ok", "ok", "ok", "ok"]
+        await conclude(sender, HOUR)
+        assert [call.args[0] for call in post.await_args_list] == [5, 3, 4, 1, 2, 3]
+
+    async def test_a_refusal_on_the_second_try_stops_the_log(self, sender):
+        post = sender.fm_client_app.post_reaction_data
+        post.side_effect = ["failed", "refused"]
+        await conclude(sender, range(0, 120, 5))
+        assert post.await_count == 2
+
     async def test_a_failure_is_logged_once_an_hour_and_goes_on(self, sender):
         sender.fm_client_app.post_reaction_data.return_value = "failed"
         sender._log = MagicMock()
         await conclude(sender, range(0, 120, 5))
-        assert sender.fm_client_app.post_reaction_data.await_count == 2
+        # Each hour's post, and once more.
+        assert sender.fm_client_app.post_reaction_data.await_count == 4
         warnings = [
             call
             for call in sender._log.call_args_list
@@ -449,8 +526,6 @@ class TestPostReactionData:
         result = await fm.post_reaction_data(
             1,
             uom="dimensionless",
-            start=TIMESTAMP,
-            duration="PT5M",
             events=[(at(0), 0), (at(2), 1)],
         )
         assert result == "ok"
@@ -473,8 +548,6 @@ class TestPostReactionData:
         await fm.post_reaction_data(
             1,
             uom="dimensionless",
-            start=TIMESTAMP,
-            duration="PT5M",
             events=[(at(0), 0)],
         )
         assert paths and not os.path.exists(paths[0])
