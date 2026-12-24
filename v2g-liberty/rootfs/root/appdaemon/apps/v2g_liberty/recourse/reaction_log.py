@@ -5,9 +5,9 @@ sample and writes nothing to the charger. Before live mode can follow those
 setpoints, we need to know how often the charger would switch between
 charging, idle and discharging, how often it would get a new setpoint, and
 how far it would move from the plan, across many households. This module
-counts that from the engine's ``reaction_sample`` events and posts it to five
-sensors on the installation's Mains Connection, every five minutes, when the
-data monitor concludes an interval:
+counts that from the engine's ``reaction_sample`` events, per five-minute
+interval as the data monitor concludes them, and posts it to five sensors on
+the installation's Mains Connection once an hour:
 
 - **Reaction switch** (instantaneous, dimensionless): one event per change of
   mode of the setpoint, with the new mode as its value: -1 discharging, 0
@@ -44,8 +44,18 @@ dropped, not added to the next.
 An interval without coverage is posted as coverage only, so that it does not
 read as following the plan.
 
-Posting is best effort: no database, no catch-up, an interval that fails is
-dropped, and failures are logged at most once an hour. If the server refuses
+Once an hour, when the interval that ends on the whole hour is concluded (or
+the first interval of a later hour, if that one was skipped), the hour's
+figures go as one JSON post per sensor, a post per unbroken run of intervals,
+and the hour's events as one CSV file per sensor. FlexMeasures asked for
+this: every post becomes a job on its ingestion queue, and nobody needs these
+figures within the hour. The event times keep their milliseconds: rounded to
+whole seconds, two events in one second would get the same time, and the
+server refuses the whole file for that.
+
+Posting is best effort: no database, no catch-up, an hour that fails is
+dropped, as are the figures not yet posted when the app stops, and failures
+are logged at most once an hour. If the server refuses
 a post of these sensors (a 4xx other than 401 or 429), the sender stops until
 the app next starts, so FlexMeasures can switch it off for every installation.
 The sensors are created after the other grid sensors, in the background and
@@ -72,6 +82,8 @@ SETTLE_S = 0.25
 # Unless nothing has counted for this long: then the newest sample counts.
 MAX_UNSETTLED_S = 2.0
 FAILURE_LOG_EVERY = timedelta(hours=1)
+# The figures and events go to FlexMeasures once per this period.
+POST_EVERY_S = 3600
 
 # Keys of c.FM_REACTION_LOG_SENSOR_IDS, with each sensor's name, resolution
 # and unit in FlexMeasures.
@@ -229,9 +241,30 @@ class ReactionLog:
             self._integrated_until = end
 
 
+def _hour_of(time: datetime) -> int:
+    """The hour ``time`` lies in, in epoch seconds."""
+    epoch = int(time.timestamp())
+    return epoch - epoch % POST_EVERY_S
+
+
+def _runs(
+    intervals: list[tuple[str, datetime, IntervalFigures]],
+) -> list[list[tuple[str, datetime, IntervalFigures]]]:
+    """``intervals`` split where one does not follow on the one before."""
+    interval = timedelta(minutes=c.FM_EVENT_RESOLUTION_IN_MINUTES)
+    runs: list[list[tuple[str, datetime, IntervalFigures]]] = []
+    for item in intervals:
+        if runs and item[1] == runs[-1][-1][1] + interval:
+            runs[-1].append(item)
+        else:
+            runs.append([item])
+    return runs
+
+
 class ReactionLogSender:
-    """Feeds the log from the engine's samples and posts its figures when the
-    data monitor concludes an interval. See the module docstring."""
+    """Feeds the log from the engine's samples, closes an interval when the
+    data monitor concludes it, and posts the figures and events once an
+    hour. See the module docstring."""
 
     fm_client_app = None
 
@@ -240,8 +273,12 @@ class ReactionLogSender:
         self.event_bus = event_bus
         self.log = ReactionLog(timedelta(minutes=c.FM_EVENT_RESOLUTION_IN_MINUTES))
         self._log = get_class_method_logger(module_name="reaction_log")
+        self._interval = timedelta(minutes=c.FM_EVENT_RESOLUTION_IN_MINUTES)
         self._stopped = False
         self._last_failure_logged: datetime | None = None
+        # The concluded intervals not yet posted, all of one hour: the data
+        # monitor's timestamp, its start and its figures.
+        self._unposted: list[tuple[str, datetime, IntervalFigures]] = []
 
     async def initialize(self):
         # Before the engine sees its first sample, which comes after the
@@ -258,31 +295,49 @@ class ReactionLogSender:
     async def _on_interval_concluded(self, timestamp: str, **kwargs):
         start = datetime.fromisoformat(timestamp)
         figures = self.log.close(start)
+        if self._unposted and _hour_of(self._unposted[0][1]) != _hour_of(start):
+            # The interval that ends the earlier hour was skipped.
+            await self._post_the_hour()
+        self._unposted.append((timestamp, start, figures))
+        end = start + self._interval
+        if int(end.timestamp()) % POST_EVERY_S == 0:
+            await self._post_the_hour()
+
+    async def _post_the_hour(self):
+        intervals, self._unposted = self._unposted, []
         switches, writes = self.log.take_events()
         ids = c.FM_REACTION_LOG_SENSOR_IDS
         if self._stopped or not ids or self.fm_client_app is None:
             return
-        posts = [(COVERAGE, {"values": [figures.coverage_pct]})]
-        if figures.coverage_pct > 0:
-            # Without coverage, 0 kWh and 0 % would read as following the plan.
-            posts += [
-                (DEVIATION, {"values": [figures.deviation_kwh]}),
-                (OTHER_MODE, {"values": [figures.other_mode_pct]}),
-            ]
+        minutes = c.FM_EVENT_RESOLUTION_IN_MINUTES
+
+        def post(key: str, run: list, figure: str) -> tuple[str, dict]:
+            return key, {
+                "start": run[0][0],
+                "duration": f"PT{len(run) * minutes}M",
+                "values": [getattr(f, figure) for _, _, f in run],
+            }
+
+        posts = [post(COVERAGE, run, "coverage_pct") for run in _runs(intervals)]
+        # Without coverage, 0 kWh and 0 % would read as following the plan.
+        covered = [item for item in intervals if item[2].coverage_pct > 0]
+        for run in _runs(covered):
+            posts.append(post(DEVIATION, run, "deviation_kwh"))
+            posts.append(post(OTHER_MODE, run, "other_mode_pct"))
+        hour = {
+            "start": intervals[0][0],
+            "duration": f"PT{len(intervals) * minutes}M",
+        }
         if switches:
-            posts.append((SWITCH, {"events": switches}))
+            posts.append((SWITCH, {**hour, "events": switches}))
         if writes:
-            posts.append((WRITE, {"events": writes}))
+            posts.append((WRITE, {**hour, "events": writes}))
         for key, data in posts:
             sensor_id = ids.get(key)
             if not sensor_id:
                 continue
             result = await self.fm_client_app.post_reaction_data(
-                sensor_id,
-                uom=SENSORS[key][2],
-                start=timestamp,
-                duration=f"PT{c.FM_EVENT_RESOLUTION_IN_MINUTES}M",
-                **data,
+                sensor_id, uom=SENSORS[key][2], **data
             )
             if self._stopped:
                 return
@@ -306,7 +361,7 @@ class ReactionLogSender:
             return
         self._last_failure_logged = now
         self._log(
-            f"Could not send the {name} data to FlexMeasures; that interval is "
+            f"Could not send the {name} data to FlexMeasures; that hour is "
             "dropped. Logged at most once an hour.",
             level="WARNING",
         )

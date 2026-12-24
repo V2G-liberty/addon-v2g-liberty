@@ -251,11 +251,33 @@ def sample(sender, seconds, setpoint_w, plan_w):
 
 
 def posted(sender):
-    """{sensor_id: kwargs} of the posts made."""
+    """{sensor_id: kwargs} of the posts made; the last one per sensor."""
     return {
         call.args[0]: call.kwargs
         for call in sender.fm_client_app.post_reaction_data.await_args_list
     }
+
+
+def posts_to(sender, sensor_id):
+    """The kwargs of every post made to ``sensor_id``, in order."""
+    return [
+        call.kwargs
+        for call in sender.fm_client_app.post_reaction_data.await_args_list
+        if call.args[0] == sensor_id
+    ]
+
+
+def stamp(minutes: int) -> str:
+    return (T0 + timedelta(minutes=minutes)).isoformat()
+
+
+async def conclude(sender, minutes):
+    """Conclude the intervals that start ``minutes`` after T0."""
+    for m in minutes:
+        await sender._on_interval_concluded(timestamp=stamp(m))
+
+
+HOUR = range(0, 60, 5)
 
 
 class TestSender:
@@ -268,54 +290,114 @@ class TestSender:
         ]
         assert events == ["reaction_sample", "interval_concluded"]
 
-    async def test_posts_the_figures_and_the_events(self, sender):
-        for s in range(300):
-            sample(sender, s, 1500 if s >= 150 else 0, 0)
-        await sender._on_interval_concluded(timestamp=TIMESTAMP)
+    async def test_nothing_is_posted_within_the_hour(self, sender):
+        for s in range(600):
+            sample(sender, s, 1500, 0)
+        await conclude(sender, range(0, 55, 5))
+        sender.fm_client_app.post_reaction_data.assert_not_awaited()
+
+    async def test_the_hour_is_posted_once_its_last_interval_is_concluded(self, sender):
+        for s in range(3600):
+            sample(sender, s, 1500 if 150 <= s < 300 else 0, 0)
+        await conclude(sender, HOUR)
         posts = posted(sender)
         assert set(posts) == {1, 2, 3, 4, 5}
-        assert posts[3]["values"] == [pytest.approx(0.0625)]
-        assert posts[4]["values"] == [50.0]
-        assert posts[5]["values"] == [100.0]
-        assert posts[3]["start"] == TIMESTAMP and posts[3]["duration"] == "PT5M"
-        assert posts[1]["events"] == [(at(0), 0), (at(150), 1)]
-        assert posts[2]["events"] == [(at(0), 0.0), (at(150), 1.5)]
+        assert sender.fm_client_app.post_reaction_data.await_count == 5
+        for sensor_id in (3, 4, 5):
+            assert posts[sensor_id]["start"] == TIMESTAMP
+            assert posts[sensor_id]["duration"] == "PT60M"
+        assert posts[3]["values"] == [pytest.approx(0.0625)] + [0.0] * 11
+        assert posts[4]["values"] == [50.0] + [0.0] * 11
+        assert posts[5]["values"] == [100.0] * 12
+        assert posts[1]["events"] == [(at(0), 0), (at(150), 1), (at(300), 0)]
+        assert posts[2]["events"] == [(at(0), 0.0), (at(150), 1.5), (at(300), 0.0)]
         assert posts[1]["uom"] == "dimensionless" and posts[2]["uom"] == "kW"
+
+    async def test_the_next_hour_starts_empty(self, sender):
+        for s in range(3600):
+            sample(sender, s, 0, 0)
+        await conclude(sender, HOUR)
+        sender.fm_client_app.post_reaction_data.reset_mock()
+        await conclude(sender, range(60, 120, 5))
+        posts = posted(sender)
+        # No events: those of the first hour went with it. The last sample
+        # holds a little into the next hour, then nothing is covered.
+        assert set(posts) == {3, 4, 5}
+        assert posts[5]["start"] == stamp(60)
+        assert posts[5]["values"][0] > 0
+        assert posts[5]["values"][1:] == [0.0] * 11
 
     async def test_without_coverage_only_coverage(self, sender):
         """0 kWh and 0 % would read as following the plan."""
-        await sender._on_interval_concluded(timestamp=TIMESTAMP)
+        await conclude(sender, HOUR)
         assert set(posted(sender)) == {5}
-        assert posted(sender)[5]["values"] == [0.0]
+        assert posted(sender)[5]["values"] == [0.0] * 12
+
+    async def test_deviation_and_other_mode_only_for_the_covered_intervals(
+        self, sender
+    ):
+        for s in range(1800, 3600):
+            sample(sender, s, 1500, 0)
+        await conclude(sender, HOUR)
+        for sensor_id in (3, 4):
+            [post] = posts_to(sender, sensor_id)
+            assert post["start"] == stamp(30)
+            assert post["duration"] == "PT30M"
+            assert len(post["values"]) == 6
+        assert posted(sender)[5]["values"] == [0.0] * 6 + [100.0] * 6
+
+    async def test_a_skipped_interval_splits_the_post(self, sender):
+        await conclude(sender, [m for m in HOUR if m != 20])
+        first, second = posts_to(sender, 5)
+        assert (first["start"], first["duration"]) == (stamp(0), "PT20M")
+        assert len(first["values"]) == 4
+        assert (second["start"], second["duration"]) == (stamp(25), "PT35M")
+        assert len(second["values"]) == 7
+
+    async def test_an_hour_whose_last_interval_was_skipped_goes_with_the_next(
+        self, sender
+    ):
+        await conclude(sender, range(0, 55, 5))
+        sender.fm_client_app.post_reaction_data.assert_not_awaited()
+        await conclude(sender, [60])
+        [post] = posts_to(sender, 5)
+        assert post["start"] == stamp(0) and len(post["values"]) == 11
+        # The interval at 60 waits for the end of its own hour.
+        sender.fm_client_app.post_reaction_data.reset_mock()
+        await conclude(sender, range(65, 120, 5))
+        [post] = posts_to(sender, 5)
+        assert post["start"] == stamp(60) and len(post["values"]) == 12
+
+    async def test_local_timestamps_post_on_the_whole_hour(self, sender):
+        amsterdam = ZoneInfo("Europe/Amsterdam")
+        for m in HOUR:
+            await sender._on_interval_concluded(
+                timestamp=(T0 + timedelta(minutes=m)).astimezone(amsterdam).isoformat()
+            )
+        [post] = posts_to(sender, 5)
+        assert post["start"] == "2026-12-23T18:00:00+01:00"
 
     async def test_nothing_without_sensors(self, sender):
         with patch.object(c, "FM_REACTION_LOG_SENSOR_IDS", {}):
             sample(sender, 0, 0, 0)
             sample(sender, 1, 0, 0)
-            await sender._on_interval_concluded(timestamp=TIMESTAMP)
+            await conclude(sender, HOUR)
         sender.fm_client_app.post_reaction_data.assert_not_awaited()
-        # The events of that interval are gone, not posted later.
-        await sender._on_interval_concluded(
-            timestamp=(T0 + timedelta(minutes=5)).isoformat()
-        )
+        # The events of that hour are gone, not posted later.
+        await conclude(sender, range(60, 120, 5))
         assert set(posted(sender)) == {5}
 
     async def test_a_refusal_stops_the_log_until_the_next_start(self, sender):
         sender.fm_client_app.post_reaction_data.return_value = "refused"
-        await sender._on_interval_concluded(timestamp=TIMESTAMP)
+        await conclude(sender, HOUR)
         assert sender.fm_client_app.post_reaction_data.await_count == 1
-        await sender._on_interval_concluded(
-            timestamp=(T0 + timedelta(minutes=5)).isoformat()
-        )
+        await conclude(sender, range(60, 120, 5))
         assert sender.fm_client_app.post_reaction_data.await_count == 1
 
     async def test_a_failure_is_logged_once_an_hour_and_goes_on(self, sender):
         sender.fm_client_app.post_reaction_data.return_value = "failed"
         sender._log = MagicMock()
-        await sender._on_interval_concluded(timestamp=TIMESTAMP)
-        await sender._on_interval_concluded(
-            timestamp=(T0 + timedelta(minutes=5)).isoformat()
-        )
+        await conclude(sender, range(0, 120, 5))
         assert sender.fm_client_app.post_reaction_data.await_count == 2
         warnings = [
             call

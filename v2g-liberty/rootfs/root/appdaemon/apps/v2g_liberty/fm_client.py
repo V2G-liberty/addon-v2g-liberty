@@ -151,7 +151,7 @@ class _WithoutUploadErrors(logging.Filter):
     proxy's error page, it logs a second one first. Only the reaction log
     uploads files, and it classifies and limits its own failure messages
     (post_reaction_data), so these lines are dropped: during an outage they
-    would come every five minutes, and an error page can make them long."""
+    would come every hour, and an error page can make them long."""
 
     _PREFIXES = ("Error uploading file", "Error parsing response")
 
@@ -1115,7 +1115,7 @@ class FMClient(AsyncIOEventEmitter):
 
         Returns "ok", "refused" (a 4xx other than 401 or 429: the server will
         not take these data) or "failed" (anything else; worth another go
-        next interval)."""
+        next hour)."""
         if self.client is None:
             return "failed"
         try:
