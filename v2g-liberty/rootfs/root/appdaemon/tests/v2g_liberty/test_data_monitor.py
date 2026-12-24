@@ -8,6 +8,7 @@ Tests cover:
 - _write_interval_to_db: correct row written to DB
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,6 +18,7 @@ from appdaemon.plugins.hass.hassapi import Hass
 from apps.v2g_liberty import constants as c
 from apps.v2g_liberty.data_monitor import DataMonitor
 from apps.v2g_liberty.event_bus import EventBus
+from apps.v2g_liberty.grid_connection.power_tracker import PowerTracker
 
 # pylint: disable=C0116,W0621
 # Pylint disabled for:
@@ -39,6 +41,9 @@ def _set_constants():
     c.CHARGER_CONNECTED_TO_PHASE = None
     c.METER_CONSUMPTION_REGISTERS = []
     c.METER_PRODUCTION_REGISTERS = []
+    # No home location: the sun's elevation comes from sun.sun.
+    c.HA_LATITUDE = None
+    c.HA_LONGITUDE = None
 
 
 @pytest.fixture
@@ -795,20 +800,28 @@ class TestGridConsumptionHandler:
         assert tracker._current_power == 1500.0
 
     @pytest.mark.asyncio
-    async def test_ignores_unknown_state(self, monitor):
-        """Unknown/unavailable states are ignored."""
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_unknown_state_makes_the_power_unknown(self, mock_now, monitor):
+        """Unknown/unavailable is a gap, not the last value held."""
         monitor._grid_consumption_trackers = {}
         monitor._grid_production_trackers = {}
         c.GRID_CONSUMPTION_ENTITIES = ["sensor.cons_l1"]
         c.GRID_PRODUCTION_ENTITIES = []
         await monitor._setup_grid_listeners(TEST_NOW)
 
+        mock_now.return_value = TEST_NOW
         await monitor._handle_grid_consumption_change(
-            "sensor.cons_l1", "state", "0", "unknown", {"phase": 1}
+            "sensor.cons_l1", "state", "0", "1500", {"phase": 1}
+        )
+        mock_now.return_value = TEST_NOW + timedelta(minutes=1)
+        await monitor._handle_grid_consumption_change(
+            "sensor.cons_l1", "state", "1500", "unknown", {"phase": 1}
         )
 
         tracker = monitor._grid_consumption_trackers[1]
-        assert tracker._current_power == 0.0  # unchanged from reset default
+        # The known minute only; the interval after it is a gap.
+        assert tracker.conclude(TEST_NOW + timedelta(minutes=5)) == 1500.0
+        assert tracker.conclude(TEST_NOW + timedelta(minutes=10)) is None
 
 
 class TestGridNegativeWarning:
@@ -983,8 +996,11 @@ class TestResidentialLoad:
     def test_none_consumption_gives_none(self, monitor):
         assert monitor._residential_load(None, 0.0, 1.0, 0.0) is None
 
-    def test_none_production_treated_as_zero(self, monitor):
-        assert monitor._residential_load(2.0, None, 0.0, 0.0) == 2.0
+    def test_none_production_gives_none(self, monitor):
+        assert monitor._residential_load(2.0, None, 0.0, 0.0) is None
+
+    def test_none_pv_gives_none(self, monitor):
+        assert monitor._residential_load(2.0, 0.0, None, 0.0) is None
 
     # ── _charger_by_phase ─────────────────────────────────────────────
     def test_charger_single_phase_grid_all_on_l1(self, monitor):
@@ -1037,6 +1053,26 @@ class TestResidentialLoad:
     def test_pv_unknown_phase_with_power_is_unknown(self, monitor):
         c.SOLAR_PANELS = [{"id": "a", "phases": 1, "connected_to_phase": None}]
         _, unknown = monitor._pv_by_phase({"a": 2.5})
+        assert unknown is True
+
+    def test_pv_unknown_power_makes_its_phase_unknown(self, monitor):
+        c.SOLAR_PANELS = [
+            {"id": "a", "phases": 1, "connected_to_phase": 2},
+            {"id": "b", "phases": 1, "connected_to_phase": 2},
+            {"id": "c", "phases": 1, "connected_to_phase": 2},
+        ]
+        by_phase, unknown = monitor._pv_by_phase({"a": 1.0, "b": None, "c": 0.5})
+        assert by_phase == {2: None}
+        assert unknown is False
+
+    def test_pv_unknown_power_on_a_three_phase_panel(self, monitor):
+        c.SOLAR_PANELS = [{"id": "a", "phases": 3}]
+        by_phase, _ = monitor._pv_by_phase({"a": None})
+        assert by_phase == {1: None, 2: None, 3: None}
+
+    def test_pv_unknown_power_and_unknown_phase_is_unknown(self, monitor):
+        c.SOLAR_PANELS = [{"id": "a", "phases": 1, "connected_to_phase": None}]
+        _, unknown = monitor._pv_by_phase({"a": None})
         assert unknown is True
 
     # ── End-to-end via _conclude_grid_interval ────────────────────────
@@ -1092,6 +1128,91 @@ class TestResidentialLoad:
             for call in data_store.insert_grid_interval.call_args_list
         }
         assert residential == {1: 2.0, 2: 2.0, 3: 2.0}
+
+    def test_conclude_residential_null_on_the_phase_of_unknown_pv(
+        self, monitor, data_store
+    ):
+        c.SOLAR_PANELS = [{"id": "a", "phases": 1, "connected_to_phase": 1}]
+        _make_grid_trackers(
+            monitor,
+            {1: 2.0, 2: 3.0, 3: 1.0},
+            {1: 0.0, 2: 0.0, 3: 0.0},
+        )
+        t1 = TEST_NOW + timedelta(minutes=5)
+
+        # The panel on L1 gave no value: its PV is not 0, so neither is L1's
+        # household load; the other phases are not affected.
+        monitor._conclude_grid_interval("ts", t1, 0.0, {"a": None})
+
+        residential = {
+            call.args[1]: call.args[4]
+            for call in data_store.insert_grid_interval.call_args_list
+        }
+        assert residential == {1: None, 2: 3.0, 3: 1.0}
+
+    def test_production_that_never_gave_a_value_counts_as_none_in_the_load(
+        self, monitor, data_store
+    ):
+        """A meter that only reports export while there is export, or an MQTT
+        sensor without a retained message, took the house load of its phase
+        away for good. The stored production stays unknown."""
+        _make_grid_trackers(monitor, {1: 2.0})
+        monitor._grid_production_trackers[1] = PowerTracker()  # never a value
+        t1 = TEST_NOW + timedelta(minutes=5)
+
+        monitor._conclude_grid_interval("ts", t1, 0.0, {})
+
+        data_store.insert_grid_interval.assert_called_once_with("ts", 1, 2.0, None, 2.0)
+
+    @pytest.mark.parametrize(
+        "last_kw, residential",
+        [
+            (0.02, 1.996),  # about 0: the unknown four minutes count as 0
+            (1.5, None),  # fed in: a failure, not 0
+        ],
+    )
+    def test_production_gone_unknown_counts_as_none_only_after_about_0(
+        self, monitor, data_store, last_kw, residential
+    ):
+        """Counting a failure during feed-in as 0 would make the house load
+        kilowatts too high, and it would look right."""
+        _make_grid_trackers(monitor, {1: 2.0}, {1: last_kw})
+        monitor._grid_production_trackers[1].update(
+            None, TEST_NOW + timedelta(minutes=1)
+        )
+        t1 = TEST_NOW + timedelta(minutes=5)
+
+        monitor._conclude_grid_interval("ts", t1, 0.0, {})
+
+        data_store.insert_grid_interval.assert_called_once_with(
+            "ts", 1, 2.0, last_kw, residential
+        )
+
+    @pytest.mark.parametrize(
+        "known_seconds, residential",
+        [
+            (10, None),  # the meter fails 10 s in, as the car starts
+            (269, None),  # just under 90 %
+            (270, -1.7),  # 90 %: known enough
+        ],
+    )
+    def test_a_load_needs_its_consumption_for_most_of_the_interval(
+        self, monitor, data_store, known_seconds, residential
+    ):
+        """A meter failing 10 s into an interval in which the car starts at
+        3.7 kW gave a house load of -3.15 kW where it was 0.3 kW."""
+        c.GRID_PHASES = 1
+        _make_grid_trackers(monitor, {1: 2.0})
+        monitor._grid_consumption_trackers[1].update(
+            None, TEST_NOW + timedelta(seconds=known_seconds)
+        )
+        t1 = TEST_NOW + timedelta(minutes=5)
+
+        monitor._conclude_grid_interval("ts", t1, 3.7, {})
+
+        data_store.insert_grid_interval.assert_called_once_with(
+            "ts", 1, 2.0, None, residential
+        )
 
 
 # =====================================================================
@@ -1152,6 +1273,196 @@ class TestPvMonitoringSetup:
         assert monitor._pv_scales["sp_1"] == pytest.approx(0.001)
 
 
+class TestPvListenersFollowSavedPanels:
+    """A panel saved or removed while running is picked up without a
+    restart, as the grid sensors are."""
+
+    T1 = TEST_NOW + timedelta(minutes=5)
+
+    @pytest.fixture
+    def pv_monitor(self, monitor):
+        monitor._pv_trackers = {}
+        monitor._pv_scales = {}
+        monitor._pv_entities = {}
+        monitor._pv_listener_handles = []
+        monitor.hass.get_state = AsyncMock(
+            side_effect=_states(
+                {
+                    "sensor.pv_south": "1000",
+                    "sensor.pv_north": "2000",
+                    "sun.sun": _sun(30.0),
+                }
+            )
+        )
+        return monitor
+
+    @pytest.mark.asyncio
+    async def test_initialise_listens_for_the_signal(
+        self, monitor, event_bus, data_store
+    ):
+        data_store.get_last_meter_totals = MagicMock(return_value=(None, None))
+
+        await monitor.initialize()
+
+        event_bus.add_event_listener.assert_any_call(
+            "solar_panels_changed", monitor._on_solar_panels_changed
+        )
+
+    @pytest.mark.asyncio
+    async def test_setup_keeps_one_handle_per_panel(self, pv_monitor, hass):
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        hass.listen_state.side_effect = ["h1", "h2"]
+
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        assert pv_monitor._pv_listener_handles == ["h1", "h2"]
+
+    @pytest.mark.asyncio
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_a_panel_added_while_running_is_recorded(
+        self, mock_now, pv_monitor, data_store
+    ):
+        # It had no tracker until a restart, so the house load of its
+        # phase was unknown until then.
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        mock_now.return_value = TEST_NOW
+        await pv_monitor._on_solar_panels_changed()
+        concluded = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert concluded == {"sp_1": 1.0, "sp_2": 2.0}
+
+    @pytest.mark.asyncio
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_a_removed_panel_is_no_longer_recorded(
+        self, mock_now, pv_monitor, hass, data_store
+    ):
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        hass.listen_state.side_effect = ["h1", "h2", "h3"]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        c.SOLAR_PANELS = [_panel("sp_2", "sensor.pv_north")]
+        mock_now.return_value = TEST_NOW
+        await pv_monitor._on_solar_panels_changed()
+        await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        cancelled = [call.args[0] for call in hass.cancel_listen_state.call_args_list]
+        assert cancelled == ["h1", "h2"]
+        assert pv_monitor._pv_listener_handles == ["h3"]
+        stored = [call.args for call in data_store.insert_pv_interval.call_args_list]
+        assert stored == [("ts", "sp_2", 2.0)]
+
+    @pytest.mark.asyncio
+    async def test_a_changed_power_entity_is_listened_to(self, pv_monitor, hass):
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_north")]
+        hass.listen_state.reset_mock()
+        await pv_monitor._on_solar_panels_changed()
+
+        listened = [call.args[1] for call in hass.listen_state.call_args_list]
+        assert listened == ["sensor.pv_north"]
+        assert pv_monitor._pv_entities == {"sp_1": "sensor.pv_north"}
+
+    @pytest.mark.asyncio
+    async def test_a_tracker_added_during_a_conclusion_does_not_break_it(
+        self, pv_monitor
+    ):
+        # With the sun low, a panel without a value makes the conclusion ask
+        # HA whether its entity exists. A re-registration that is underway
+        # can add a tracker in that moment.
+        base = _states({"sensor.pv_south": "unavailable", "sun.sun": _sun(-10.0)})
+        pv_monitor.hass.get_state = AsyncMock(side_effect=base)
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        async def get_state(entity_id, attribute=None, **kwargs):
+            if entity_id == "sensor.pv_south" and attribute is None:
+                pv_monitor._pv_trackers["sp_2"] = PowerTracker()
+            return await base(entity_id, attribute=attribute, **kwargs)
+
+        pv_monitor.hass.get_state = AsyncMock(side_effect=get_state)
+
+        concluded = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert concluded == {"sp_1": 0.0}
+
+    @pytest.mark.asyncio
+    async def test_a_teardown_during_a_conclusion_keeps_the_night_at_0(
+        self, pv_monitor
+    ):
+        # A panel concluded after the teardown still finds its entity, so
+        # with the sun low it counts as off rather than as a gap.
+        base = _states(
+            {
+                "sensor.pv_south": "unavailable",
+                "sensor.pv_north": "unavailable",
+                "sun.sun": _sun(-10.0),
+            }
+        )
+        pv_monitor.hass.get_state = AsyncMock(side_effect=base)
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        async def get_state(entity_id, attribute=None, **kwargs):
+            if entity_id == "sensor.pv_south" and attribute is None:
+                pv_monitor._pv_entities = {}
+            return await base(entity_id, attribute=attribute, **kwargs)
+
+        pv_monitor.hass.get_state = AsyncMock(side_effect=get_state)
+
+        concluded = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert concluded == {"sp_1": 0.0, "sp_2": 0.0}
+
+    @pytest.mark.asyncio
+    async def test_removing_the_last_panel_leaves_nothing_listening(
+        self, pv_monitor, hass
+    ):
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
+        hass.listen_state.side_effect = ["h1"]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        c.SOLAR_PANELS = []
+        await pv_monitor._on_solar_panels_changed()
+
+        hass.cancel_listen_state.assert_called_once_with("h1")
+        assert pv_monitor._pv_trackers == {}
+        assert pv_monitor._pv_listener_handles == []
+
+    @pytest.mark.asyncio
+    async def test_a_listener_that_cannot_be_cancelled_does_not_stop_the_rest(
+        self, pv_monitor, hass
+    ):
+        c.SOLAR_PANELS = [
+            _panel("sp_1", "sensor.pv_south"),
+            _panel("sp_2", "sensor.pv_north"),
+        ]
+        hass.listen_state.side_effect = ["h1", "h2", "h3", "h4"]
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+        hass.cancel_listen_state.side_effect = [Exception("gone"), None]
+
+        await pv_monitor._on_solar_panels_changed()
+
+        assert hass.cancel_listen_state.call_count == 2
+        assert pv_monitor._pv_listener_handles == ["h3", "h4"]
+
+
 class TestPvPowerHandler:
     @pytest.mark.asyncio
     async def test_handles_numeric_state_with_scale(self, monitor, hass):
@@ -1170,24 +1481,32 @@ class TestPvPowerHandler:
         assert monitor._pv_trackers["sp_1"]._current_power == pytest.approx(2.5)
 
     @pytest.mark.asyncio
-    async def test_ignores_unknown_state(self, monitor, hass):
-        """Unknown/unavailable values from the entity are dropped."""
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_unknown_state_makes_the_power_unknown(self, mock_now, monitor, hass):
+        """Unknown/unavailable is a gap, not the last value held."""
         c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv_south")]
         monitor._pv_trackers = {}
         monitor._pv_scales = {}
         hass.get_state.return_value = "W"
         await monitor._setup_pv_listeners(TEST_NOW)
 
+        mock_now.return_value = TEST_NOW
         await monitor._handle_pv_power_change(
-            "sensor.pv_south", "state", "0", "unknown", {"panel_id": "sp_1"}
+            "sensor.pv_south", "state", "0", "2500", {"panel_id": "sp_1"}
+        )
+        mock_now.return_value = TEST_NOW + timedelta(minutes=1)
+        await monitor._handle_pv_power_change(
+            "sensor.pv_south", "state", "2500", "unknown", {"panel_id": "sp_1"}
         )
 
-        # Tracker stayed at its reset default (0.0).
-        assert monitor._pv_trackers["sp_1"]._current_power == 0.0
+        tracker = monitor._pv_trackers["sp_1"]
+        assert tracker.conclude(TEST_NOW + timedelta(minutes=5)) == 2.5
+        assert tracker.conclude(TEST_NOW + timedelta(minutes=10)) is None
 
 
 class TestConcludePvInterval:
-    def test_conclude_stores_to_database(self, monitor, data_store):
+    @pytest.mark.asyncio
+    async def test_conclude_stores_to_database(self, monitor, data_store):
         """Each panel's averaged tracker is forwarded to insert_pv_interval."""
         from apps.v2g_liberty.grid_connection.power_tracker import PowerTracker
 
@@ -1200,7 +1519,7 @@ class TestConcludePvInterval:
         tracker_b.update(3.1, t0)
         monitor._pv_trackers = {"sp_1": tracker_a, "sp_2": tracker_b}
 
-        monitor._conclude_pv_interval("2026-02-22T12:05:00+01:00", t1)
+        await monitor._conclude_pv_interval("2026-02-22T12:05:00+01:00", t1)
 
         assert data_store.insert_pv_interval.call_count == 2
         data_store.insert_pv_interval.assert_any_call(
@@ -1210,13 +1529,223 @@ class TestConcludePvInterval:
             "2026-02-22T12:05:00+01:00", "sp_2", 3.1
         )
 
-    def test_conclude_skips_when_no_trackers(self, monitor, data_store):
+    @pytest.mark.asyncio
+    async def test_conclude_skips_when_no_trackers(self, monitor, data_store):
         """No PV trackers → no insert calls (e.g. installations without panels)."""
         monitor._pv_trackers = {}
 
-        monitor._conclude_pv_interval("2026-02-22T12:05:00+01:00", TEST_NOW)
+        await monitor._conclude_pv_interval("2026-02-22T12:05:00+01:00", TEST_NOW)
 
         data_store.insert_pv_interval.assert_not_called()
+
+
+def _states(mapping):
+    """A get_state side effect. A mapping value is an entity's state, and
+    the entity then reports in W, or its full state as a dict. An entity
+    that is not in the mapping does not exist."""
+
+    async def get_state(entity_id, attribute=None, **_):
+        full = mapping.get(entity_id)
+        if full is None:
+            return None
+        if not isinstance(full, dict):
+            full = {"state": full, "attributes": {"unit_of_measurement": "W"}}
+        if attribute == "all":
+            return full
+        if attribute is not None:
+            return full["attributes"].get(attribute)
+        return full["state"]
+
+    return get_state
+
+
+def _sun(elevation: float) -> dict:
+    """The full state of sun.sun at a solar elevation in degrees."""
+    state = "above_horizon" if elevation > -0.833 else "below_horizon"
+    return {"state": state, "attributes": {"elevation": elevation}}
+
+
+class TestPvGap:
+    """A PV entity that does not exist, or gives no value, is a gap rather
+    than 0 W or the last value held; with the sun low an inverter that is
+    there but gives no value is off, and produces nothing."""
+
+    T1 = TEST_NOW + timedelta(minutes=5)
+
+    @pytest.fixture
+    def pv_monitor(self, monitor):
+        c.SOLAR_PANELS = [_panel("sp_1", "sensor.pv")]
+        monitor._pv_trackers = {}
+        monitor._pv_scales = {}
+        monitor._pv_entities = {}
+        return monitor
+
+    @staticmethod
+    def _stored(data_store):
+        return [call.args for call in data_store.insert_pv_interval.call_args_list]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("elevation", [30.0, -10.0])
+    async def test_a_missing_entity_is_a_gap_day_and_night(
+        self, pv_monitor, data_store, elevation
+    ):
+        # An entity that no longer existed was posted as 0 W for a month.
+        pv_monitor.hass.get_state = AsyncMock(
+            side_effect=_states({"sun.sun": _sun(elevation)})
+        )
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert self._stored(data_store) == [("ts", "sp_1", None)]
+
+    @pytest.mark.asyncio
+    async def test_a_value_that_holds_counts_from_the_start(
+        self, pv_monitor, data_store
+    ):
+        """Seeded from the current state: it need not change to count."""
+        pv_monitor.hass.get_state = AsyncMock(
+            side_effect=_states({"sensor.pv": "1200", "sun.sun": _sun(30.0)})
+        )
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert self._stored(data_store) == [("ts", "sp_1", 1.2)]
+
+    @pytest.mark.asyncio
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_unavailable_by_day_is_a_gap(self, mock_now, pv_monitor, data_store):
+        states = {"sensor.pv": "2000", "sun.sun": _sun(30.0)}
+        pv_monitor.hass.get_state = AsyncMock(side_effect=_states(states))
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        mock_now.return_value = TEST_NOW + timedelta(minutes=1)
+        states["sensor.pv"] = "unavailable"
+        await pv_monitor._handle_pv_power_change(
+            "sensor.pv", "state", "2000", "unavailable", {"panel_id": "sp_1"}
+        )
+        await pv_monitor._conclude_pv_interval("ts1", self.T1)
+        await pv_monitor._conclude_pv_interval("ts2", self.T1 + timedelta(minutes=5))
+
+        assert self._stored(data_store) == [
+            ("ts1", "sp_1", 2.0),  # the known minute
+            ("ts2", "sp_1", None),  # not the 2 kW held
+        ]
+
+    @pytest.mark.asyncio
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_a_panel_known_for_a_minute_gives_no_load(
+        self, mock_now, pv_monitor, data_store
+    ):
+        """The minute is stored, but it does not stand for the interval."""
+        states = {"sensor.pv": "2000", "sun.sun": _sun(30.0)}
+        pv_monitor.hass.get_state = AsyncMock(side_effect=_states(states))
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+        mock_now.return_value = TEST_NOW + timedelta(minutes=1)
+        await pv_monitor._handle_pv_power_change(
+            "sensor.pv", "state", "2000", "unavailable", {"panel_id": "sp_1"}
+        )
+
+        for_the_load = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert for_the_load == {"sp_1": None}
+        assert self._stored(data_store) == [("ts", "sp_1", 2.0)]
+
+    @pytest.mark.asyncio
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_with_the_sun_low_the_unknown_part_counts_as_off(
+        self, mock_now, pv_monitor, data_store
+    ):
+        states = {"sensor.pv": "50", "sun.sun": _sun(-10.0)}
+        pv_monitor.hass.get_state = AsyncMock(side_effect=_states(states))
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+        mock_now.return_value = TEST_NOW + timedelta(minutes=1)
+        states["sensor.pv"] = "unavailable"
+        await pv_monitor._handle_pv_power_change(
+            "sensor.pv", "state", "50", "unavailable", {"panel_id": "sp_1"}
+        )
+
+        for_the_load = await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        # 50 W for one minute and off for four: 10 W.
+        assert for_the_load == {"sp_1": 0.01}
+        assert self._stored(data_store) == [("ts", "sp_1", 0.01)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "elevation, stored",
+        [
+            (-10.0, 0.0),  # night
+            (2.0, 0.0),  # just after sunrise or before sunset: asleep
+            (3.0, None),  # high enough to produce: a gap
+            (30.0, None),
+        ],
+    )
+    async def test_unavailable_counts_as_off_only_with_the_sun_low(
+        self, pv_monitor, data_store, elevation, stored
+    ):
+        """Many inverters sleep from before sunset until after sunrise. A gap
+        then would be filled in by interpolation, and a fault could no longer
+        be told apart from the dark."""
+        pv_monitor.hass.get_state = AsyncMock(
+            side_effect=_states(
+                {"sensor.pv": "unavailable", "sun.sun": _sun(elevation)}
+            )
+        )
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert self._stored(data_store) == [("ts", "sp_1", stored)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "sun_state, stored", [("below_horizon", 0.0), ("above_horizon", None)]
+    )
+    async def test_without_an_elevation_the_sun_state_decides(
+        self, pv_monitor, data_store, sun_state, stored
+    ):
+        pv_monitor.hass.get_state = AsyncMock(
+            side_effect=_states({"sensor.pv": "unavailable", "sun.sun": sun_state})
+        )
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert self._stored(data_store) == [("ts", "sp_1", stored)]
+
+    @pytest.mark.asyncio
+    async def test_without_the_sun_entity_every_interval_is_day(
+        self, pv_monitor, data_store
+    ):
+        pv_monitor.hass.get_state = AsyncMock(
+            side_effect=_states({"sensor.pv": "unavailable"})
+        )
+        await pv_monitor._setup_pv_listeners(TEST_NOW)
+
+        await pv_monitor._conclude_pv_interval("ts", self.T1)
+
+        assert self._stored(data_store) == [("ts", "sp_1", None)]
+
+
+class TestGridGap:
+    @pytest.mark.asyncio
+    async def test_a_missing_entity_is_a_gap(self, monitor, data_store):
+        """No consumption of 0 kW, and no household load built on it."""
+        monitor._grid_consumption_trackers = {}
+        monitor._grid_production_trackers = {}
+        c.GRID_PHASES = 1
+        c.GRID_CONSUMPTION_ENTITIES = ["sensor.cons_l1"]
+        c.GRID_PRODUCTION_ENTITIES = ["sensor.prod_l1"]
+        monitor.hass.get_state = AsyncMock(side_effect=_states({"sensor.prod_l1": "0"}))
+        await monitor._setup_grid_listeners(TEST_NOW)
+
+        monitor._conclude_grid_interval("ts", TEST_NOW + timedelta(minutes=5), 0.0, {})
+
+        data_store.insert_grid_interval.assert_called_once_with(
+            "ts", 1, None, 0.0, None
+        )
 
 
 def _reg_states(mapping):
@@ -1483,3 +2012,129 @@ class TestLatePowerScale:
         await monitor._setup_grid_listeners(TEST_NOW)
 
         assert monitor._grid_consumption_scales[1] == 1.0
+
+
+class TestSunFromTheHomeLocation:
+    """The sun's elevation is worked out from the home location; sun.sun is
+    only the fallback. Without default_config there is no sun.sun, and every
+    night was a gap."""
+
+    AMSTERDAM = (52.37, 4.90)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "hour, low", [(12, False), (2, True)], ids=["noon", "night"]
+    )
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_the_location_decides_not_sun_sun(self, mock_now, monitor, hour, low):
+        c.HA_LATITUDE, c.HA_LONGITUDE = self.AMSTERDAM
+        mock_now.return_value = TEST_NOW.replace(hour=hour)
+        # sun.sun says the opposite, or is not there at all.
+        monitor.hass.get_state = AsyncMock(
+            side_effect=_states({"sun.sun": _sun(30.0 if low else -10.0)})
+        )
+
+        assert await monitor._sun_is_low() is low
+
+    @pytest.mark.asyncio
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_a_location_never_set_falls_back_to_sun_sun(self, mock_now, monitor):
+        c.HA_LATITUDE, c.HA_LONGITUDE = 0.0, 0.0
+        mock_now.return_value = TEST_NOW.replace(hour=2)
+        monitor.hass.get_state = AsyncMock(side_effect=_states({"sun.sun": _sun(30.0)}))
+
+        assert await monitor._sun_is_low() is False
+
+
+class TestChargerPowerPerInterval:
+    @pytest.mark.asyncio
+    @patch("apps.v2g_liberty.data_monitor.get_local_now")
+    async def test_the_time_before_a_change_counts_at_the_power_before_it(
+        self, mock_now, monitor
+    ):
+        """240 s at 0 W and then 60 s at 3700 W was stored as 3700 W: the house
+        load 2.96 kW too low, and the same in the charged energy and the power
+        sent to FlexMeasures."""
+        monitor.current_power = 0
+        monitor.current_power_since = TEST_NOW
+        monitor.period_power_x_duration = 0
+        monitor.power_period_duration = 0
+
+        mock_now.return_value = TEST_NOW + timedelta(seconds=240)
+        await monitor._process_power_change(3700)
+        mock_now.return_value = TEST_NOW + timedelta(seconds=300)
+        await monitor._process_power_change(monitor.current_power)  # concluding
+
+        average = monitor.period_power_x_duration / monitor.power_period_duration
+        assert average == 740
+
+    @pytest.mark.asyncio
+    async def test_a_restart_while_charging_starts_from_the_reported_power(
+        self, monitor, evse_client, data_store
+    ):
+        """The driver's first report comes with its first poll, before the
+        monitor is initialised; it counted 0 W until the power changed."""
+        data_store.get_last_meter_totals = MagicMock(return_value=(None, None))
+        evse_client.reported_charge_power = 4200
+
+        await monitor.initialize()
+
+        assert monitor.current_power == 4200
+
+    @pytest.mark.asyncio
+    async def test_without_a_report_yet_the_power_starts_at_0(
+        self, monitor, evse_client, data_store
+    ):
+        data_store.get_last_meter_totals = MagicMock(return_value=(None, None))
+        evse_client.reported_charge_power = None
+
+        await monitor.initialize()
+
+        assert monitor.current_power == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reported_state", "app_state"),
+        [(0, "not_connected"), (8, "error"), (None, "automatic")],
+    )
+    async def test_a_restart_starts_from_the_reported_charger_state(
+        self, monitor, evse_client, data_store, reported_state, app_state
+    ):
+        """Without it, a restart with no car connected, or with the charger
+        in error, recorded "automatic" until the state changed."""
+        data_store.get_last_meter_totals = MagicMock(return_value=(None, None))
+        evse_client.reported_charge_power = None
+        evse_client.reported_charger_state = reported_state
+
+        await monitor.initialize()
+
+        assert monitor._current_charger_state == reported_state
+        assert monitor._current_app_state == app_state
+
+
+class TestPanelsChangedOneAtATime:
+    @pytest.mark.asyncio
+    async def test_two_changes_at_once_clear_and_register_one_after_the_other(
+        self, monitor
+    ):
+        """Interleaved, a run could leave a listener that is never cancelled."""
+        steps = []
+
+        async def teardown():
+            steps.append("clear")
+            await asyncio.sleep(0)
+            steps.append("cleared")
+
+        async def setup(local_now):
+            steps.append("register")
+            await asyncio.sleep(0)
+            steps.append("registered")
+
+        monitor._teardown_pv_listeners = teardown
+        monitor._setup_pv_listeners = setup
+
+        await asyncio.gather(
+            monitor._on_solar_panels_changed(), monitor._on_solar_panels_changed()
+        )
+
+        assert steps == ["clear", "cleared", "register", "registered"] * 2

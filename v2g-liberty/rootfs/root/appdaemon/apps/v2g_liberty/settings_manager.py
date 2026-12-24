@@ -2,6 +2,8 @@ import json
 import os
 import time
 
+from .util.log_masking import setting_for_the_log, settings_for_the_log
+
 
 class SettingsManager:
     settings: dict = {}
@@ -486,7 +488,8 @@ class SettingsManager:
             setting_value: the value to set.
         """
         self.__log(
-            f"__store_setting, entity_id: '{entity_id}' to value '{value}'.",
+            f"__store_setting, entity_id: '{entity_id}' to value "
+            f"'{setting_for_the_log(entity_id, value)}'.",
             level="DEBUG",
         )
         self.settings[entity_id] = value
@@ -503,7 +506,10 @@ class SettingsManager:
                 level="ERROR",
             )
             return
-        self.__log(f"__write_to_file, settings: '{self.settings}'.", level="DEBUG")
+        self.__log(
+            f"__write_to_file, settings: '{settings_for_the_log(self.settings)}'.",
+            level="DEBUG",
+        )
         # Write to a temporary file first, then atomically replace.
         # This prevents an empty settings file if the process is killed
         # during write (e.g. system reboot, HA restart, power loss).

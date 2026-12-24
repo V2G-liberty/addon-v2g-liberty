@@ -13,6 +13,7 @@ from . import constants as c
 from .notifier_util import Notifier
 from .log_wrapper import get_class_method_logger
 from .main_app import ChartLine
+from .nl_generic_price import NET_METERING_END
 
 # Import refactored components
 from .data_import.utils.datetime_utils import DatetimeUtils
@@ -50,6 +51,7 @@ class FlexMeasuresDataImporter:
     # CONSTANTS and variables
     vat_factor: float = 1
     markup_per_kwh: float = 0
+    feed_in_payment_per_kwh: float = 0
 
     # Timing constants imported from data_import.fetch_timing for centralised management
     GET_PRICES_TIME: str = fm_constants.GET_PRICES_TIME
@@ -151,6 +153,7 @@ class FlexMeasuresDataImporter:
         use_vat_and_markup: bool = False,
         energy_price_vat: int = 0,
         markup_per_kwh: float = 0,
+        feed_in_payment_per_kwh: float = 0,
     ):
         """
         Second and final stage of initialisation. This is run from globals when
@@ -165,6 +168,9 @@ class FlexMeasuresDataImporter:
             use_vat_and_markup: Whether to apply VAT and markup to prices.
             energy_price_vat: VAT percentage to apply (e.g. 21 for 21%).
             markup_per_kwh: Markup per kWh for transport and sustainability.
+            feed_in_payment_per_kwh: What the supplier pays on top of the bare
+                price per kWh fed in once net metering has ended; negative for
+                a feed-in fee.
         """
 
         self.__log(f"Called from source: {v2g_args}.")
@@ -173,9 +179,11 @@ class FlexMeasuresDataImporter:
         if use_vat_and_markup:
             self.vat_factor = (100 + energy_price_vat) / 100
             self.markup_per_kwh = markup_per_kwh
+            self.feed_in_payment_per_kwh = feed_in_payment_per_kwh
         else:
             self.vat_factor = 1
             self.markup_per_kwh = 0
+            self.feed_in_payment_per_kwh = 0
 
         if v2g_args != "module initialize":
             # New settings must result in refreshing the price data.
@@ -469,6 +477,11 @@ class FlexMeasuresDataImporter:
                 vat_factor=self.vat_factor,
                 markup_per_kwh=self.markup_per_kwh,
                 end_of_fixed_prices_dt=end_of_fixed_prices_dt,
+                # Feeding in earns the bare price plus the feed-in payment
+                # once net metering has ended, which is also what FlexMeasures
+                # plans with.
+                bare_from=NET_METERING_END if price_type == "production" else None,
+                bare_add=self.feed_in_payment_per_kwh,
             )
         )
 
@@ -513,7 +526,9 @@ class FlexMeasuresDataImporter:
         and writes to price_log via DataStore.upsert_prices().
 
         VAT and markup are only applied when configured (nl_generic provider);
-        other providers already include these in their FM prices.
+        other providers already include these in their FM prices. Once net
+        metering has ended the production price is the bare price plus the
+        feed-in payment, as feeding in then earns that.
         """
         if self.data_store is None:
             self.__log(
@@ -570,14 +585,17 @@ class FlexMeasuresDataImporter:
         if prices_5min.empty:
             return
 
-        # Convert cents/kWh to EUR/kWh
-        if self.markup_per_kwh != 0 or self.vat_factor != 1:
-            # nl_generic provider: apply markup and VAT
-            prices_5min = (prices_5min + self.markup_per_kwh) * self.vat_factor / 100
-        else:
-            prices_5min = prices_5min / 100
-
-        prices_5min = prices_5min.round(6)
+        # Convert cents/kWh to EUR/kWh, for nl_generic with markup and VAT
+        # (for other providers markup is 0 and the VAT factor 1). Feeding in
+        # earns the bare price plus the feed-in payment once net metering has
+        # ended.
+        net_prices = (prices_5min + self.markup_per_kwh) * self.vat_factor
+        after_net_metering = prices_5min.index >= NET_METERING_END
+        net_prices.loc[after_net_metering, "production_price_kwh"] = (
+            prices_5min.loc[after_net_metering, "production_price_kwh"]
+            + self.feed_in_payment_per_kwh
+        )
+        prices_5min = (net_prices / 100).round(6)
 
         # Build row tuples for upsert_prices()
         rows = list(

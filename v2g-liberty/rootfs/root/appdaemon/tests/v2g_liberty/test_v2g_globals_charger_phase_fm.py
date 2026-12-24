@@ -46,7 +46,16 @@ def globals_instance(monkeypatch):
     instance.fm_client_app = MagicMock()
     instance.fm_client_app.set_asset_attributes = AsyncMock()
     instance.evse_client_app = MagicMock()  # handed to the (patched) detector
+    instance.event_bus = MagicMock()
     return instance
+
+
+def _phase_signals(instance):
+    return [
+        call
+        for call in instance.event_bus.emit_event.call_args_list
+        if call.args == ("charger_phase_changed",)
+    ]
 
 
 def _written(instance):
@@ -57,20 +66,42 @@ def _written(instance):
 
 
 @pytest.mark.asyncio
-async def test_a_detected_phase_is_written_to_the_charger_asset(globals_instance):
+async def test_a_detected_phase_is_only_proposed(globals_instance):
+    """The dialog's Save stores it, and writes it to the charger asset, like
+    everything else in that flow: a detection that ran on after the dialog
+    was closed stored a phase nobody saved."""
+    result = {
+        "success": True,
+        "connected_to_phase": [2],
+        "error": None,
+        "charge_test_only": False,
+    }
     detector = MagicMock()
-    detector.run = AsyncMock(
-        return_value={
-            "success": True,
-            "connected_to_phase": [2],
-            "detected_at": "2026-10-12T17:00:00+02:00",
-        }
-    )
-    with patch(_DETECTOR, return_value=detector):
-        await globals_instance._V2GLibertyGlobals__detect_charger_phase("event", {}, {})
+    detector.run = AsyncMock(return_value=result)
+    with patch(_DETECTOR, return_value=detector) as detector_class:
+        await globals_instance._V2GLibertyGlobals__detect_charger_phase(
+            "event", {"run_id": "run-1"}, {}
+        )
     await _let_background_tasks_run()
 
-    assert _written(globals_instance) == [{"connected_to_phase": [2]}]
+    # A cancel from the dialog names this run.
+    assert detector_class.call_args.kwargs["run_id"] == "run-1"
+    globals_instance.hass.fire_event.assert_called_once_with(
+        "detect_charger_phase.result", **result
+    )
+    globals_instance.v2g_settings.store_object.assert_not_called()
+    assert _written(globals_instance) == []
+    assert _phase_signals(globals_instance) == []
+
+
+@pytest.mark.asyncio
+async def test_the_dialog_can_cancel_a_running_detection(globals_instance):
+    with patch(_DETECTOR) as detector_class:
+        await globals_instance._V2GLibertyGlobals__cancel_charger_phase_detection(
+            "event", {"run_id": "run-1"}, {}
+        )
+
+    detector_class.request_cancel.assert_called_once_with("run-1")
 
 
 @pytest.mark.asyncio
@@ -82,6 +113,41 @@ async def test_a_failed_detection_writes_nothing(globals_instance):
     await _let_background_tasks_run()
 
     assert _written(globals_instance) == []
+    assert _phase_signals(globals_instance) == []
+
+
+@pytest.mark.asyncio
+async def test_the_detection_stays_within_one_phase_of_the_connection(
+    globals_instance, monkeypatch
+):
+    """The detection commands the charger outside the fuse guard: a 7400 W
+    charger on 3 x 25 A is tested at 70 % of one phase, not at 7400 W."""
+    monkeypatch.setattr(c, "CHARGER_MAX_CHARGE_POWER", 7400)
+    monkeypatch.setattr(c, "GRID_CAPACITY_PER_PHASE", 25)
+    detector = MagicMock()
+    detector.run = AsyncMock(return_value={"success": False, "error": "no change"})
+    with patch(_DETECTOR, return_value=detector) as detector_class:
+        await globals_instance._V2GLibertyGlobals__detect_charger_phase("event", {}, {})
+
+    assert detector_class.call_args.kwargs["charge_power_w"] == 4025
+
+
+@pytest.mark.asyncio
+async def test_the_detection_reads_consumption_and_production(
+    globals_instance, monkeypatch
+):
+    """A discharge shows on the production sensors, so the detector gets
+    both lists."""
+    monkeypatch.setattr(c, "GRID_CONSUMPTION_ENTITIES", ["c1", "c2", "c3"])
+    monkeypatch.setattr(c, "GRID_PRODUCTION_ENTITIES", ["p1", "p2", "p3"])
+    detector = MagicMock()
+    detector.run = AsyncMock(return_value={"success": False, "error": "no change"})
+    with patch(_DETECTOR, return_value=detector) as detector_class:
+        await globals_instance._V2GLibertyGlobals__detect_charger_phase("event", {}, {})
+
+    kwargs = detector_class.call_args.kwargs
+    assert kwargs["consumption_entities"] == ["c1", "c2", "c3"]
+    assert kwargs["production_entities"] == ["p1", "p2", "p3"]
 
 
 @pytest.mark.asyncio

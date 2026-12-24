@@ -61,6 +61,8 @@ export const electricityContract = 'input_select.electricity_provider';
 // nl_generic only:
 export const energyPriceVat = 'input_number.energy_price_vat';
 export const energyPriceMarkup = 'input_number.energy_price_markup_per_kwh';
+export const energyPriceFeedInPayment =
+  'input_number.energy_price_feed_in_payment_per_kwh';
 // au_amber_electric only:
 export const ownConsumptionPriceEntityId =
   'input_text.own_consumption_price_entity_id';

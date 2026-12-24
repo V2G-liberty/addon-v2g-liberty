@@ -152,3 +152,79 @@ class TestReset:
         tracker.reset(t_reset)
 
         assert tracker._last_update == t_reset
+
+
+class TestUnknown:
+    """An entity that never reports, or stops reporting, gives a gap and not
+    an invented 0 or the last value held."""
+
+    T0 = datetime(2026, 5, 1, 12, 0, 0)
+
+    def test_time_without_any_value_is_a_gap(self, tracker):
+        tracker.reset(self.T0)
+
+        assert tracker.conclude(self.T0 + timedelta(minutes=5)) is None
+
+    def test_unknown_time_does_not_count(self, tracker):
+        tracker.update(1000.0, self.T0)
+        tracker.update(None, self.T0 + timedelta(minutes=1))
+
+        # The average over the known minute, not 1000 W spread over five.
+        assert tracker.conclude(self.T0 + timedelta(minutes=5)) == 1000.0
+
+    def test_a_value_after_unknown_counts_again(self, tracker):
+        tracker.update(1000.0, self.T0)  # 60 s known
+        tracker.update(None, self.T0 + timedelta(minutes=1))  # 60 s unknown
+        tracker.update(400.0, self.T0 + timedelta(minutes=2))  # 180 s known
+
+        # (1000 × 60 + 400 × 180) / 240
+        assert tracker.conclude(self.T0 + timedelta(minutes=5)) == 550.0
+
+    def test_unknown_carries_into_the_next_interval(self, tracker):
+        t1 = self.T0 + timedelta(minutes=5)
+        tracker.update(1000.0, self.T0)
+        tracker.update(None, self.T0 + timedelta(minutes=1))
+        tracker.conclude(t1)
+
+        assert tracker.conclude(t1 + timedelta(minutes=5)) is None
+
+    def test_current_power_keeps_the_last_value(self, tracker):
+        """The grid samples for the fuse guard are built from it."""
+        tracker.update(1500.0, self.T0)
+        tracker.update(None, self.T0 + timedelta(seconds=10))
+
+        assert tracker.current_power == 1500.0
+
+
+class TestCoverage:
+    """How much of the interval was known: an average over a small part of
+    it does not stand for the whole."""
+
+    T0 = datetime(2026, 5, 1, 12, 0, 0)
+
+    def test_the_known_part_of_the_interval(self, tracker):
+        tracker.update(1000.0, self.T0)
+        tracker.update(None, self.T0 + timedelta(minutes=1))
+
+        avg, coverage = tracker.conclude_with_coverage(
+            self.T0 + timedelta(minutes=5), interval_seconds=300
+        )
+
+        assert (avg, coverage) == (1000.0, 0.2)
+
+    def test_never_known_is_no_coverage(self, tracker):
+        tracker.reset(self.T0)
+
+        assert tracker.conclude_with_coverage(
+            self.T0 + timedelta(minutes=5), interval_seconds=300
+        ) == (None, 0.0)
+
+    def test_a_longer_stretch_counts_as_the_whole_interval(self, tracker):
+        """After an interval that was not concluded, the time carries over."""
+        tracker.update(1000.0, self.T0)
+
+        _, coverage = tracker.conclude_with_coverage(
+            self.T0 + timedelta(minutes=8), interval_seconds=300
+        )
+
+        assert coverage == 1.0

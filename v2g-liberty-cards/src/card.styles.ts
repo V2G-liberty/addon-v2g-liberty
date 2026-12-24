@@ -1,6 +1,20 @@
 import { css } from 'lit';
 
+/* Number fields read right-aligned, so their digits line up. renderHaInput
+   gives them the class 'number'. The input itself is only reachable through
+   the part ha-input publishes (wa-input), which is how Home Assistant aligns
+   its own number rows; its --ha-input-text-align does not reach the input. A
+   part rule only works from a stylesheet, so a dialog that does not include
+   the styles below includes this one. */
+export const numberInputStyles = css`
+  ha-input.number::part(wa-input) {
+    text-align: end;
+  }
+`;
+
 export const styles = css`
+  ${numberInputStyles}
+
   .select-name {
     font-weigth: bold;
   }

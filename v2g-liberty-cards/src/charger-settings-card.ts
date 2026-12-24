@@ -1,6 +1,6 @@
 import { css, html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators';
-import { HassEntity, HassEvent } from 'home-assistant-js-websocket';
+import { HassEntity } from 'home-assistant-js-websocket';
 import { HomeAssistant, LovelaceCardConfig } from 'custom-card-helpers';
 
 import { renderEntityBlock, renderEntityRow, renderSettingsRow, renderButton, isFuseGuardActive } from './util/render';
@@ -10,6 +10,7 @@ import { callFunction } from './util/appdaemon';
 import { styles } from './card.styles';
 import { showChargerSettingsDialog } from './show-dialogs';
 import * as entityIds from './entity-ids';
+import { ResultSubscriptions } from './util/result-subscriptions';
 
 const tp = partial('settings.charger');
 const tc = partial('settings.common');
@@ -39,9 +40,14 @@ export class ChargerSettingsCard extends LitElement {
 
   private _hass: HomeAssistant;
   private _phaseLoaded: boolean = false;
-  private _unsubPhase: (() => void) | null = null;
-  private _unsubGrid: (() => void) | null = null;
-  private _unsubDetect: (() => void) | null = null;
+  // The phase is saved as part of the charger settings, in one call at the
+  // end of the settings flow. A grid settings change clears the charger
+  // phase (and changes whether it is required), so reload the phase info on
+  // that too.
+  private _subscriptions = new ResultSubscriptions(
+    ['save_charger_settings.result', 'save_grid_connection_settings.result'],
+    () => this._loadPhaseInfo()
+  );
 
   setConfig(config: LovelaceCardConfig) {}
 
@@ -51,7 +57,7 @@ export class ChargerSettingsCard extends LitElement {
     setLanguage(hass.locale?.language ?? (hass as any).language);
     if (firstSet) {
       this._loadPhaseInfo();
-      this._subscribeToPhaseEvents();
+      this._subscriptions.start(hass);
     }
     this._chargerSettingsInitialised =
       hass.states[entityIds.chargerSettingsInitialised];
@@ -158,41 +164,20 @@ export class ChargerSettingsCard extends LitElement {
     }
   }
 
-  private async _subscribeToPhaseEvents() {
-    // The phase is saved as part of the charger settings, in one call at the
-    // end of the settings flow.
-    this._unsubPhase = await this._hass.connection.subscribeEvents<HassEvent>(
-      () => this._loadPhaseInfo(),
-      'save_charger_settings.result'
-    );
-    // A grid settings change clears the charger phase (and changes whether it
-    // is required), so reload the phase info to reflect it immediately.
-    this._unsubGrid = await this._hass.connection.subscribeEvents<HassEvent>(
-      () => this._loadPhaseInfo(),
-      'save_grid_connection_settings.result'
-    );
-    // Phase detection from the charger settings sets the phase, so reload so
-    // the warning clears without a page reload.
-    this._unsubDetect = await this._hass.connection.subscribeEvents<HassEvent>(
-      () => this._loadPhaseInfo(),
-      'detect_charger_phase.result'
-    );
+  // Home Assistant keeps the card when the user switches views and puts it
+  // back on return without setting hass anew: subscribe again, and reload
+  // what a dialog may have saved meanwhile.
+  connectedCallback() {
+    super.connectedCallback();
+    if (this._hass && !this._subscriptions.active) {
+      this._subscriptions.start(this._hass);
+      this._loadPhaseInfo();
+    }
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    if (this._unsubPhase) {
-      this._unsubPhase();
-      this._unsubPhase = null;
-    }
-    if (this._unsubGrid) {
-      this._unsubGrid();
-      this._unsubGrid = null;
-    }
-    if (this._unsubDetect) {
-      this._unsubDetect();
-      this._unsubDetect = null;
-    }
+    this._subscriptions.stop();
   }
 
   private _renderChargerPhase() {

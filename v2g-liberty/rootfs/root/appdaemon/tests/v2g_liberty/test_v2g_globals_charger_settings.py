@@ -262,6 +262,7 @@ class TestSaveChargerSettings:
         globals_instance.fm_client_app.set_asset_attributes.assert_awaited_once_with(
             {"connected_to_phase": [2]}
         )
+        globals_instance.event_bus.emit_event.assert_any_call("charger_phase_changed")
 
     @pytest.mark.asyncio
     async def test_no_phase_in_the_save_writes_nothing(self, globals_instance):
@@ -272,6 +273,9 @@ class TestSaveChargerSettings:
             await asyncio.sleep(0)
 
         globals_instance.fm_client_app.set_asset_attributes.assert_not_awaited()
+        assert ("charger_phase_changed",) not in [
+            call.args for call in globals_instance.event_bus.emit_event.call_args_list
+        ]
 
     @pytest.mark.asyncio
     async def test_changed_type_switches_driver(self, globals_instance):

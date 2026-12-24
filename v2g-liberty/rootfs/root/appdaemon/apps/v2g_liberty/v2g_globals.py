@@ -1,6 +1,7 @@
 """Module to initialise settings and CONSTANTS"""
 
 import asyncio
+import functools
 import logging
 import math
 from datetime import datetime, timedelta, timezone
@@ -10,16 +11,68 @@ from zoneinfo import ZoneInfo
 from appdaemon.plugins.hass.hassapi import Hass
 
 from .fm_historical_importer import clear_import_flag, run_historical_import
+from .forecast_automations import (
+    ForecastTarget,
+    deactivate_forecast_automation,
+    ensure_forecast_automations,
+)
 from .notifier_util import Notifier
 from . import constants as c
 from .log_wrapper import get_class_method_logger
-from .grid_connection.charger_phase_detector import ChargerPhaseDetector
+from .grid_connection.charger_phase_detector import (
+    ChargerPhaseDetector,
+    detection_power_w,
+)
 from .grid_connection.fuse_guard import shared_power_sensors
 from .grid_connection.grid_entity_detector import detect_grid_entities
 from .grid_connection.meter_register_detector import detect_meter_registers
+from .recourse.reaction_log import SENSORS as REACTION_LOG_SENSORS
 from .chargers.factory import DEFAULT_CHARGER_TYPE, create_evse_client
 from .settings_manager import SettingsManager
+from .timer_utils import (
+    TIMER_PENDING,
+    cancel_timer_silent,
+    set_oneshot_timer,
+    set_recurring_timer,
+)
 from .util.conversion_util import parse_to_int  # noqa: F401  re-exported for main_app
+from .util.log_masking import (
+    MASK,
+    SECRET_SETTINGS,
+    error_for_the_log,
+    setting_for_the_log,
+    without_credentials,
+)
+
+_log = get_class_method_logger(module_name="v2g_globals")
+_SAVE_FAILED = "The settings could not be saved. Please try again."
+
+
+def _guard_credentials(result_event: str, **failure):
+    """For a callback that gets credentials from a dialog.
+
+    AppDaemon reports a callback that raises with its arguments: the dialog's
+    data, password included. Log only the type and the masked message, and
+    answer the dialog with ``failure``. A dialog that already got its answer
+    ignores a second one."""
+
+    def wrap(method):
+        @functools.wraps(method)
+        async def guarded(self, event=None, data=None, kwargs=None):
+            try:
+                return await method(self, event, data, kwargs)
+            except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+                _log(
+                    f"{method.__name__} failed: "
+                    f"{type(e).__name__}: {error_for_the_log(e)}",
+                    level="WARNING",
+                )
+                self.hass.fire_event(result_event, **failure)
+                return None
+
+        return guarded
+
+    return wrap
 
 
 class V2GLibertyGlobals:
@@ -99,12 +152,28 @@ class V2GLibertyGlobals:
         "entity_type": "input_number",
         "value_type": "int",
         "factory_default": 0,
+        "min": 0,
+        "max": 50,
     }
     SETTING_ENERGY_PRICE_MARKUP_PER_KWH = {
         "entity_name": "energy_price_markup_per_kwh",
         "entity_type": "input_number",
         "value_type": "float",
         "factory_default": 0,
+        "min": 0,
+        "max": 200,
+    }
+    # What the supplier pays on top of the market price per kWh fed in;
+    # negative when it withholds an amount (a feed-in fee). Entered VAT included,
+    # as the contract states it: the app adds no VAT to it.
+    # 0 is the bare market price, as before this setting.
+    SETTING_ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH = {
+        "entity_name": "energy_price_feed_in_payment_per_kwh",
+        "entity_type": "input_number",
+        "value_type": "float",
+        "factory_default": 0,
+        "min": -10,
+        "max": 10,
     }
 
     # The entity_name's to which the third party integration
@@ -180,7 +249,7 @@ class V2GLibertyGlobals:
         "factory_default": 1380,
         "min": 1380,
         "max": 25000,
-    }  # min is not used yet...
+    }
     SETTING_CHARGER_MAX_DISCHARGE_POWER = {
         "entity_name": "charger_max_discharging_power",
         "entity_type": "input_number",
@@ -188,7 +257,7 @@ class V2GLibertyGlobals:
         "factory_default": 1380,
         "min": 1380,
         "max": 25000,
-    }  # min is not used yet...
+    }
 
     # Settings related to car.
     # The values live in the "cars" list in the settings file (one car in this
@@ -355,6 +424,57 @@ class V2GLibertyGlobals:
     # success/fm_error to the UI before the frontend gives up.
     _FM_PROVISION_TIMEOUT: int = 45
     _grid_prov_in_flight: bool = False
+    _reaction_log_sensors_task: asyncio.Task | None = None
+    # Forecasting automations (with the reaction opt-in only): one run at a
+    # time, in the background. A request while one runs is remembered and
+    # done once that run ends, so a panel saved or removed meanwhile is not
+    # missed.
+    _forecast_automations_running: bool = False
+    _forecast_automations_wanted: bool = False
+    # Settings key of the ids of the forecasting automations the app switched
+    # off itself (a removed panel's). Only those are switched back on; one
+    # paused on the server by someone else stays paused.
+    _FORECAST_SWITCHED_OFF_KEY = "forecast_automations_switched_off"
+    # Settings key of the sensors whose forecasting automation is still to be
+    # switched off (a removed panel's, a phase's that is gone), as
+    # {"sensor": id, "label": name}. Kept until it is done, with or without
+    # the opt-in: once the sensor is gone from the settings, no later run
+    # knows it.
+    _FORECAST_TO_SWITCH_OFF_KEY = "forecast_automations_to_switch_off"
+    # Settings key of the Residential Load sensors of the last provisioning
+    # of the grid connection, phase → sensor id. A phase that is gone is
+    # then also recognised after a restart, when a provisioning failed
+    # (FlexMeasures not reachable) between the change and the restart.
+    _RESIDENTIAL_LOAD_SENSORS_KEY = "fm_residential_load_sensor_ids"
+    # A forecast run that could not finish (FlexMeasures not reachable, a
+    # refusal, the weather station lookup failed) is done again after an
+    # hour, at most this many times in a row.
+    _FORECAST_RETRY_DELAY: int = 3600
+    _FORECAST_RETRY_MAX: int = 3
+    _forecast_retry_timer: str = ""
+    _forecast_retries: int = 0
+    # The start of the first run in a row in which a panel waited because
+    # the weather station lookup failed; failures of another kind
+    # (FlexMeasures not reachable) do not count. The stations may not be
+    # public yet, so a panel waits for time, not for a number of runs: once
+    # this is _FORECAST_RETRY_MAX retries ago, it goes without irradiance.
+    # Panels saved one after the other in a few minutes all wait. Cleared
+    # once a run finishes.
+    _station_lookup_failing_since: datetime | None = None
+    # FlexMeasures not reachable when the client is initialised (at start-up,
+    # say after a power cut with the router still booting): tried again after
+    # one minute, then twice as long each time, up to fifteen minutes, until
+    # it works. Not for settings the user has to correct. A recurring timer,
+    # not a one-shot: AppDaemon discards timer callbacks that fire while the
+    # app's initialize() still runs, and with FlexMeasures and the calendar
+    # timing out that can take longer than the first wait. The next tick then
+    # still comes; each try replaces the timer.
+    # The memo that asks for the markup of the generic Dutch contract.
+    _MARKUP_ZERO_MEMO_ID = "nl_generic_markup_zero"
+    _FM_START_RETRY_FIRST_DELAY: int = 60
+    _FM_START_RETRY_MAX_DELAY: int = 900
+    _fm_start_retry_timer: str = ""
+    _fm_start_retry_delay: int = _FM_START_RETRY_FIRST_DELAY
 
     def __init__(self, hass: Hass, notifier: Notifier, event_bus=None):
         self.hass = hass
@@ -367,6 +487,7 @@ class V2GLibertyGlobals:
         self.use_vat_and_markup: bool = False
         self.energy_price_vat: int = 0
         self.energy_price_markup_per_kwh: float = 0
+        self.energy_price_feed_in_payment_per_kwh: float = 0
 
     async def initialize(self):
         self.__log("Initializing V2GLibertyGlobals")
@@ -379,6 +500,8 @@ class V2GLibertyGlobals:
 
         # For footer of notifications
         c.HA_NAME = config["location_name"]
+        c.HA_LATITUDE = config.get("latitude")
+        c.HA_LONGITUDE = config.get("longitude")
         # The currency is dictated by the energy provider so it is not retrieved from config here.
         self.__log(f"initialize | {c.HA_NAME=}, {c.TZ=}, local_now: {get_local_now()}.")
 
@@ -418,6 +541,9 @@ class V2GLibertyGlobals:
         self.hass.listen_event(self.__test_grid_entities, "test_grid_entities")
         self.hass.listen_event(self.__detect_grid_entities, "detect_grid_entities")
         self.hass.listen_event(self.__detect_charger_phase, "detect_charger_phase")
+        self.hass.listen_event(
+            self.__cancel_charger_phase_detection, "cancel_charger_phase_detection"
+        )
         self.hass.listen_event(self.__get_solar_panels, "get_solar_panels")
         self.hass.listen_event(self.__save_solar_panel, "save_solar_panel")
         self.hass.listen_event(self.__delete_solar_panel, "delete_solar_panel")
@@ -525,6 +651,7 @@ class V2GLibertyGlobals:
 
         await self.__initialise_notification_settings()
 
+    @_guard_credentials("save_calendar_settings.result", error=_SAVE_FAILED)
     async def __save_calendar_settings(self, event, data, kwargs):
         if data["source"] == "remoteCaldav":
             self.__store_setting("input_text.calendar_account_init_url", data["url"])
@@ -594,6 +721,7 @@ class V2GLibertyGlobals:
                 "charger_phase", {"connected_to_phase": phases}
             )
             self.__initialise_charger_phase_settings()
+            self.__signal_charger_phase_changed()
             asyncio.ensure_future(self.__write_charger_phase_to_fm())
 
         self.__store_setting("input_boolean.charger_settings_initialised", True)
@@ -756,10 +884,39 @@ class V2GLibertyGlobals:
     async def __save_electricity_contract_settings(self, event, data, kwargs):
         self.__log("Saving electricity contract settings")
         if data["contract"] == "nl_generic":
-            self.__store_setting("input_number.energy_price_vat", data["vat"])
-            self.__store_setting(
-                "input_number.energy_price_markup_per_kwh", data["markup"]
+            # Both are checked before either is stored: a refusal stores nothing.
+            vat, vat_error = self.__validate_price_component(
+                self.SETTING_ENERGY_PRICE_VAT, data.get("vat"), "VAT"
             )
+            markup, markup_error = self.__validate_price_component(
+                self.SETTING_ENERGY_PRICE_MARKUP_PER_KWH,
+                data.get("markup"),
+                "Purchase costs",
+            )
+            # Optional: a dialog from before this setting does not send it, and
+            # then the stored value stays.
+            feed_in, feed_in_error = None, None
+            if "feedInPayment" in data:
+                feed_in, feed_in_error = self.__validate_price_component(
+                    self.SETTING_ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH,
+                    data["feedInPayment"],
+                    "Feed-in payment",
+                )
+            error = vat_error or markup_error or feed_in_error
+            if error:
+                self.__log(
+                    f"refused electricity contract settings: {error}", level="WARNING"
+                )
+                self.hass.fire_event(
+                    "save_electricity_contract_settings.result", error=error
+                )
+                return
+            self.__store_setting("input_number.energy_price_vat", vat)
+            self.__store_setting("input_number.energy_price_markup_per_kwh", markup)
+            if feed_in is not None:
+                self.__store_setting(
+                    "input_number.energy_price_feed_in_payment_per_kwh", feed_in
+                )
         elif data["contract"] == "au_amber_electric":
             self.__store_setting(
                 "input_text.own_consumption_price_entity_id",
@@ -786,9 +943,28 @@ class V2GLibertyGlobals:
             use_vat_and_markup=self.use_vat_and_markup,
             energy_price_vat=self.energy_price_vat,
             markup_per_kwh=self.energy_price_markup_per_kwh,
+            feed_in_payment_per_kwh=self.energy_price_feed_in_payment_per_kwh,
         )
         self.__log("Completed saving electricity contract settings")
 
+    @staticmethod
+    def __validate_price_component(setting: dict, raw, label: str):
+        """Refuse, do not clamp, like the car values. Above all an empty value
+        must never be stored: converting it fails at every start. 0 is fine."""
+        low, high = setting["min"], setting["max"]
+        whole = setting["value_type"] == "int"
+        try:
+            # float(True) is 1.0, so a boolean has to be stopped before it.
+            value = math.nan if isinstance(raw, bool) else float(raw)
+        except (TypeError, ValueError):
+            value = math.nan
+        # A NaN fails the range check too, so text and empty land here as well.
+        if not low <= value <= high or (whole and not value.is_integer()):
+            kind = "a whole number" if whole else "a number"
+            return None, f"{label} must be {kind} between {low} and {high}."
+        return (int(value) if whole else value), None
+
+    @_guard_credentials("save_schedule_settings.result", error=_SAVE_FAILED)
     async def __save_schedule_settings(self, event, data, kwargs):
         self.__store_setting("input_text.fm_account_username", data["username"])
         self.__store_setting("input_text.fm_account_password", data["password"])
@@ -851,6 +1027,12 @@ class V2GLibertyGlobals:
             panels = []
         c.SOLAR_PANELS = panels
         self.__log(f"Solar panels: {len(panels)} configured")
+
+    def __signal_solar_panels_changed(self):
+        """Let data_monitor register its PV listeners on the saved panels,
+        without an app restart."""
+        if self.event_bus is not None:
+            self.event_bus.emit_event("solar_panels_changed")
 
     def __initialise_grid_connection_settings(self):
         """Load grid connection settings from JSON and set constants."""
@@ -945,10 +1127,13 @@ class V2GLibertyGlobals:
             return
 
         # The charger phase is a phase number, tied to the order of the
-        # consumption sensors: detection reads only those. Another number of
-        # phases or other consumption sensors may make it point at another
+        # consumption sensors. Detection reads consumption minus production
+        # per phase, but the consumption sensors set the order. Another number
+        # of phases or other consumption sensors may make it point at another
         # phase, so it is cleared for re-detection. Other production sensors
-        # alone leave it valid.
+        # alone leave it valid: they could at worst make a new detection fail
+        # (the discharge test pointing elsewhere), never point the stored
+        # phase at another one.
         old = self.v2g_settings.get_object("grid_connection") or {}
         phases_changed = old.get("phases") != phases
         consumption_changed = old.get("consumption_entities") != consumption
@@ -1011,7 +1196,7 @@ class V2GLibertyGlobals:
         if phases_changed or consumption_changed:
             self.v2g_settings.store_object(
                 "charger_phase",
-                {"connected_to_phase": None, "detected_at": None},
+                {"connected_to_phase": None},
             )
             self.__initialise_charger_phase_settings()
             asyncio.ensure_future(self.__write_charger_phase_to_fm())
@@ -1291,6 +1476,8 @@ class V2GLibertyGlobals:
 
         self.v2g_settings.store_object("solar_panels", panels)
         self.__initialise_solar_panel_settings()
+        self.__signal_solar_panels_changed()
+        self.__ensure_forecast_automations_soon()
         self.hass.fire_event("save_solar_panel.result", solar_panels=c.SOLAR_PANELS)
 
     async def __provision_solar_panel_assets(self, panel: dict) -> None:
@@ -1419,6 +1606,10 @@ class V2GLibertyGlobals:
 
         self.v2g_settings.store_object("solar_panels", new_panels)
         self.__initialise_solar_panel_settings()
+        self.__signal_solar_panels_changed()
+        self.__switch_off_forecast_soon(
+            deleted.get("fm_sensor_id"), deleted.get("name") or ""
+        )
         self.hass.fire_event("delete_solar_panel.result", solar_panels=c.SOLAR_PANELS)
 
     async def __detect_grid_entities(self, event, data, kwargs):
@@ -1557,6 +1748,7 @@ class V2GLibertyGlobals:
         )
 
         # All FM calls succeeded — publish the ids atomically.
+        previous_residential_ids = self.__stored_residential_load_ids()
         c.FM_MAINS_CONNECTION_ASSET_ID = mains_asset_id
         c.FM_GRID_CONSUMPTION_SENSOR_IDS = consumption_ids
         c.FM_GRID_PRODUCTION_SENSOR_IDS = production_ids
@@ -1581,6 +1773,57 @@ class V2GLibertyGlobals:
         # The flex-context is built before provisioning at start-up; rebuild it
         # so the next schedule request carries the aggregate sensors.
         await self.__set_fm_optimisation_context()
+        # A phase that is gone (three phases to one) leaves its sensor in
+        # FlexMeasures; its forecast would keep running on no data.
+        for phase, sensor_id in sorted(previous_residential_ids.items()):
+            if sensor_id and sensor_id not in residential_ids.values():
+                self.__switch_off_forecast_soon(sensor_id, f"Residential Load L{phase}")
+        # Stored after the switch-offs are: a restart in between still knows
+        # either the phases that are gone or the switch-offs to do.
+        self.v2g_settings.store_object(
+            self._RESIDENTIAL_LOAD_SENSORS_KEY,
+            {str(phase): sensor_id for phase, sensor_id in residential_ids.items()},
+        )
+        # Only now do the Residential Load sensors exist (the panels' exist
+        # since they were saved), so their forecasts can be set up.
+        self.__ensure_forecast_automations_soon()
+        self.__ensure_reaction_log_sensors_soon(mains_asset_id)
+
+    def __ensure_reaction_log_sensors_soon(self, mains_asset_id: int):
+        """Create the reaction log's sensors (recourse/reaction_log.py) in the
+        background, after and apart from the grid sensors: a refusal or a slow
+        server leaves the grid connection as it is, and a save does not wait
+        for them. A failure is only logged; the next provisioning, at the next
+        start or save, tries again. Not shown on the asset's page."""
+        task = self._reaction_log_sensors_task
+        if task is not None and not task.done():
+            return
+        self._reaction_log_sensors_task = asyncio.create_task(
+            self.__ensure_reaction_log_sensors(mains_asset_id)
+        )
+
+    async def __ensure_reaction_log_sensors(self, mains_asset_id: int):
+        ids: dict[str, int] = {}
+        try:
+            for key, (name, resolution, unit) in REACTION_LOG_SENSORS.items():
+                ids[key] = await asyncio.wait_for(
+                    self.fm_client_app.ensure_sensor(
+                        name=name,
+                        unit=unit,
+                        asset_id=mains_asset_id,
+                        event_resolution=resolution,
+                    ),
+                    timeout=self._FM_PROVISION_TIMEOUT,
+                )
+        except Exception as e:  # noqa: BLE001  # best effort, see the docstring
+            self.__log(
+                "Could not create the reaction log's sensors; it sends nothing "
+                f"until the next start or save: {error_for_the_log(e)}",
+                level="WARNING",
+            )
+            return
+        c.FM_REACTION_LOG_SENSOR_IDS = ids
+        self.__log(f"Reaction log sensors: {ids}.")
 
     async def __provision_grid_assets_best_effort(self):
         """Provision FM grid assets in the background (startup / FM reconnect).
@@ -1609,6 +1852,219 @@ class V2GLibertyGlobals:
         # FlexMeasures meanwhile, is brought in line without a save.
         if c.GRID_CONSUMPTION_ENTITIES:
             await self.__write_charger_phase_to_fm()
+
+    # ── Forecasting automations (reaction opt-in only) ─────────────────
+
+    def __forecast_targets(self) -> list[ForecastTarget]:
+        """The house's Residential Load per phase and every provisioned panel."""
+        targets = [
+            ForecastTarget(
+                c.FM_MAINS_CONNECTION_ASSET_ID,
+                sensor_id,
+                f"Residential Load L{phase}",
+                solar=False,
+            )
+            for phase, sensor_id in sorted(c.FM_RESIDENTIAL_LOAD_SENSOR_IDS.items())
+            if sensor_id
+        ]
+        for panel in c.SOLAR_PANELS:
+            asset_id, sensor_id = panel.get("fm_asset_id"), panel.get("fm_sensor_id")
+            if asset_id and sensor_id:
+                label = panel.get("name") or f"Solar panel {sensor_id}"
+                targets.append(ForecastTarget(asset_id, sensor_id, label, solar=True))
+        return targets
+
+    def __ensure_forecast_automations_soon(self, from_retry: bool = False):
+        """Give the house and the panels their forecasting automations in
+        FlexMeasures, in the background, with the reaction opt-in only.
+        Switch-offs still to do are done also without it. A run not started
+        by a retry (a saved panel, the grid connection provisioned) gets its
+        own series of retries."""
+        # Late import: fm_client imports this module.
+        from .fm_client import reaction_opt_in_on
+
+        if not from_retry:
+            self._forecast_retries = 0
+        if reaction_opt_in_on():
+            self._forecast_automations_wanted = True
+        elif not self.__forecast_to_switch_off():
+            return
+        self.__start_forecast_automations_run()
+
+    def __switch_off_forecast_soon(self, sensor_id: int | None, label: str):
+        """Switch off the forecasting automation of a sensor that is no longer
+        used, in the background. Also without the opt-in: it may have been on
+        when the automation was made. Kept in the settings until it is done."""
+        if sensor_id is None:
+            return
+        pending = self.__forecast_to_switch_off()
+        if all(item["sensor"] != sensor_id for item in pending):
+            pending.append({"sensor": sensor_id, "label": label})
+            self.v2g_settings.store_object(self._FORECAST_TO_SWITCH_OFF_KEY, pending)
+        self.__start_forecast_automations_run()
+
+    def __stored_residential_load_ids(self) -> dict[int, int]:
+        """The Residential Load sensors of the last provisioning, per phase,
+        as stored; also from before a restart. Before anything is stored
+        (the first start after the update), the ones in memory."""
+        stored = self.v2g_settings.get_object(self._RESIDENTIAL_LOAD_SENSORS_KEY)
+        if not isinstance(stored, dict):
+            return dict(c.FM_RESIDENTIAL_LOAD_SENSOR_IDS)
+        return {
+            int(phase): sensor_id
+            for phase, sensor_id in stored.items()
+            if str(phase).isdigit() and isinstance(sensor_id, int)
+        }
+
+    def __forecast_to_switch_off(self) -> list[dict]:
+        """The sensors whose forecasting automation is still to be switched
+        off, as stored; an odd entry is left out."""
+        stored = self.v2g_settings.get_object(self._FORECAST_TO_SWITCH_OFF_KEY)
+        if not isinstance(stored, list):
+            return []
+        return [
+            item
+            for item in stored
+            if isinstance(item, dict) and isinstance(item.get("sensor"), int)
+        ]
+
+    def __forget_forecast_switch_off(self, sensor_id: int):
+        pending = self.__forecast_to_switch_off()
+        self.v2g_settings.store_object(
+            self._FORECAST_TO_SWITCH_OFF_KEY,
+            [item for item in pending if item["sensor"] != sensor_id],
+        )
+
+    def __start_forecast_automations_run(self):
+        """No await before the run is claimed, so calls close together start
+        one run; a call during a run makes it go round once more."""
+        if self._forecast_automations_running:
+            return
+        self._forecast_automations_running = True
+        asyncio.ensure_future(self.__run_forecast_automations())
+
+    async def __run_forecast_automations(self):
+        """Switching off and creating in one run, switching off first.
+
+        In one run, a panel removed while its automation is being created is
+        switched off in the next round, after the creation. Switching off
+        first also means a panel removed and added again ends up switched on.
+        Each switch-off is tried once per run; one that fails stays stored and
+        makes the run unfinished, so it is tried again with the retries.
+        """
+        switch_off_failed = creating_unfinished = False
+        tried: set[int] = set()
+        try:
+            switched_off = self.__forecast_switched_off()
+            while True:
+                todo = [
+                    item
+                    for item in self.__forecast_to_switch_off()
+                    if item["sensor"] not in tried
+                ]
+                if todo:
+                    sensor_id = todo[0]["sensor"]
+                    tried.add(sensor_id)
+                    done = await deactivate_forecast_automation(
+                        self.fm_client_app.client,
+                        c.FM_MAINS_CONNECTION_ASSET_ID,
+                        sensor_id,
+                        todo[0].get("label") or "",
+                        self.__log,
+                        switched_off=switched_off,
+                    )
+                    self.__store_forecast_switched_off(switched_off)
+                    if done:
+                        self.__forget_forecast_switch_off(sensor_id)
+                    else:
+                        switch_off_failed = True
+                elif self._forecast_automations_wanted:
+                    self._forecast_automations_wanted = False
+                    started = get_local_now()
+                    outcome = await ensure_forecast_automations(
+                        self.fm_client_app.client,
+                        c.FM_MAINS_CONNECTION_ASSET_ID,
+                        self.__forecast_targets(),
+                        c.HA_LATITUDE,
+                        c.HA_LONGITUDE,
+                        self.__log,
+                        switched_off=switched_off,
+                        last_try=self.__station_wait_over(started),
+                    )
+                    self.__store_forecast_switched_off(switched_off)
+                    creating_unfinished = outcome.unfinished
+                    if outcome.waiting_for_station:
+                        if self._station_lookup_failing_since is None:
+                            self._station_lookup_failing_since = started
+                    elif not outcome.unfinished:
+                        self._station_lookup_failing_since = None
+                else:
+                    break
+        finally:
+            self._forecast_automations_running = False
+        await self.__plan_forecast_retry(switch_off_failed or creating_unfinished)
+
+    def __station_wait_over(self, now: datetime) -> bool:
+        """Whether panels have waited long enough for the weather station:
+        the first failed lookup in a row is _FORECAST_RETRY_MAX retries ago.
+        Measured from the start of that run to the start of this one, so
+        the last retry of its series (each planned after the run before it
+        ended) is never early."""
+        since = self._station_lookup_failing_since
+        return since is not None and now - since >= timedelta(
+            seconds=self._FORECAST_RETRY_MAX * self._FORECAST_RETRY_DELAY
+        )
+
+    async def __plan_forecast_retry(self, unfinished: bool):
+        """After a run that could not finish, plan one more an hour later, at
+        most _FORECAST_RETRY_MAX times in a row. Otherwise a failure at
+        start-up waited for the next restart."""
+        if not unfinished:
+            self._forecast_retries = 0
+            return
+        if self._forecast_retries >= self._FORECAST_RETRY_MAX:
+            self.__log(
+                f"Forecasting automations still unfinished after "
+                f"{self._FORECAST_RETRY_MAX} retries; the next try is at the "
+                f"next start of the app or the next change of the panels.",
+                level="WARNING",
+            )
+            self._forecast_retries = 0
+            return
+        self._forecast_retries += 1
+        self.__log(
+            f"Forecasting automations unfinished; trying again in an hour "
+            f"(retry {self._forecast_retries} of {self._FORECAST_RETRY_MAX})."
+        )
+        handle = self._forecast_retry_timer
+        self._forecast_retry_timer = TIMER_PENDING
+        self._forecast_retry_timer = await set_oneshot_timer(
+            self.hass,
+            handle,
+            self.__retry_forecast_automations,
+            delay=self._FORECAST_RETRY_DELAY,
+        )
+
+    async def __retry_forecast_automations(self, kwargs: dict | None = None):
+        """Timer callback for __plan_forecast_retry."""
+        self._forecast_retry_timer = ""
+        self.__ensure_forecast_automations_soon(from_retry=True)
+
+    def __forecast_switched_off(self) -> set[int]:
+        """The ids of the forecasting automations the app switched off."""
+        stored = self.v2g_settings.get_object(self._FORECAST_SWITCHED_OFF_KEY)
+        if not isinstance(stored, list):
+            return set()
+        return {i for i in stored if isinstance(i, int)}
+
+    def __store_forecast_switched_off(self, switched_off: set[int]):
+        """Keep the ids in the settings, so a restart between switching off
+        and on does not turn the app's own switch-off into a pause it leaves
+        alone. Written only when they changed."""
+        ids = sorted(switched_off)
+        stored = self.v2g_settings.get_object(self._FORECAST_SWITCHED_OFF_KEY, [])
+        if ids != stored:
+            self.v2g_settings.store_object(self._FORECAST_SWITCHED_OFF_KEY, ids)
 
     async def __on_fm_connection_status(self, state):
         """Self-heal grid provisioning when FlexMeasures becomes reachable.
@@ -1640,6 +2096,14 @@ class V2GLibertyGlobals:
             return
         c.CHARGER_CONNECTED_TO_PHASE = data.get("connected_to_phase", None)
         self.__log(f"Charger connected to phase: {c.CHARGER_CONNECTED_TO_PHASE}")
+
+    def __signal_charger_phase_changed(self):
+        """Let the fuse guard write its sensor now: it reads the phase live,
+        but its sensor, which the charger card shows, would otherwise wait
+        for its next tick. Not after the grid settings: grid_settings_changed
+        covers that."""
+        if self.event_bus is not None:
+            self.event_bus.emit_event("charger_phase_changed")
 
     async def __write_charger_phase_to_fm(self):
         """Record the charger's phase(s) on its FlexMeasures asset, as solar
@@ -1728,9 +2192,10 @@ class V2GLibertyGlobals:
         )
 
     async def __detect_charger_phase(self, event, data, kwargs):
-        """Run automatic charger phase detection.
+        """Run automatic charger phase detection, from the charger dialog.
 
-        Triggered from the UI or automatically when conditions are met.
+        Stores nothing: the dialog proposes the detected phase, and its Save
+        stores it, like everything else in that flow.
         """
         self.__log("called")
 
@@ -1746,23 +2211,23 @@ class V2GLibertyGlobals:
             hass=self.hass,
             evse_client=self.evse_client_app,
             log=self.__log,
-            grid_entities=c.GRID_CONSUMPTION_ENTITIES,
-            charge_power_w=c.CHARGER_MAX_CHARGE_POWER,
+            consumption_entities=c.GRID_CONSUMPTION_ENTITIES,
+            production_entities=c.GRID_PRODUCTION_ENTITIES,
+            charge_power_w=detection_power_w(
+                c.CHARGER_MAX_CHARGE_POWER, c.GRID_CAPACITY_PER_PHASE
+            ),
+            run_id=data.get("run_id"),
         )
         result = await detector.run()
-
-        if result["success"]:
-            self.v2g_settings.store_object(
-                "charger_phase",
-                {
-                    "connected_to_phase": result["connected_to_phase"],
-                    "detected_at": result["detected_at"],
-                },
-            )
-            self.__initialise_charger_phase_settings()
-            asyncio.ensure_future(self.__write_charger_phase_to_fm())
-
         self.hass.fire_event("detect_charger_phase.result", **result)
+
+    async def __cancel_charger_phase_detection(self, event, data, kwargs):
+        """The charger dialog was closed, or left or saved another way,
+        while a detection ran."""
+        if ChargerPhaseDetector.request_cancel(data.get("run_id")):
+            self.__log("Phase detection cancelled from the dialog.")
+        else:
+            self.__log("Cancel from the dialog for a detection not running (yet).")
 
     # ── Grid entity validation ─────────────────────────────────────────
 
@@ -1865,6 +2330,9 @@ class V2GLibertyGlobals:
             failed=failed,
         )
 
+    @_guard_credentials(
+        "test_caldav_connection.result", msg="Failed to connect", calendars=None
+    )
     async def __test_caldav_connection(self, event=None, data=None, kwargs=None):
         self.__log("called")
         url = data["url"]
@@ -1960,6 +2428,9 @@ class V2GLibertyGlobals:
             max_available_power=max_available_power,
         )
 
+    @_guard_credentials(
+        "test_schedule_connection.result", msg="Failed to connect", assets=None
+    )
     async def __test_schedule_connection(self, event, data, kwargs):
         self.__log("called")
         username = data["username"]
@@ -1980,7 +2451,10 @@ class V2GLibertyGlobals:
             )
             msg = "Successfully connected"
         except Exception as e:
-            self.__log(f"failed. Exception: '{e}'.", level="WARNING")
+            self.__log(
+                f"failed. {type(e).__name__}: {error_for_the_log(e)}",
+                level="WARNING",
+            )
             assets = None
             msg = "Failed to connect"
 
@@ -2138,6 +2612,8 @@ class V2GLibertyGlobals:
         - set the setting-entity setting_value to the default that is set in constants
         if not empty:
         - return the setting_value of the setting-entity
+        A stored value that cannot be converted to the setting's type counts as
+        empty: the factory default replaces it.
         """
         entity_name = setting_object["entity_name"]
         entity_type = setting_object["entity_type"]
@@ -2162,6 +2638,51 @@ class V2GLibertyGlobals:
 
         # read the setting from store, write to UI and return it so the constant can be set.
         return_value = ""
+        if stored_setting_value is not None:
+            try:
+                return_value, has_changed = await self.__check_and_convert_value(
+                    setting_object, stored_setting_value
+                )
+            except (TypeError, ValueError, OverflowError):
+                # A number that cannot be converted, such as the "" an older
+                # electricity contract dialog could store. Raising here aborted
+                # kick_off_settings at every start, and with it the whole app.
+                self.__log(
+                    f"stored value "
+                    f"'{setting_for_the_log(entity_id, stored_setting_value)}' "
+                    f"of '{entity_id}' is not "
+                    f"a valid {setting_object.get('value_type', 'str')}; "
+                    f"replacing it with the factory default.",
+                    level="WARNING",
+                )
+                # Tell the user too: running on a default (a markup of 0, say)
+                # gives a wrong schedule without anything looking wrong.
+                name = setting_entity.get("attributes", {}).get(
+                    "friendly_name", entity_id
+                )
+                self.notifier.post_sticky_memo(
+                    message=(
+                        f"The stored value of '{name}' could not be read and is now "
+                        f"{setting_object['factory_default']}. Please check it in "
+                        f"the V2G Liberty settings."
+                    ),
+                    title="Automatically adjusted setting",
+                    memo_id=f"auto_adjusted_setting_{entity_id}",
+                )
+                stored_setting_value = None
+            else:
+                if has_changed:
+                    # Store the value within the limits, or the memo about
+                    # it came back at every start.
+                    self.__store_setting(
+                        entity_id=entity_id, setting_value=return_value
+                    )
+                # Write that to HA for UI and return this value to set in constants
+                await self.__write_setting_to_ha(
+                    setting=setting_object,
+                    setting_value=return_value,
+                    source="settings",
+                )
         if stored_setting_value is None:
             # v2g_setting was empty, populate it with the factory default from settings_object
             factory_default = setting_object["factory_default"]
@@ -2196,27 +2717,16 @@ class V2GLibertyGlobals:
                         f"setting '{entity_id}' has no stored value, "
                         f"no factory_default, no value in UI."
                     )
-        else:
-            # Initial call with relevant v2g_setting.
-            # Write that to HA for UI and return this value to set in constants
-            return_value, has_changed = await self.__check_and_convert_value(
-                setting_object, stored_setting_value
-            )
-            await self.__write_setting_to_ha(
-                setting=setting_object,
-                setting_value=return_value,
-                source="settings",
-            )
         # TODO: notify user of changed setting
         # Just for logging
         # Not an exact match of the constant name but good enough for logging
         message = f"set c.{entity_name.upper()} to"
         attributes = setting_entity.get("attributes", {})
         mode = attributes.get("mode", "none").lower()
-        if mode == "password":
-            message = f"{message} ********"
+        if mode == "password" or entity_id in SECRET_SETTINGS:
+            message = f"{message} {MASK}"
         else:
-            message = f"{message} '{return_value}'"
+            message = f"{message} '{without_credentials(return_value)}'"
 
         uom = attributes.get("unit_of_measurement")
         if uom:
@@ -2457,14 +2967,33 @@ class V2GLibertyGlobals:
                 setting_object=self.SETTING_INTEGRATION_CALENDAR_ENTITY_NAME,
             )
 
-        res = await self.calendar_client.initialise_calendar()
+        try:
+            res = await self.calendar_client.initialise_calendar()
+        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            # The start-up of the whole app waits on this; a calendar that
+            # fails in a way nobody foresaw must not stop it. The calendar
+            # client catches what it knows; this is the last net.
+            self.__log(
+                "Calendar could not be initialised: "
+                f"{type(e).__name__}: {error_for_the_log(e)}",
+                level="WARNING",
+            )
+            return
         self.__log(f"init reservations_calendar result: '{res}'.")
 
         self.__log("completed")
 
-    async def __initialise_fm_client_settings(self):
-        # Split for future when the python lib fm_client_app is used: that needs to be re-inited
+    async def __initialise_fm_client_settings(self) -> bool:
+        """Read the FlexMeasures settings, connect and read the sensors.
+
+        Returns whether the client is ready. When FlexMeasures cannot be
+        reached, it is tried again on a timer; without that, the sensor ids
+        stayed 0 and every schedule request failed until a restart."""
         self.__log("called")
+        # A save of the settings, or the retry itself, replaces a retry that
+        # is still waiting. Taken before the first await.
+        handle, self._fm_start_retry_timer = self._fm_start_retry_timer, ""
+        await cancel_timer_silent(self.hass, handle)
 
         is_initialised = await self.__process_setting(
             setting_object=self.SCHEDULE_SETTINGS_INITIALISED
@@ -2473,7 +3002,7 @@ class V2GLibertyGlobals:
             self.hass.log(
                 "Historical import: skipping, FM client settings not yet configured."
             )
-            return
+            return False
 
         c.FM_ACCOUNT_USERNAME = await self.__process_setting(
             setting_object=self.SETTING_FM_ACCOUNT_USERNAME,
@@ -2495,16 +3024,47 @@ class V2GLibertyGlobals:
             setting_object=self.SETTING_FM_ASSET
         )
 
-        init_result = await self.fm_client_app.initialise_and_test_fm_client()
+        try:
+            init_result = await self.fm_client_app.initialise_and_test_fm_client()
+        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            # Not foreseen: treated as not reachable, so it is tried again
+            # and the start-up of the app goes on.
+            init_result = f"{type(e).__name__}: {e}"
         if init_result != "Successfully connected":
-            self.__log(
-                f"FlexMeasures client initialisation failed: {init_result}",
-                level="WARNING",
-            )
             await self.fm_client_app.set_fm_connection_status(
                 connected=False, error_message=str(init_result)
             )
-            return
+            if isinstance(init_result, Exception):
+                # A refused login or a malformed setting: trying again does
+                # not help. Saving corrected settings initialises again. A
+                # server that does not answer (a str result) may be back
+                # later, so that is tried again.
+                self.__log(
+                    f"FlexMeasures client initialisation failed: {init_result}",
+                    level="WARNING",
+                )
+                self._fm_start_retry_delay = self._FM_START_RETRY_FIRST_DELAY
+                return False
+            delay = self._fm_start_retry_delay
+            self.__log(
+                f"FlexMeasures client initialisation failed: {init_result}. "
+                f"Trying again in {delay} s.",
+                level="WARNING",
+            )
+            self._fm_start_retry_delay = min(2 * delay, self._FM_START_RETRY_MAX_DELAY)
+            handle = self._fm_start_retry_timer
+            self._fm_start_retry_timer = TIMER_PENDING
+            self._fm_start_retry_timer = await set_recurring_timer(
+                self.hass,
+                handle,
+                self.__retry_fm_client_settings,
+                # "now": the first tick after one interval. AppDaemon adds
+                # an offset in "now+N" to the interval, not to now.
+                start="now",
+                interval=delay,
+            )
+            return False
+        self._fm_start_retry_delay = self._FM_START_RETRY_FIRST_DELAY
         sensors = await self.fm_client_app.get_fm_sensors_by_asset_name(c.FM_ASSET_NAME)
         await self.__process_fm_sensors(sensors)
         await self.__set_fm_optimisation_context()
@@ -2518,6 +3078,15 @@ class V2GLibertyGlobals:
         asyncio.ensure_future(self.__provision_grid_assets_best_effort())
 
         self.__log("completed")
+        return True
+
+    async def __retry_fm_client_settings(self, kwargs: dict | None = None):
+        """Timer callback: initialise the FlexMeasures client again, and on
+        success ask for a schedule now instead of at the next 15-minute
+        check."""
+        if await self.__initialise_fm_client_settings():
+            self.__log("FlexMeasures client initialised on a retry.")
+            await self.v2g_main_app.set_next_action(v2g_args="fm_client_initialised")
 
     def __set_fm_user_id(self, user_id: int):
         """Persist the FM user_id and reset account-derived values if it changed.
@@ -2775,12 +3344,68 @@ class V2GLibertyGlobals:
             self.energy_price_markup_per_kwh = await self.__process_setting(
                 setting_object=self.SETTING_ENERGY_PRICE_MARKUP_PER_KWH,
             )
+            self.energy_price_feed_in_payment_per_kwh = await self.__process_setting(
+                setting_object=self.SETTING_ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH,
+            )
         else:
             # Reset to defaults when not using VAT/markup
             self.energy_price_vat = 0
             self.energy_price_markup_per_kwh = 0
+            self.energy_price_feed_in_payment_per_kwh = 0
+        # For the prices that fm_client sends.
+        c.ENERGY_PRICE_VAT = self.energy_price_vat
+        c.ENERGY_PRICE_MARKUP_PER_KWH = self.energy_price_markup_per_kwh
+        c.ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH = (
+            self.energy_price_feed_in_payment_per_kwh
+        )
+        self.__remind_of_a_markup_of_zero()
 
         await self.__set_fm_optimisation_context()
+
+    def __remind_of_a_markup_of_zero(self):
+        """A memo while the generic Dutch contract has a markup of 0.
+
+        The dialog of 0.9.1 filled in 0 and said it could stay 0, so many
+        users have it. From 1 January 2027 the markup and VAT make the price
+        of taking from the grid; with 0 the schedules count that energy at
+        the bare market price, while every kWh costs at least the energy tax.
+        Nothing on the dashboard shows it, so the memo stays until fixed."""
+        if self.use_vat_and_markup and not self.energy_price_markup_per_kwh:
+            self.__log(
+                "Generic Dutch contract with a markup of 0: posting a memo.",
+                level="WARNING",
+            )
+            # Dutch first: only users of a Dutch contract see this memo. The
+            # English below is for those whose Home Assistant is in English.
+            self.notifier.post_sticky_memo(
+                message=(
+                    "Je energiecontract heeft inkoopkosten van 0. Vanaf 1 januari "
+                    "2027, als de salderingsregeling stopt, rekent V2G Liberty met "
+                    "de inkoopkosten en de btw uit wat stroom van het net je kost. "
+                    "Met inkoopkosten van 0 rekenen je schema's met de kale "
+                    "marktprijs, "
+                    "en die is te laag: elke kWh kost minstens de energiebelasting."
+                    "\n\n"
+                    "Vul bij de instellingen van het energiecontract in V2G Liberty "
+                    "je inkoopkosten in (de inkoopvergoeding van je leverancier plus "
+                    "de energiebelasting, per kWh, excl. btw) en de btw.\n\n"
+                    "---\n\n"
+                    "Your electricity contract has purchase costs of 0. From 1 January "
+                    "2027, when net metering (saldering) ends, V2G Liberty uses the "
+                    "purchase costs and the VAT to work out what taking electricity "
+                    "from the grid costs you. With purchase costs of 0 your "
+                    "schedules count "
+                    "that at the bare market price, which is too low: every kWh "
+                    "costs at least the energy tax.\n\n"
+                    "Please enter your purchase costs (your supplier's fee plus the "
+                    "energy tax, per kWh, excl. VAT) and the VAT in the "
+                    "electricity contract settings of V2G Liberty."
+                ),
+                title="Vul de inkoopkosten van je energiecontract in",
+                memo_id=self._MARKUP_ZERO_MEMO_ID,
+            )
+        else:
+            self.notifier.dismiss_sticky_memo(self._MARKUP_ZERO_MEMO_ID)
 
     async def __set_fm_optimisation_context(self):
         is_electricity_contract_initialised = await self.__process_setting(
@@ -2848,11 +3473,15 @@ class V2GLibertyGlobals:
         max_value = setting_object.get("max", None)
         if value_type == "float":
             return_value = float(value_to_convert)
+            if not math.isfinite(return_value):
+                # nan or inf, from a hand-edited file: unreadable, like "".
+                # Clamping would have turned an inf markup into the maximum.
+                raise ValueError(f"not a finite number: {value_to_convert}")
             rv = return_value
-            if min_value:
+            if min_value is not None:
                 min_value = float(min_value)
                 rv = max(min_value, return_value)
-            if max_value:
+            if max_value is not None:
                 max_value = float(max_value)
                 # rv, not return_value: comparing the original again undid
                 # the minimum, so a value below it passed unchanged.
@@ -2864,10 +3493,10 @@ class V2GLibertyGlobals:
             # Assume int
             return_value = int(float(value_to_convert))
             rv = return_value
-            if min_value:
+            if min_value is not None:
                 min_value = int(float(min_value))
                 rv = max(min_value, return_value)
-            if max_value:
+            if max_value is not None:
                 max_value = int(float(max_value))
                 # rv, not return_value: comparing the original again undid
                 # the minimum, so a value below it passed unchanged.

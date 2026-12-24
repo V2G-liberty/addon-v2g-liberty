@@ -38,6 +38,8 @@ def v2g(monkeypatch):
     hass.log = MagicMock()
     hass.get_state = AsyncMock(return_value="Automatic")
     app = V2Gliberty(hass=hass, event_bus=MagicMock(), notifier=AsyncMock())
+    # As it is: not async.
+    app.notifier.clear_notification = MagicMock()
     app.scheduling_timers_lock = asyncio.Lock()
     app.in_boost_to_reach_min_soc = False
     app.back_to_max_soc = None

@@ -994,8 +994,8 @@ export class EditSolarPanelDialog extends DialogBase {
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 12px;
+        gap: 10px;
+        padding: 12px 16px;
         border: 1px solid var(--divider-color);
         border-radius: 12px;
         cursor: pointer;
@@ -1009,6 +1009,8 @@ export class EditSolarPanelDialog extends DialogBase {
       .phase-card.selected {
         border-color: var(--primary-color);
         border-width: 2px;
+        /* One px less, so the thicker border does not shift the content. */
+        padding: 11px 15px;
         background: color-mix(in srgb, var(--primary-color) 5%, transparent);
       }
       .phase-subtitle {

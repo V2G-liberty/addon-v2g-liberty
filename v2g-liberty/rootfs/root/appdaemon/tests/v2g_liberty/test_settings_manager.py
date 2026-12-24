@@ -424,6 +424,27 @@ def test_store_setting(os_replace_mock, settings_manager, json_dump_mock):
 
 @patch("builtins.open", mock_open())
 @patch("os.replace")
+def test_the_debug_log_shows_no_credentials(
+    os_replace_mock, settings_manager, json_dump_mock, log_mock
+):
+    """Logs are shared for support, also at DEBUG."""
+    settings_manager.settings = {}
+    with patch("json.dump", json_dump_mock):
+        settings_manager.store_setting(
+            "input_text.calendar_account_init_url", "https://me:pw1@cal.example/dav"
+        )
+        settings_manager.store_setting("input_text.fm_account_password", "pw2")
+        settings_manager.store_setting("input_text.calendar_account_password", "pw3")
+
+    logged = str(log_mock.call_args_list)
+    for secret in ("pw1", "pw2", "pw3"):
+        assert secret not in logged
+    # Stored as given.
+    assert settings_manager.settings["input_text.fm_account_password"] == "pw2"
+
+
+@patch("builtins.open", mock_open())
+@patch("os.replace")
 def test_reset(os_replace_mock, settings_manager, json_dump_mock):
     # Arrange
     settings_manager.settings = {"entity_id": "value"}

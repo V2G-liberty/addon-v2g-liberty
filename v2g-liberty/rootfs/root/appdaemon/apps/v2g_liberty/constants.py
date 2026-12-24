@@ -17,6 +17,11 @@ TZ = ""
 # FSC: Only used in v2g_liberty module, move there.
 HA_NAME: str = ""
 
+# The home location from Home Assistant's configuration, None when not set.
+# Used to find the nearest weather station for the PV forecasts.
+HA_LATITUDE: float | None = None
+HA_LONGITUDE: float | None = None
+
 ADMIN_MOBILE_NAME: str = ""
 ADMIN_MOBILE_PLATFORM: str = ""
 
@@ -82,6 +87,16 @@ EMISSIONS_UOM: str = "kg/MWh"  # For some ELECTRICITY_PROVIDER-s this can be %
 # For some ELECTRICITY_PROVIDER-s this can be different, e.g. GBP or AUD.
 CURRENCY: str = "EUR"
 PRICE_RESOLUTION_MINUTES: int = 15  # For some ELECTRICITY_PROVIDER-s this can be 30
+# Only for ELECTRICITY_PROVIDER nl_generic, 0 for the others: the VAT in percent
+# and the markup in ct/kWh (energy tax included) the user entered. The app adds
+# them to the prices it sends FlexMeasures, see nl_generic_price.py.
+ENERGY_PRICE_VAT: int = 0
+ENERGY_PRICE_MARKUP_PER_KWH: float = 0
+# Likewise the feed-in payment in ct/kWh: what the supplier pays on top of the
+# market price for a kWh fed in, negative when it withholds an amount. Entered as
+# the contract states it, VAT included: the app adds no VAT or energy tax to it.
+# It counts once net metering has ended.
+ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH: float = 0
 
 # FlexMeasures settings
 # This represents how often schedules should refresh. Keep at this setting.
@@ -115,6 +130,23 @@ DEFAULT_UTILITY_CONTEXTS = {
         "emissions-sensor": 27,
         "display-name": "ANWB Energie",
     },
+    # Frank Energie twice: Frank pays a bonus on feeding in during the day only
+    # if it controls the customer's inverter, and FlexMeasures counts it in its
+    # production tariff. Customers who did not tick Slim Terugleveren when they
+    # signed up pay a fee per kWh fed in instead of getting one; they are left
+    # to the generic contract, where they enter that fee.
+    "nl_frank_energie": {
+        "consumption-sensor": 437,
+        "production-sensor": 1261,
+        "emissions-sensor": 27,
+        "display-name": "Frank Energie",
+    },
+    "nl_frank_energie_bonus": {
+        "consumption-sensor": 437,
+        "production-sensor": 438,
+        "emissions-sensor": 27,
+        "display-name": "Frank Energie met terugleverbonus",
+    },
     "nl_greenchoice": {
         "consumption-sensor": 129,
         "production-sensor": 130,
@@ -132,6 +164,12 @@ DEFAULT_UTILITY_CONTEXTS = {
         "production-sensor": 70,
         "emissions-sensor": 27,
         "display-name": "Tibber",
+    },
+    "nl_zonneplan": {
+        "consumption-sensor": 1244,
+        "production-sensor": 1245,
+        "emissions-sensor": 27,
+        "display-name": "Zonneplan",
     },
     "no_generic": {
         "consumption-sensor": 14,
@@ -256,6 +294,8 @@ FM_EMS_STATUS_SENSOR_ID: int | None = None
 # registers). kW-defined FM sensors; filled with per-interval kWh increments.
 FM_AGGREGATE_CONSUMPTION_SENSOR_ID: int | None = None
 FM_AGGREGATE_PRODUCTION_SENSOR_ID: int | None = None
+# The reaction log's sensors (recourse/reaction_log.py), by its keys.
+FM_REACTION_LOG_SENSOR_IDS: dict[str, int] = {}
 
 # SOLAR PANEL CONSTANTS
 # Set from solar panel settings (JSON, no HA entities). Each entry is a
