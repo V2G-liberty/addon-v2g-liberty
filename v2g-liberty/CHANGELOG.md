@@ -17,7 +17,11 @@
    In V2G Liberty's settings, if *Grid connection* shows "Not fully set up", click *Fix this*.
    Enter the capacity per phase (the value of your main fuse, usually 25 A or 35 A) and
    choose your charger's phase. Until then, charging is not limited to your connection's capacity.
-4. **Used the load balancer?**<br>
+4. **Have solar panels? Add them.**<br>
+   Under *Solar panels* in V2G Liberty's settings. With your grid connection, they give the
+   schedule forecasts of what your home uses and your panels produce. Without them, V2G Liberty
+   plans on prices only.
+5. **Used the load balancer?**<br>
    Check the host name or IP address under *Charger*: it should now be the address of the charger
    itself. Then set up your grid connection (step 3). Until you do, there is no limit at all, not
    even the load balancer's.
