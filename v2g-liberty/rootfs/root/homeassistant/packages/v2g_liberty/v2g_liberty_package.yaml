@@ -17,6 +17,9 @@ lovelace:
       require_admin: false
 
 frontend:
+  # Keep these URLs without quotes and ending in .js: the app's start script
+  # appends ?v=<version> to every module URL under /local/v2g_liberty/ that
+  # ends in .js.
   extra_module_url:
     - /local/v2g_liberty/lovelace-card-mod/card-mod.js
     - /local/v2g_liberty/apexcharts-card/apexcharts-card-v2-1-2.js
@@ -55,9 +58,12 @@ input_select:
     options:
       - nl_generic
       - nl_anwb_energie
+      - nl_frank_energie
+      - nl_frank_energie_bonus
       - nl_greenchoice
       - nl_next_energy
       - nl_tibber
+      - nl_zonneplan
       - no_generic
       - gb_octopus_energy
       - au_amber_electric
@@ -141,13 +147,22 @@ input_number:
     icon: mdi:close
 
   energy_price_markup_per_kwh:
-    name: Markup/kWh
+    name: Purchase costs
     min: 0
     max: 200
     step: 0.001
     mode: box
     unit_of_measurement: ct/kWh
     icon: mdi:plus
+
+  energy_price_feed_in_payment_per_kwh:
+    name: Feed-in payment
+    min: -10
+    max: 10
+    step: 0.001
+    mode: box
+    unit_of_measurement: ct/kWh
+    icon: mdi:plus-minus-variant
 
   charger_plus_car_roundtrip_efficiency:
     name: Charging efficiency (round-trip)

@@ -46,6 +46,28 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     # read it without hasattr.
     IDENTIFIES_CAR: bool = False
 
+    # The number of phases the charger uses, when the driver knows it. The
+    # phase detection refuses a result with another number: a symmetric
+    # swing of three-phase solar during the test can make a single-phase
+    # charger look three-phase. None: not checked.
+    PHASES: int | None = None
+
+    # The charge power the charger last reported, in W; None before the
+    # first. The phase detection waits for 0 before it measures the meter
+    # at rest.
+    reported_charge_power: int | float | None = None
+
+    # The charger state the driver last announced with charger_state_change;
+    # None before the first. Like the power, it is announced only when it
+    # changes, so a module that starts listening later begins from this.
+    reported_charger_state: int | None = None
+
+    @property
+    def is_active(self) -> bool:
+        """Whether the app drives the charger: set_active, not set_inactive
+        (charge mode Stop), was called last."""
+        return bool(self._am_i_active)
+
     @property
     def min_charge_power_w(self) -> int:
         """The smallest power above 0 W this charger charges at, in W.
@@ -100,7 +122,9 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     hass = None  # the AppDaemon handle; each driver sets its own
     event_bus: EventBus = None
     _am_i_active: bool = None  # whether the app is driving the charger
-    requested_charge_power: int = 0
+    # None after a stop (Quasar and EVtec), until the next setpoint lands: the
+    # first command after it is then written, never skipped as already set.
+    requested_charge_power: int | None = 0
     # A setpoint whose write failed, written again on every base poll until
     # it lands, a newer request replaces it or the car is gone.
     _failed_setpoint: int | None = None
@@ -112,6 +136,13 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     # Owned here: only _handle_charge_power_change reads or writes it, and
     # that moved. Left in the drivers it would be state nobody there touches.
     _is_power_deviating: bool = False
+
+    # The last action the driver sent: "start", "stop", or None before the
+    # first. A 'start' is skipped only after a 'start', while the charger
+    # reads (dis)charging. The state alone is not enough: after the driver's
+    # own 'stop' it still reads charging for a few seconds, and a 'start'
+    # skipped then leaves the charger paused while the app believes it runs.
+    _last_charger_action: str | None = None
 
     @abstractmethod
     async def _get_and_process_registers(
@@ -197,7 +228,12 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
         return is_connected
 
     async def stop_charging(self):
-        """Stop charging if it is in process and set charge power to 0."""
+        """Stop charging if it is in process and set charge power to 0.
+
+        The drivers' set_inactive writes the same stop out itself, to check
+        between the writes whether a set_active took over: a change to how a
+        stop works belongs there too.
+        """
         if not self._am_i_active:
             self._log(
                 "called while _am_i_active == False. Not blocking call to make stop reliable."
@@ -247,8 +283,11 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
         if not is_number:
             self._log(f"Charge power is not a number: '{new_power}', treating as 0W.")
             new_power = 0
+        self.reported_charge_power = new_power
         self.event_bus.emit_event("charge_power_change", new_power=new_power)
-        is_deviating = abs(new_power - self.requested_charge_power) > 500
+        requested = self.requested_charge_power
+        # Nothing requested since a stop: nothing to deviate from.
+        is_deviating = requested is not None and abs(new_power - requested) > 500
         if is_deviating and not self._is_power_deviating:
             self._log(
                 f"Actual charge power ({new_power}W) deviates > 500W from "

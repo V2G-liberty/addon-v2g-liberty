@@ -18,6 +18,7 @@ export class ElectricityContractSettingsCard extends LitElement {
   @state() private _electricityProvider: HassEntity;
   @state() private _energyPriceVat: HassEntity;
   @state() private _energyPriceMarkup: HassEntity;
+  @state() private _energyPriceFeedInPayment: HassEntity;
   @state() private _ownConsumptionPriceEntityId: HassEntity;
   @state() private _ownProductionPriceEntityId: HassEntity;
   @state() private _octopusImportCode: HassEntity;
@@ -38,6 +39,8 @@ export class ElectricityContractSettingsCard extends LitElement {
     this._electricityProvider = hass.states[entityIds.electricityContract];
     this._energyPriceVat = hass.states[entityIds.energyPriceVat];
     this._energyPriceMarkup = hass.states[entityIds.energyPriceMarkup];
+    this._energyPriceFeedInPayment =
+      hass.states[entityIds.energyPriceFeedInPayment];
     this._ownConsumptionPriceEntityId =
       hass.states[entityIds.ownConsumptionPriceEntityId];
     this._ownProductionPriceEntityId =
@@ -100,14 +103,22 @@ export class ElectricityContractSettingsCard extends LitElement {
   private _renderNLGenericContractDetails() {
     return this._electricityProvider.state === 'nl_generic'
       ? html`
-          ${renderEntityRow(this._energyPriceVat, {
-            // @ts-ignore
-            state: this._hass.formatEntityState(this._energyPriceVat),
-          })}
           ${renderEntityRow(this._energyPriceMarkup, {
             // @ts-ignore
             state: this._hass.formatEntityState(this._energyPriceMarkup),
           })}
+          ${renderEntityRow(this._energyPriceVat, {
+            // @ts-ignore
+            state: this._hass.formatEntityState(this._energyPriceVat),
+          })}
+          ${this._energyPriceFeedInPayment
+            ? renderEntityRow(this._energyPriceFeedInPayment, {
+                // @ts-ignore
+                state: this._hass.formatEntityState(
+                  this._energyPriceFeedInPayment
+                ),
+              })
+            : nothing}
         `
       : nothing;
   }

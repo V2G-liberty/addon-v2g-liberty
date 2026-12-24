@@ -13,7 +13,8 @@
     "charger_max_discharging_power": "Max. discharging power",
     "charger_plus_car_roundtrip_efficiency": "Charging efficiency (round-trip)",
     "charger_port": "Port number",
-    "energy_price_markup_per_kwh": "Markup",
+    "energy_price_markup_per_kwh": "Purchase costs",
+    "energy_price_feed_in_payment_per_kwh": "Feed-in payment",
     "energy_price_vat": "VAT"
   },
   "input_select": {
@@ -46,11 +47,14 @@
     "price": "Price",
     "au_amber_electric": "Amber",
     "gb_octopus_energy": "Octopus Energy",
-    "nl_generic": "Generic",
+    "nl_generic": "Other supplier",
     "nl_anwb_energie": "ANWB Energie",
+    "nl_frank_energie": "Frank Energie",
+    "nl_frank_energie_bonus": "Frank Energie with feed-in bonus",
     "nl_greenchoice": "Greenchoice",
     "nl_next_energy": "Next Energy",
     "nl_tibber": "Tibber",
+    "nl_zonneplan": "Zonneplan",
     "no_generic": "xxx"
   },
   "homepage-stats": {
@@ -476,7 +480,9 @@
           "baseline": "Measuring baseline…",
           "charge-test": "Charge test…",
           "discharge-test": "Discharge test…",
-          "success": "Detected: phase %{label}",
+          "success": "Found: phase %{label}. Save to keep it.",
+          "success-charge-test-only": "Found: phase %{label}, with the charge test only: the car was at its schedule lower limit, so no discharge test checked it. Save to keep it.",
+          "close-stops": "Closing this dialog stops the detection.",
           "failed": "Detection failed. You can select the phase manually.",
           "timeout": "Detection timed out. You can select the phase manually."
         }
@@ -524,8 +530,26 @@
       "selection-header": "What electricity contract do you have?",
       "amber-description": "For the electricity contract **Amber Electric (Australia)** V2G Liberty gets electricity prices via the [Amber Electric Home Assistant integration](https://www.home-assistant.io/integrations/amberelectric). Please make sure this is installed and functioning.\n\nPlease enter the entity_id of the consumption (`sensor.****_general_forecast`) and production (`sensor.****_feed_in_forecast`) entities that are populated by the Amber Electric integration.",
       "octopus-description": "For the electricity contract **Octopus Energy (Great Britain)** V2G Liberty gets electricity prices via the Octopus API.\n\nPlease enter the import / export code that is specific for your contract. E.g. `AGILE-FLEX-22-11-25` / `AGILE-OUTGOING-19-05-13`. If you do not have them, the Octopus help-desk can supply them.",
-      "nl-sub-header": "For the electricity contract **%{contract} (%{country})** you get an all included price from our backend.",
-      "nl-generic-description": "While not needed, you can add extra price components.\n\nVAT and markup are used for transforming the raw price data (from the cloud) to net price to be shown in UI:\n(market-price-per-kwh + markup-per-kwh) * (100 + VAT)/100\n\nIf both are 0 the price from the cloud remains unchanged."
+      "available-from-1-january": "You can choose this contract from 1 January 2027.",
+      "frank-hint-summary": "Frank Energie: with or without feed-in bonus?",
+      "frank-hint-body": "During the day, Frank Energie pays a bonus on the electricity you feed in if Frank controls your inverter (Slim Terugleveren switched on in the app and a suitable inverter). Otherwise, choose Frank Energie. Did you not tick Slim Terugleveren when you signed up? Then you pay a fee per kWh you feed in, instead of getting one. Choose Other supplier then, and enter that fee as a negative feed-in payment.",
+      "frank-hint-until-1-january": "You can choose the variant with feed-in bonus from 1 January 2027. If you get that bonus, choose Frank Energie until then.",
+      "frank-no-slim-terugleveren": "Didn't you tick 'Slim Terugleveren' when you signed up? Then use the option 'Other supplier'.",
+      "nl-sub-header": "Your supplier's prices come in complete, with markup, energy tax and VAT, and are kept up to date automatically.",
+      "nl-generic-description": "The market price changes throughout the day and forms the basis. Enter the amounts from your contract below, so V2G Liberty works with the price you actually pay.",
+      "nl-generic-markup-hint-summary": "What are the purchase costs?",
+      "nl-generic-markup-hint-body": "Everything you pay per kWh on top of the market price, excluding VAT: your supplier's markup (also called purchase fee) plus the energy tax. Your contract or energy bill lists both, often in euros per kWh. Enter the sum in cents: €0.12154 becomes 12.154. Update it when your rates change: the energy tax changes every year on 1 January.",
+      "nl-generic-markup-description": "Markup + energy tax, excl. VAT",
+      "nl-generic-section-consumption": "Taking from the grid",
+      "nl-generic-section-feed-in": "Feeding in to the grid",
+      "nl-generic-section-feed-in-intro": "From 1 January 2027 net metering ends. What you get for the electricity you feed in is then less than what you pay for the electricity you take. Suppliers and comparison sites use different names for this amount, and not always the same sign: check plus or minus carefully.",
+      "nl-generic-feed-in-description": "On top of the market price. Negative if you pay for feeding in",
+      "nl-generic-feed-in-hint-summary": "What is the feed-in payment?",
+      "nl-generic-feed-in-hint-body": "For every kWh you feed in you get the market price plus this amount. If your supplier withholds an amount instead (feed-in costs), enter it as a negative number, VAT included, for example -2.53. If you get something extra (a feed-in bonus), enter a positive number.",
+      "nl-generic-error-whole": "Enter a whole number between %{min} and %{max}.",
+      "nl-generic-error-number": "Enter a number between %{min} and %{max}.",
+      "saving": "Saving…",
+      "save-error-unreachable": "Could not reach the app. Please check that V2G Liberty is running and try again."
     },
     "optimisation": {
       "header": "Optimisation",

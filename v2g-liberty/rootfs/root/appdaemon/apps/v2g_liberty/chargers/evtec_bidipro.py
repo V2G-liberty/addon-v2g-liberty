@@ -413,8 +413,11 @@ class EVtecBiDiProClient(BidirectionalEVSE):
         To be called from the v2g-liberty module.
         """
         if not self._am_i_active:
+            # Before the kick-off and in Stop the app sends nothing, so a
+            # refusal means two parts of it disagree about the charge mode.
             self._log(
-                f"Not setting charge_rate: _am_i_active == False. Requested by '{source}'."
+                f"Not setting charge_rate: _am_i_active == False. Requested by '{source}'.",
+                level="WARNING",
             )
             return
 
@@ -428,17 +431,27 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             )
             return
 
+        # A set_inactive that lands during an await here must have the last
+        # word: checked again after the await, and the 'start' and the
+        # setpoint check it themselves just before they go out. Otherwise
+        # they would land behind its stop.
+        if not self._am_i_active:
+            return
         if charge_power == 0:
             await self._set_charger_action(
                 action="stop", reason=f"called from {source} with power = 0"
             )
         else:
             await self._set_charger_action(
-                action="start", reason=f"called from {source} with {charge_power=}"
+                action="start",
+                reason=f"called from {source} with {charge_power=}",
+                only_while_active=True,
             )
 
         await self._set_charge_power(
-            charge_power=charge_power, source=f"{source} => start_charge_with_power"
+            charge_power=charge_power,
+            source=f"{source} => start_charge_with_power",
+            only_while_active=True,
         )
 
     async def set_inactive(self):
@@ -449,8 +462,20 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             self._log("Client not initialised, aborting", level="WARNING")
             return
         self._log("made inactive")
-        await self.stop_charging()
+        # Lowered before the awaits: a command still on its way is refused
+        # instead of landing behind the stop. The stop is written out here,
+        # not via stop_charging(), so that after each await a set_active
+        # that landed meanwhile can take over: the rest of this stop must
+        # not land behind its commands.
         self._am_i_active = False
+        # Forgotten before the awaits, as in the Quasar driver: the first
+        # command after this stop writes its setpoint, also when the stop's
+        # write of 0 W fails or a set_active takes over meanwhile.
+        self.requested_charge_power = None
+        await self._set_charger_action("stop", reason="set_inactive")
+        if self._am_i_active:
+            return
+        await self._set_charge_power(charge_power=0, source="set_inactive")
 
     async def set_active(self):
         """To be called when charge_mode in UI is (switched to) Automatic or Boost."""
@@ -458,9 +483,14 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             self._log("Client not initialised, aborting", level="WARNING")
             return
         self._log("activated")
+        # Raised before the awaits, and checked after the one that is
+        # followed by a write: a set_inactive that lands meanwhile takes
+        # over, and the rest of this must not land behind its stop.
+        self._am_i_active = True
         # A manual switch back to Automatic is a recovery too.
         await self._recovery_probe.cancel()
-        self._am_i_active = True
+        if not self._am_i_active:
+            return
         await self._get_car_soc(do_not_use_cache=True)
         await self._get_and_process_registers(self.CHARGER_POLLING_ENTITIES)
         # A fault the charger still reports is no change, so the state's change
@@ -606,6 +636,7 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             )
 
         charger_state_text = self.CHARGER_STATES.get(new_charger_state, None)
+        self.reported_charger_state = new_charger_state
         self.event_bus.emit_event(
             "charger_state_change",
             new_charger_state=new_charger_state,
@@ -711,7 +742,9 @@ class EVtecBiDiProClient(BidirectionalEVSE):
     #                    PRIVATE FUNCTIONAL METHODS                      #
     ######################################################################
 
-    async def _set_charger_action(self, action: str, reason: str = ""):
+    async def _set_charger_action(
+        self, action: str, reason: str = "", only_while_active: bool = False
+    ):
         """Set action to start/stop charging.
 
         "start" writes suspend mode on (X+88 = 1): documented as the output
@@ -729,13 +762,27 @@ class EVtecBiDiProClient(BidirectionalEVSE):
             if not await self.is_car_connected():
                 self._log("Not performing charger action 'start': No car connected.")
                 return
-            if await self._is_charging_or_discharging():
-                self._log("Not performing charger action 'start': Already charging.")
+            # As in the Quasar driver: skipped only after a 'start', and the
+            # last action read after this await, so a 'stop' sent while the
+            # state was being read counts.
+            is_running = await self._is_charging_or_discharging()
+            if is_running and self._last_charger_action == "start":
+                self._log("Not performing charger action 'start': already started.")
                 return
+            if only_while_active and not self._am_i_active:
+                self._log(
+                    "Not performing charger action 'start': made inactive while "
+                    f"it was on its way. {reason}"
+                )
+                return
+            # Recorded before the write's await: the record follows the order
+            # in which the writes go out.
+            self._last_charger_action = "start"
             await self._modbus_write_mbr(
                 self._MBR_SUSPEND_MODE, 1, source=f"set_charger_action: start {reason}"
             )
         elif action == "stop":
+            self._last_charger_action = "stop"
             at = self._clock()
             if await self._modbus_write_mbr(
                 self._MBR_SET_CHARGE_POWER,
@@ -1053,6 +1100,7 @@ class EVtecBiDiProClient(BidirectionalEVSE):
         skip_min_soc_check: bool = False,
         source: str | None = None,
         retry_of: int | None = None,
+        only_while_active: bool = False,
     ):
         """Set the desired (dis)charge power in Watt (X+86). Does not by itself
         start a session. Checks: not below the minimum SoC when discharging,
@@ -1108,6 +1156,13 @@ class EVtecBiDiProClient(BidirectionalEVSE):
                 f"New-charge-power-setting from {source=} is same as "
                 f"current-charge-power-setting: {charge_power} W. Not writing to charger.",
                 level="DEBUG",
+            )
+            return
+
+        if only_while_active and not self._am_i_active:
+            self._log(
+                f"Not writing {charge_power} W from {source}: made inactive while "
+                "it was on its way."
             )
             return
 

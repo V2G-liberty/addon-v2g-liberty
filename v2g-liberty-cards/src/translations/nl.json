@@ -261,6 +261,36 @@
         "error": "Vul een waarde tussen %{min} en %{max} in."
       }
     },
+    "electricity-contract": {
+      "au": "Australië",
+      "gb": "Groot-Brittannië",
+      "nl": "Nederland",
+      "header": "Energiecontract",
+      "alert": "Stel je energiecontract in: V2G Liberty heeft dit nodig om te werken.",
+      "selection-header": "Welk energiecontract heb je?",
+      "amber-description": "Bij het energiecontract **Amber Electric (Australië)** haalt V2G Liberty de stroomprijzen op via de [Amber Electric-integratie van Home Assistant](https://www.home-assistant.io/integrations/amberelectric). Zorg dat die geïnstalleerd is en werkt.\n\nVul de entity_id in van de entiteiten voor afname (`sensor.****_general_forecast`) en teruglevering (`sensor.****_feed_in_forecast`) die de Amber Electric-integratie vult.",
+      "octopus-description": "Bij het energiecontract **Octopus Energy (Groot-Brittannië)** haalt V2G Liberty de stroomprijzen op via de API van Octopus.\n\nVul de import- en exportcode van je contract in, bijvoorbeeld `AGILE-FLEX-22-11-25` / `AGILE-OUTGOING-19-05-13`. Heb je ze niet, dan kan de helpdesk van Octopus ze je geven.",
+      "available-from-1-january": "Dit contract kun je kiezen vanaf 1 januari 2027.",
+      "frank-hint-summary": "Frank Energie: met of zonder terugleverbonus?",
+      "frank-hint-body": "Frank geeft overdag een bonus op teruggeleverde stroom als Frank je omvormer aanstuurt (Slim Terugleveren aan in de app en een geschikte omvormer). Kies anders Frank Energie. Heb je Slim Terugleveren bij je aanmelding niet aangevinkt? Dan betaal je per teruggeleverde kWh een vergoeding in plaats van er een te krijgen. Kies dan Andere leverancier en vul die vergoeding in als negatieve verkoopvergoeding.",
+      "frank-hint-until-1-january": "De variant met terugleverbonus kun je kiezen vanaf 1 januari 2027. Krijg je die bonus, kies dan tot die tijd Frank Energie.",
+      "frank-no-slim-terugleveren": "Heb je 'Slim Terugleveren' niet aangevinkt bij je aanmelding? Gebruik dan de optie 'Andere leverancier'.",
+      "nl-sub-header": "De prijzen van je leverancier komen compleet binnen, met opslag, energiebelasting en btw, en worden automatisch bijgewerkt.",
+      "nl-generic-description": "De marktprijs verandert door de dag heen en vormt de basis. Vul hieronder de bedragen uit jouw contract in, dan rekent V2G Liberty met de prijs die je echt betaalt.",
+      "nl-generic-markup-hint-summary": "Wat zijn de inkoopkosten?",
+      "nl-generic-markup-hint-body": "Alles wat je per kWh bovenop de marktprijs betaalt, exclusief btw: de opslag (ook wel inkoopvergoeding) van je leverancier plus de energiebelasting. Beide staan in je contract of op je energierekening, vaak in euro per kWh. Vul de som in centen in: € 0,12154 wordt 12,154. Pas de inkoopkosten aan als je tarieven veranderen: de energiebelasting verandert elk jaar op 1 januari.",
+      "nl-generic-markup-description": "Opslag + energiebelasting, excl. btw",
+      "nl-generic-section-consumption": "Afname van het net",
+      "nl-generic-section-feed-in": "Teruglevering aan het net",
+      "nl-generic-section-feed-in-intro": "Vanaf 1 januari 2027 is er geen saldering meer. Voor stroom die je teruglevert krijg je dan minder dan je betaalt voor stroom die je afneemt. Leveranciers en vergelijkingssites gebruiken verschillende namen voor dit bedrag, en niet altijd hetzelfde teken: let goed op plus of min.",
+      "nl-generic-feed-in-description": "Bovenop de marktprijs. Negatief als je voor terugleveren betaalt",
+      "nl-generic-feed-in-hint-summary": "Wat is de verkoopvergoeding?",
+      "nl-generic-feed-in-hint-body": "Voor elke kWh die je teruglevert krijg je de marktprijs plus dit bedrag. Houdt je leverancier juist iets in (terugleverkosten), vul het dan in als negatief getal, inclusief btw, bijvoorbeeld -2,53. Krijg je iets extra (een terugleverbonus), vul dan een positief getal in.",
+      "nl-generic-error-whole": "Vul een heel getal tussen %{min} en %{max} in.",
+      "nl-generic-error-number": "Vul een getal tussen %{min} en %{max} in.",
+      "saving": "Opslaan…",
+      "save-error-unreachable": "Kon de app niet bereiken. Controleer of V2G Liberty draait en probeer het opnieuw."
+    },
     "charger": {
       "header": "Lader",
       "wallbox-quasar-1": "Wallbox Quasar 1",
@@ -321,7 +351,9 @@
           "baseline": "Nulmeting…",
           "charge-test": "Laadtest…",
           "discharge-test": "Ontlaadtest…",
-          "success": "Vastgesteld: fase %{label}",
+          "success": "Gevonden: fase %{label}. Sla op om dit te bewaren.",
+          "success-charge-test-only": "Gevonden: fase %{label}, alleen met de laadtest: de auto stond op de ondergrens van het schema, dus er was geen ontlaadtest ter controle. Sla op om dit te bewaren.",
+          "close-stops": "Sluit je dit venster, dan stopt de detectie.",
           "failed": "De detectie is mislukt. Je kunt de fase handmatig kiezen.",
           "timeout": "De detectie duurde te lang. Je kunt de fase handmatig kiezen."
         }
@@ -456,13 +488,28 @@
     "allowed_duration_above_max_soc_in_hrs": "Toegestane duur boven de bovengrens",
     "charger_port": "Poortnummer",
     "charger_max_charging_power": "Max. laadvermogen",
-    "charger_max_discharging_power": "Max. ontlaadvermogen"
+    "charger_max_discharging_power": "Max. ontlaadvermogen",
+    "energy_price_markup_per_kwh": "Inkoopkosten",
+    "energy_price_feed_in_payment_per_kwh": "Verkoopvergoeding",
+    "energy_price_vat": "Btw"
   },
   "input_text": {
     "charger_host_url": "Hostnaam van de lader",
-    "charger_type": "Type lader"
+    "charger_type": "Type lader",
+    "octopus_export_code": "Exportcode",
+    "octopus_import_code": "Importcode",
+    "own_consumption_price_entity_id": "Entity_id voor afnameprijzen",
+    "own_production_price_entity_id": "Entity_id voor terugleverprijzen"
+  },
+  "input_select": {
+    "electricity_provider": "Energiecontract",
+    "gb_dno_region": "DNO-regio (Groot-Brittannië)"
   },
   "input_boolean": {
     "use_reduced_max_charge_power": "Beperk het maximale vermogen"
+  },
+  "option": {
+    "nl_generic": "Andere leverancier",
+    "nl_frank_energie_bonus": "Frank Energie met terugleverbonus"
   }
 }

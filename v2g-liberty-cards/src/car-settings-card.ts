@@ -1,6 +1,5 @@
 import { css, html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators';
-import { HassEvent } from 'home-assistant-js-websocket';
 import { HomeAssistant, LovelaceCardConfig } from 'custom-card-helpers';
 
 import {
@@ -14,6 +13,7 @@ import { styles } from './card.styles';
 import { showCarSettingsDialog } from './show-dialogs';
 import { CarField, CAR_DETAIL_FIELDS, CarSettings } from './car-fields';
 import * as entityIds from './entity-ids';
+import { ResultSubscriptions } from './util/result-subscriptions';
 
 const tp = partial('settings.car');
 const tc = partial('settings.common');
@@ -25,8 +25,12 @@ class CarSettingsCard extends LitElement {
   @state() private _loadFailed = false;
 
   private _hass: HomeAssistant;
-  private _unsubCar: (() => void) | null = null;
-  private _unsubCharger: (() => void) | null = null;
+  // Whether the charger identifies cars decides if the car ID is shown and
+  // required, so a charger save can change what this card has to say.
+  private _subscriptions = new ResultSubscriptions(
+    ['save_car_settings.result', 'save_charger_settings.result'],
+    () => this._loadSettings()
+  );
   private _rebootedAt: string | null = null;
 
   setConfig(config: LovelaceCardConfig) {}
@@ -38,7 +42,7 @@ class CarSettingsCard extends LitElement {
     if (firstSet) {
       this._rebootedAt = hass.states[entityIds.appRebootedAt]?.state ?? null;
       this._loadSettings();
-      this._subscribe();
+      this._subscriptions.start(hass);
       return;
     }
     // The add-on stamps this at the end of every start-up. Reloading on a
@@ -104,29 +108,20 @@ class CarSettingsCard extends LitElement {
     this._loading = false;
   }
 
-  private async _subscribe() {
-    this._unsubCar = await this._hass.connection.subscribeEvents<HassEvent>(
-      () => this._loadSettings(),
-      'save_car_settings.result'
-    );
-    // Whether the charger identifies cars decides if the car ID is shown and
-    // required, so a charger save can change what this card has to say.
-    this._unsubCharger = await this._hass.connection.subscribeEvents<HassEvent>(
-      () => this._loadSettings(),
-      'save_charger_settings.result'
-    );
+  // Home Assistant keeps the card when the user switches views and puts it
+  // back on return without setting hass anew: subscribe again, and reload
+  // what a dialog may have saved meanwhile.
+  connectedCallback() {
+    super.connectedCallback();
+    if (this._hass && !this._subscriptions.active) {
+      this._subscriptions.start(this._hass);
+      this._loadSettings();
+    }
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    if (this._unsubCar) {
-      this._unsubCar();
-      this._unsubCar = null;
-    }
-    if (this._unsubCharger) {
-      this._unsubCharger();
-      this._unsubCharger = null;
-    }
+    this._subscriptions.stop();
   }
 
   render() {

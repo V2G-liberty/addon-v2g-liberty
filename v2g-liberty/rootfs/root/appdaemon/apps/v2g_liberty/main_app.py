@@ -101,6 +101,15 @@ class V2Gliberty:
     # for a battery a few percent under its minimum; no timer of its own.
     boost_checked_at: datetime = None
     BOOST_RECHECK_AFTER = timedelta(minutes=5)
+    # How often in a row the boost was found not running and sent again. At
+    # the second the user is told: the first catches a dropped command, a
+    # second means something the app cannot fix (in practice after 10 to 30
+    # minutes). Back to 0 when a boost starts and when the charger charges.
+    boost_resends: int = 0
+    BOOST_RESENDS_BEFORE_TELLING = 2
+    # Not "battery_too_low": the ttl of that "charging until ..." notification
+    # clears its tag on a timer, which would take this one with it.
+    BOOST_NOT_RUNNING_TAG = "boost_not_running"
 
     # To determine if a new notification for 'unreachable target' should be sent.
     last_soonest_target_date: datetime
@@ -277,6 +286,12 @@ class V2Gliberty:
             # on the next change instead of staying silent.
             self.has_kicked_off = True
 
+        if not self.in_boost_to_reach_min_soc:
+            # After a restart no boost runs, so a notification that it does
+            # not start is left over from before. A settings save during a
+            # boost also kicks off; then the notification may still be true.
+            self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
+
         await self.hass.set_state(
             entity_id="sensor.optimisation_mode", state=c.OPTIMISATION_MODE
         )
@@ -388,6 +403,7 @@ class V2Gliberty:
                 # the timer lock after this point must see it and stand down.
                 self.in_boost_to_reach_min_soc = True
                 self.boost_checked_at = now
+                self.boost_resends = 0
                 await self.__cancel_charging_timers()
                 await self.__start_max_charge_now()
 
@@ -443,22 +459,33 @@ class V2Gliberty:
             ):
                 # The boost went out but the charger does not charge. The
                 # driver can drop a command without saying so: refused while
-                # inactive, or a 'start' skipped because the state it last
-                # polled still read charging. Its flag keeps the boost from
-                # starting again and the schedule from being asked for, so
-                # without this the car stays below its minimum.
+                # inactive, or a 'start' skipped after an earlier one because
+                # the state it last polled still read charging. Its flag keeps
+                # the boost from starting again and the schedule from being
+                # asked for, so without this the car stays below its minimum.
+                # Counted and read before the awaits: this call tells on its own count.
+                self.boost_resends += 1
+                resends = self.boost_resends
                 self.__log(
                     f"Boost to the minimum SoC is not running (SoC {soc}%), "
-                    "sending it again.",
+                    f"sending it again ({resends}).",
                     level="WARNING",
                 )
                 # 0 W first: the driver skips a setpoint it believes it holds
-                # and a 'start' while its state reads charging, so the boost
-                # alone could be dropped again.
+                # and a 'start' after a 'start' while its state reads
+                # charging; the 0 W puts a 'stop' in between.
                 await self.__set_charge_power(
                     {"charge_power": 0, "source": "boost to min SoC not running"}
                 )
                 await self.__start_max_charge_now()
+                # Only while the boost still stands: a Stop or a disconnect
+                # during the awaits ended it, and "keeps trying" is then no
+                # longer true.
+                if (
+                    resends == self.BOOST_RESENDS_BEFORE_TELLING
+                    and self.in_boost_to_reach_min_soc
+                ):
+                    await self.__notify_boost_not_running(soc)
                 return
 
             if soc >= c.CAR_MIN_SOC_IN_PERCENT and self.in_boost_to_reach_min_soc:
@@ -468,6 +495,7 @@ class V2Gliberty:
                 )
                 # Before the await: a concurrent call must not stop it again.
                 self.in_boost_to_reach_min_soc = False
+                self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
                 await self.__set_charge_power(
                     {
                         "charge_power": 0,
@@ -880,6 +908,7 @@ class V2Gliberty:
         # if the car gets disconnected this notification can be removed.
         self.notifier.clear_notification(tag="dismiss_event_or_not")
         self.notifier.clear_notification(tag="unreachable_target")
+        self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
 
         # Cancel current scheduling timers
         await self.__cancel_charging_timers()
@@ -1506,6 +1535,29 @@ class V2Gliberty:
         old_state = old.get("state", None)
         self.__log(f"Charge mode has changed from '{old_state}' to '{new_state}'")
 
+        # The driver first, before any await: when the user switches modes in
+        # quick succession, each handler then reaches the driver in the order
+        # of the switches, and the driver's last call wins. A Stop handler that
+        # first waited for its timers to be cancelled was overtaken by the
+        # Automatic handler after it, and left the driver inactive under
+        # Automatic.
+        if old_state != "Stop" and new_state == "Stop":
+            self.__log(
+                "Stop charging (if in action) and give control based on charge_mode = Stop"
+            )
+            self.in_boost_to_reach_min_soc = False
+            # Nothing outstanding for the fuse guard to re-apply on Stop.
+            self.requested_power_w = None
+            self.last_sent_power_w = None
+            await self.evse_client_app.set_inactive()
+        elif old_state == "Stop" and new_state != "Stop":
+            # Leaving Stop also ends a Stop this app forced for an unusable
+            # charger (set_active cancels the recovery probe). Forget it, or the
+            # next problem would be ignored, or restore the mode from this one.
+            self.charger_problem_is_handled = False
+            self.charge_mode_before_charger_problem = None
+            await self.evse_client_app.set_active()
+
         await self.__clear_all_soc_chart_lines()
 
         if old_state == "Automatic":
@@ -1515,6 +1567,9 @@ class V2Gliberty:
             # just set the charger to 0 W. Cleared before the awaits, so a
             # set_next_action that slips in between already sees it down.
             self.in_boost_to_reach_min_soc = False
+            # The app stops trying, so "keeps trying" is no longer true. This
+            # also covers Stop: the boost only runs in Automatic.
+            self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
             self.__log("Cancel scheduled charging (timers).")
             await self.__cancel_charging_timers()
             await self.__reset_no_new_schedule()
@@ -1532,29 +1587,17 @@ class V2Gliberty:
                 }
             )
 
-        if old_state != "Stop" and new_state == "Stop":
-            # New mode "Stop" is handled by set_next_action
-            self.__log(
-                "Stop charging (if in action) and give control based on charge_mode = Stop"
-            )
-            self.in_boost_to_reach_min_soc = False
-            # Nothing outstanding for the fuse guard to re-apply on Stop.
-            self.requested_power_w = None
-            self.last_sent_power_w = None
-            await self.evse_client_app.set_inactive()
+        if (
+            old_state != "Stop"
+            and new_state == "Stop"
+            # A switch back made meanwhile has had its say already.
+            and await self.hass.get_state("input_select.charge_mode") == "Stop"
+        ):
             # For monitoring
             await self.hass.set_state(
                 "sensor.current_scheduled_charging_power",
                 state="unavailable",
             )
-
-        if old_state == "Stop" and new_state != "Stop":
-            # Leaving Stop also ends a Stop this app forced for an unusable
-            # charger (set_active cancels the recovery probe). Forget it, or the
-            # next problem would be ignored, or restore the mode from this one.
-            self.charger_problem_is_handled = False
-            self.charge_mode_before_charger_problem = None
-            await self.evse_client_app.set_active()
 
         await self.set_next_action(v2g_args="__handle_charge_mode_change")
         return
@@ -1622,6 +1665,7 @@ class V2Gliberty:
         # reactivating this mode when car does not get disconnected.
         # This also is set when car is actually disconnected
         self.in_boost_to_reach_min_soc = False
+        self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
         self.requested_power_w = None
         self.last_sent_power_w = None
 
@@ -1990,10 +2034,19 @@ class V2Gliberty:
             # schedule without rules takes them away at once.
             rules = schedule.get("reaction_rules")
             if self.reaction_engine is not None:
-                if rules is not None:
-                    await self.reaction_engine.install(rules)
-                else:
-                    await self.reaction_engine.clear()
+                try:
+                    if rules is not None:
+                        await self.reaction_engine.install(rules)
+                    else:
+                        await self.reaction_engine.clear()
+                except Exception as e:  # pylint: disable=broad-exception-caught
+                    # The engine runs in shadow: a fault in it must not keep
+                    # the schedule's prognosis from the chart.
+                    self.__log(
+                        f"Reaction engine failed on the new schedule: "
+                        f"{type(e).__name__}: {e}.",
+                        level="WARNING",
+                    )
 
         exp_soc_values = list(
             accumulate(
@@ -2124,11 +2177,39 @@ class V2Gliberty:
         # charger): a concurrent call must not check, and send, as well.
         self.boost_checked_at = now
         if await self.evse_client_app.is_charging():
+            if self.boost_resends >= self.BOOST_RESENDS_BEFORE_TELLING:
+                # It got going after all: "does not start charging" is no
+                # longer true. Only then, not at every check of a running
+                # boost.
+                self.notifier.clear_notification(tag=self.BOOST_NOT_RUNNING_TAG)
+            self.boost_resends = 0
             return False
         # A discharge is the fail-safe's to stop, further on in set_next_action.
         # Sent again here, the boost would be stopped by it straight away: the
         # state it reads is the one polled before this boost went out.
         return not await self.evse_client_app.is_discharging()
+
+    async def __notify_boost_not_running(self, soc: int):
+        """Tell the user the boost to the minimum SoC does not get going.
+
+        Replaces the "charging until ..." notification, which is no longer
+        true. Cleared when the charger charges after all, and when the boost
+        ends: the minimum reached, Automatic left, the car unplugged or the
+        charger disconnected from the UI.
+        """
+        self.notifier.clear_notification(tag="battery_too_low")
+        await self.notifier.notify_user(
+            message=(
+                f"Car battery state of charge ({soc}%) is below the minimum of "
+                f"{c.CAR_MIN_SOC_IN_PERCENT}%, but the charger does not start "
+                f"charging.\nV2G Liberty keeps trying. Please check the charger "
+                f"and the car."
+            ),
+            title="Car battery is not charging",
+            tag=self.BOOST_NOT_RUNNING_TAG,
+            critical=False,
+            send_to_all=True,
+        )
 
     ######################################################################
     #              PRIVATE METHODS FOR CALENDAR RESERVATIONS             #
@@ -2162,7 +2243,7 @@ class V2Gliberty:
             v2g_event=v2g_event,
         )
         self.__log(
-            f"__ask_user_dismiss_event_or_not is set to run at {run_at.isoformat}."
+            f"__ask_user_dismiss_event_or_not is set to run at {run_at.isoformat()}."
         )
 
     async def __handle_first_reservation_end(self, v2g_args: str = ""):
@@ -2270,11 +2351,18 @@ class V2Gliberty:
         for n in range(7):
             calendar_date = start + timedelta(days=n)
             events_in_day = []
-            for v2g_ui_event in v2g_events:
-                if v2g_ui_event["start"].date() == calendar_date.date():
-                    # HTML Escape text before writing to UI
-                    v2g_ui_event["summary"] = he(v2g_ui_event["summary"])
-                    v2g_ui_event["description"] = he(v2g_ui_event["description"])
+            for v2g_event in v2g_events:
+                if v2g_event["start"].date() == calendar_date.date():
+                    # HTML-escape the text in a copy for the UI. The events
+                    # are the reservations client's own, and it compares them
+                    # with its next poll: escaped in place, a text with & ' "
+                    # < or > differs every poll, and every poll then asks for
+                    # a new schedule.
+                    v2g_ui_event = {
+                        **v2g_event,
+                        "summary": he(v2g_event["summary"]),
+                        "description": he(v2g_event["description"]),
+                    }
                     events_in_day.append(v2g_ui_event)
             if len(events_in_day) > 0:
                 day = {"day": calendar_date, "events": events_in_day}

@@ -2950,11 +2950,11 @@ $a7208d9fde1d2afd$exports = $a7208d9fde1d2afd$var$Polyglot;
 
 
 var $3b34ac5ccae6bad9$exports = {};
-$3b34ac5ccae6bad9$exports = JSON.parse('{"input_boolean":{"fm_show_option_to_change_url":"Use an other than the default server","use_reduced_max_charge_power":"Reduce the max. (dis)charge power"},"input_number":{"allowed_duration_above_max_soc_in_hrs":"Allowed duration above max soc","car_consumption_wh_per_km":"Car energy consumption","car_min_soc_in_percent":"Schedule lower limit","car_max_capacity_in_kwh":"Usable capacity","car_max_soc_in_percent":"Schedule upper limit","charger_max_charging_power":"Max. charging power","charger_max_discharging_power":"Max. discharging power","charger_plus_car_roundtrip_efficiency":"Charging efficiency (round-trip)","charger_port":"Port number","energy_price_markup_per_kwh":"Markup","energy_price_vat":"VAT"},"input_select":{"admin_mobile_platform":"Operating system of the administrator device","car_calendar_name":"Calendar name","electricity_provider":"Electricity contract","gb_dno_region":"Great Brittain DNO region","optimisation_mode":"Optimisation mode"},"input_text":{"admin_mobile_name":"Administrator device","calendar_account_init_url":"Calendar host URL","calendar_account_username":"Username","calendar_account_password":"Password","charger_host_url":"Charger hostname","charger_type":"Charger type","fm_account_username":"Username","fm_account_password":"Password","fm_asset":"Asset name","fm_host_url":"Host URL","octopus_export_code":"Export code","octopus_import_code":"Import code","own_consumption_price_entity_id":"Source entity_id consumption prices","own_production_price_entity_id":"Source entity_id production prices"},"option":{"android":"Android","ios":"iOS","emission":"Emissions","price":"Price","au_amber_electric":"Amber","gb_octopus_energy":"Octopus Energy","nl_generic":"Generic","nl_anwb_energie":"ANWB Energie","nl_greenchoice":"Greenchoice","nl_next_energy":"Next Energy","nl_tibber":"Tibber","no_generic":"xxx"},"homepage-stats":{"header":"Today","details":"details"},"data-table":{"granularity":{"quarter_hours":"15 min","hours":"Hours","days":"Days","weeks":"Weeks","months":"Months","years":"Years"},"now":"Now","loading":"Loading data...","no-data":"No data for this period","no-data-hint":"First data available from:","error":"Could not load data. Please try again.","error-timeout":"Loading timed out. Please try again later.","all-time":"All time","page-title":"Smart energy","card-title":"Charging","app-state":{"automatic":"Automatic","charge":"Charge","discharge":"Discharge","pause":"Pause","max_boost":"Max boost","not_connected":"Not connected","error":"Error","unknown":"Unknown","mixed":"other states"},"price-rating":{"very-low":"Very low","low":"Low","average":"Average","high":"High","very-high":"Very high"},"col":{"period":"Period","status":"Status","soc":"SoC","consumption":"Buy price","production":"Sell price","avg-price":"Avg. price","rate":"Price level","energy":"Energy","cost-revenue":"Net cost","charge":"Charge","charge-kwh":"Charge","charge-cost":"Charge cost","discharge":"Discharge","discharge-kwh":"Discharge","discharge-revenue":"Discharge revenue","availability":"Availability","availability-tooltip":"Percentage of the time the vehicle was connected and available for charging/discharging during this period.","net":"Net","net-cost":"Net cost","cost":"Cost","revenue":"Revenue","emissions":"Emissions","avoided-emissions":"Avoided","duration":"Duration"},"totals":{"card-title":"Totals","period":"Period","soc-range":"SoC range","avg-cons-price":"Buy price (avg.)","avg-prod-price":"Sell price (avg.)","avg-price":"Avg. price","net-avg-price":"Avg. net price","availability":"Availability","charge-duration":"Charge duration","discharge-duration":"Discharge duration","savings":"Savings","savings-label":"Savings vs fixed","savings-fixed-label":"vs non-smart charging + fixed contract","savings-dyn-label":"vs non-smart charging + dyn. contract","savings-unavailable":"Savings data not available yet","savings-tooltip":"This is your savings compared to standard charging.\\n\\nStandard charging: every time you plugged in, charge immediately to your configured maximum battery percentage \u2014 without a smart schedule.\\n\\nThe cost of standard charging is calculated based on your charging history in two variants:\\n \u2022 Fixed: standard charging kWh \xd7 monthly average contract prices (CBS).\\n \u2022 Dynamic: standard charging kWh \xd7 the same dynamic energy prices."},"row-details-show":"Show details","row-details-hide":"Hide details","estimated-note":"Partly based on estimated data","estimated-tooltip":"Historical data was not always complete. Missing values have been interpolated where possible. There may still be gaps in the data. The charging status was not historically logged and is therefore unknown.","overflow-reset-database":"Reset history","reset-dialog":{"header":"Reset history","reimport-label":"Re-import history","reimport-explanation":"Re-runs the historical data import from FlexMeasures. Existing data is kept; missing data is added. Use this when the initial import was incomplete or after a software update.","full-label":"Full database reset","full-explanation":"Deletes all charging history and statistics, then re-imports from FlexMeasures. Use this when the database is corrupted or after a schema change.","duration-note":"Importing historical charging data from FlexMeasures takes up to **5 minutes per month** of history.","full-warning":"This will permanently delete all local charging data. This cannot be undone.","confirm-prompt":"Type \\"Yes\\" or \\"Ja\\" to confirm:","confirm-placeholder":"Yes / Ja","confirm-button":"Continue","error":"Reset failed. Please try again.","success":"Done. Historical data is being re-imported \u2014 the Data page will gradually fill up.","close":"Close"}},"ping-card":{"error":"Connection with V2G Liberty lost, please restart the add-on.","restarting":"Connection with V2G Liberty lost. Restarting...","restart":"Restart"},"settings-alert-dialog":{"header":"App not configured correctly","error":"The app is not configured correctly and probably does not work.","message":"The following settings are incomplete or have errors:","cta":"Please go to the settings page and correct all settings.","go_to_settings":"Go to settings","entity_names":{"input_boolean.schedule_settings_initialised":"Schedule Settings","input_boolean.admin_settings_initialised":"Administrator Settings","input_boolean.calendar_settings_initialised":"Calendar Settings","input_boolean.electricity_contract_settings_initialised":"Electricity Contract Settings","input_boolean.charger_settings_initialised":"Charger Settings","sensor.car_settings_initialised":"Car Settings","sensor.fm_connection_status":"FlexMeasures connection","sensor.calendar_account_connection_status":"Calendar connection"},"admin_phone_missing":"Administrator Settings: the phone is no longer in Home Assistant"},"settings":{"grid-connection":{"title":"Grid connection","role":{"consumption":"Consumption L%{n}","production":"Production L%{n}","import":"Import tariff %{n}","export":"Export tariff %{n}"},"card":{"active-alert":"Active \xb7 %{reporting} of %{total} sensors reporting","active-summary":"%{phase}, %{capacity} A per phase.","limit-none":"No power limit in force.","limit-active":"Limited on L%{phase}: charging max. %{charge} W, discharging max. %{discharge} W.","limit-blind":"No meter readings: charging max. %{charge} W, discharging max. %{discharge} W until they return.","phase-1":"1-phase","phase-3":"3-phase","problem-title":"A sensor needs attention","problem-alert":"%{role} is not reporting correctly. Monitoring is paused until it is resolved.","problem-alert-generic":"A sensor is not reporting correctly. Monitoring is paused until it is resolved.","shared-title":"Sensor chosen more than once","shared-alert":"Chosen more than once: %{sensors}. V2G Liberty then cannot see on every phase what your household draws or returns, and it does not limit the charger to your grid connection. Choose a separate sensor for each phase and direction.","incomplete-title":"Not fully set up","incomplete-alert":"%{set} of %{total} sensors selected. Still missing: %{names}. Complete the setup to start monitoring.","not-set-up":"Configure your grid connection so V2G Liberty learns your household energy patterns \u2014 for better predictions and smarter schedules, and to be ready for the end of net metering.","set-up":"Set up","fix":"Fix this"},"header":{"connection":"Connection","power":"Power","meter":"Meter readings","done":"Done"},"fm-gate-subject":"grid connection","intro":{"p1":"By monitoring your grid connection, V2G Liberty learns your household energy patterns. That leads to <strong>better predictions</strong> and <strong>smarter schedules</strong>.","p2":"<strong>For Dutch users:</strong> a valuable preparation for the end of net metering. Once it ends, this configuration will be required.","req-header":"What you need","req-smart-meter-title":"Smart meter","req-smart-meter-desc":"Reports power per phase in real time.","req-cable-title":"P1 cable","req-cable-desc":"A USB P1 port cable or similar (~\u20AC15).","req-integration-title":"Home Assistant integration","req-integration-desc":"E.g. the DSMR Smart Meter integration, exposing the meter as sensor entities."},"connection":{"phases-question":"How many phases does your grid connection have?","phase-1-title":"1 phase","phase-1-sub":"Small connection","phase-3-title":"3 phases","phase-3-sub":"Standard connection","phases-error":"Please select the number of phases.","phases-hint-summary":"Not sure?","phases-hint-body":"Check your smart meter integration. Separate L1, L2 and L3 sensors mean 3 phases; only L1 means 1 phase.","capacity-label":"Capacity per phase (ampere)","capacity-error-empty":"Please enter the capacity.","capacity-error-range":"Must be a whole number between 6 and 80.","capacity-hint-summary":"Where to find this","capacity-hint-body":"On your energy contract or your main fuse \u2014 typically 25 A or 35 A. Enter the actual value, not a lower safety margin.","continue-anyway":"Continue anyway"},"badge":{"auto-detected":"Auto-detected"},"solar-warning":{"title-one":"This change will break a solar panel","title-many":"This change will break solar panels","body-intro":"The new phase count no longer matches the configuration of:","body-outro":"Continue anyway is allowed \u2014 the affected panel(s) get flagged on the solar panels card. Nothing on the panels is changed automatically.","unnamed":"(unnamed)"},"sensors-heading":"Sensors","power":{"intro":"To follow what your household uses and returns, V2G Liberty reads the power on every phase. These sensors were recognised automatically \u2014 please check that each one is right before continuing.","consumption-title":"Consumption","consumption-sub":"power drawn from the grid","production-title":"Production","production-sub":"power fed back to the grid","incomplete-alert":"Sensor(s) still missing \u2014 choose a sensor for every phase, one for consumption and another for production, to continue.","shared-alert":"Chosen more than once: %{sensors}. V2G Liberty could then not see on every phase what your household draws or returns, nor protect your main fuse. Choose a separate sensor for each phase and direction.","signed-hint-summary":"Only one power sensor per phase?","signed-hint-body":"Some meters give one power sensor per phase that goes negative when you return power. Do not choose it for both consumption and production: make two template sensors from it, one per direction, and choose those. The add-on documentation explains how, under Load balancing.","not-recognised-what":"power per phase"},"meter":{"intro":"The cumulative meter readings are what your energy bill is settled on, per tariff. There are always two tariffs \u2014 with a single tariff, tariff 2 simply stays at the same value. These were recognised automatically \u2014 please check them before continuing.","import-title":"Import","import-sub":"total energy taken from the grid","export-title":"Export","export-sub":"total energy fed back to the grid","incomplete-alert":"Sensor(s) still missing \u2014 for both import and export, choose a total register or both tariff 1 and tariff 2 (cumulative kWh).","not-recognised-what":"cumulative kWh readings"},"done":{"all-set":"All set \u2014 %{count} sensors linked.","incomplete-warning":"Not everything is set yet. Go back and complete the missing rows.","phases-label":"Phases","phases-value":"%{smart_count} phase |||| %{smart_count} phases","capacity-label":"Capacity per phase","no-sensor":"No sensor selected yet","keeps-monitoring":"V2G Liberty keeps monitoring these sensors and warns you as soon as one stops reporting.","save-incomplete":"Some rows are still missing \u2014 go back and complete them before saving.","saving":"Saving\u2026"},"detect":{"title":"Sensors not recognised \u2014 or not yet enabled","body":"No sensors reporting %{what} were found. Many integrations provide them but leave them disabled by default \u2014 check Settings \u2192 Devices & services \u2192 your meter \u2192 entities and enable them.","search-again":"Search again","open-integrations":"Open integrations"},"save-error":{"fm":"Could not create the grid sensors in FlexMeasures: %{error}. Please check FlexMeasures and try again.","unreachable":"Could not reach the add-on. Please check that V2G Liberty is running and try again."},"picker":{"consumption":"Consumption","production":"Production","import":"Import","export":"Export","power-subtitle":"%{direction} phase %{phase} \xb7 power","meter-subtitle":"Tariff %{tariff} \xb7 %{direction} \xb7 meter reading"},"choose-sensor":{"title":"Choose sensor","search-label":"Search","clear-title":"Clear the search","search-info":"Prefilled with what you are setting up \u2014 every word has to match. Clear or edit it if your integration names things differently.","filter-power":"W / kW only","filter-meter":"kWh readings only","filter-all":"All sensors","empty":"No matching sensors.","already-in-use":"already in use","measures":"measures %{unit}","select-first":"Choose a sensor from the list first \u2014 search above if you don\'t see it.","unsuitable-title":"This sensor does not fit here","unsuitable-body":"This sensor measures %{unit}, not what this field needs. V2G Liberty cannot use it here and the schedules would be wrong. Pick another sensor, or press OK again to use it anyway.","unsuitable-fallback-unit":"the wrong quantity","help-summary":"Help \u2014 which sensor do I pick?","help-power-1":"Pick the <strong>power</strong> on one phase, in W or kW, measured at your meter \u2014 a value that changes all the time. Consumption is what you take from the grid, production what you feed back. Phase numbering follows your meter, so pick the sensor whose phase matches the row you are filling in.","help-power-2":"A sensor for a single appliance (a heat pump, a charger) measures only that device, not the whole connection.","help-meter-1":"Pick a total in kWh that only ever goes up \u2014 the same kind of number your meter shows. Import is what you took from the grid; export is what you fed back. With DSMR these are usually named <em>energy consumption / production tariff 1 / 2</em>.","help-meter-2":"Not sure between two? Compare the value with the display on your meter \u2014 the numbers should match.","cancel":"Cancel","ok":"OK"},"status":{"reporting":"Reporting","waiting":"Waiting for data","wrong-type":"This sensor does not fit here","stale":"No update for a long time"},"row":{"choose":"Choose sensor","change":"Change"}},"common":{"configure":"Configure","validation_error":"Problem with input (not specified)","retry":"Retry","load-failed":"Could not reach V2G Liberty, so these settings could not be loaded. They have not been changed."},"administrator":{"header":"Administrator","alert":"Please configure your administrator device.","sub-header":"High priority notifications get sent to the administrator\'s mobile device.","phone-missing":"The administrator phone \'%{name}\' is no longer known in Home Assistant. Notifications for the administrator now go to all phones. Choose another phone with Edit.","phone-missing-choose":"\'%{name}\' is no longer known in Home Assistant. Choose another phone.","error":"Please select an option"},"test_notification":{"send-test-notification":"Send a test notification (with sound)","notification-title":"Test notification","notification-message":"Did you hear a loud alarm sound? Long press this notification to see the buttons.","notification-loud-alarm-label":"Loud alarm sound","notification-soft-or-no-sound-label":"Soft beep / no sound","how-to-react-on-mobile-device":"A critical test notification has been sent to your mobile phone. It should play a loud alarm sound, even if your phone is on silent. Long press the notification and two buttons will show up. Please select whether you heard a loud alarm sound or not.","sound-issue-android":"The notification was received, but without the expected alarm sound.\\n\\nTo fix this, go to **Android Settings > Apps > Special app access > Alarms & reminders** and enable access for the Home Assistant app. Menu names may vary between Android versions.\\n\\nAfter changing this setting, try the test again.","sound-issue-ios":"The notification was received, but without the expected alarm sound.\\n\\nTo fix this, open the **Home Assistant Companion App > Settings > Notifications** and make sure critical notifications are enabled.\\n\\nAfter changing this setting, try the test again.","test-notification-timeout":"The test timed out. Please check the administrator configuration.","test-notification-success":"The administrator setup is perfect! Notification received with alarm sound."},"car":{"header":"Car","alert":"V2G Liberty needs your car\'s details to plan its charging.","alert-with-id":"V2G Liberty needs your car\'s details to plan its charging. Connect the car to the charger first, so its ID can be read.","fields":{"capacity":"Usable capacity","efficiency":"Charging efficiency","consumption":"Energy consumption","min-soc":"Schedule lower limit","max-soc":"Schedule upper limit","allowed-duration":"Allowed above upper limit","limits":"Schedule limits","limits-duration":"Up to %{hours} h above the limit","efficiency-dialog":"Charging efficiency (round-trip)"},"alert-title":"Car not set up yet","missing-id-title":"Car ID missing","missing-id":"This charger identifies cars. Read this car\'s ID so V2G Liberty can tell it apart from a visitor\'s car. The settings below stay as they are.","car-id-subtitle":"ID: %{id}"},"car-reservation-calendar":{"header":"Car reservation calendar","alert":"Please configure your car reservation calendar, V2G Liberty needs this to work.","type":"Type","connection-error":"Could not login to caldav server, please check account.","connection-success":"Connected, last contact %{time} ago","source-selection":{"description":"V2G Liberty uses the car reservation calendar to make sure the car is charged and ready to use when you need it. It does this smart, reaching the desired state of charge at in time at the lowest cost.","select-name":"Calendar type","remoteCaldav":{"title":"Remote caldav source","description":"Use this for calendars that are directly accessible via the caldav protocol, e.g. icloud, Nextcloud, etc."},"localIntegration":{"title":"Home Assistant local integration","description":"Use this for Home Assistant calendar integrations, e.g. local calendar integration, Google calendar integration, etc. This must be installed before it can configured here."},"no-selection-error":"Please select an option"},"caldav":{"description":"Please enter your calendar caldav details.\\nIf possible, create and use a separate app-password.","url-error":"Please enter a valid URL","username-error":"Please enter a username of minimal 4 characters","password-error":"Please enter a password of minimal 6 characters","login-success":"Login successful","error":"No calendar found in account, please check your account."},"homeassistant":{"description":"Please choose which calendar to use for car reservations.","error":"No calendar integration found in Home Assistant, please add a calendar integration."}},"charger":{"header":"Charger","wallbox-quasar-1":"Wallbox Quasar 1","evtec-bidi-pro-10":"EVtec BiDiPro 10","alert":"Please configure the charger, V2G Liberty needs this to work.","1-select-charger-type":{"header":"Select charger type","description":"Please select the type of charger you are using:","validation-error":"Please select a charger type to continue."},"invalid-host-error":"Please provide a valid hostname or IP-address (only letters, numbers, dots, hyphens, and underscores allowed).","invalid-port-error":"Please provide a valid port.","connection-error":"No communication with charger. Please check the connection, and whether Modbus is switched on in the charger.","charger-not-recognised-error":"Connected successfully, but the charger at this address does not appear to be the selected type. Please verify the charger type selection.","no-active-plug-error":"Connected to the charger, but no active plug was found. Please check the charger configuration.","connection-success":"Succesfully connected","connected-since":"Connected, last contact %{time} ago","max-power-description":"The charger is configured to (dis)charge at max. **%{value}** W.","grid-limit":"V2G Liberty keeps the (dis)charge power per phase within the capacity of your grid connection, as set under Grid connection.","grid-limit-inactive":"V2G Liberty keeps the (dis)charge power within the capacity of your grid connection only once the grid connection is set up correctly and the charger phase is known. Until then, only the maximum (dis)charge power limits the charger.","reduce-max-power-description":"Reduce max. (dis)charge power.","2-connection-details":{"header":"connection settings","description":{"generic":"To make the connection to the charger, you need the URL (usually the IP-address) and port from the charger.","evtec-bidi-pro-10":"You can find this in your network router or in the EVtec manager via the webbrowser.","wallbox-quasar-1":"You can find these in the Wallbox app: in the app, go to Settings (\u2699-icon in the top right) -> Network -> Ethernet (or WiFi) ->  IP-address. Then you are asked to connect to the charger via Bluetooth."},"port-description":"Default is %{value}, so if you haven\u2019t changed it, keep this."},"3-power-details":{"header":"power settings","no-fuse-margin":"You do not need a margin for your main fuse here.","description":"The charger is configured to (dis)charge at max. **%{value}** W.","reduce-max-power-description":"Use this to further limit the (dis)charge power below the maximum set in the charger.","power-invalid":"Enter a whole number of watts.","power-too-low":"At least %{min} W.","power-too-high":"At most %{max} W: the charger cannot do more."},"phase":{"grid-mismatch":"Your 3-phase charger requires a 3-phase grid connection. Please check your grid connection settings or charger type.","single-phase":"Your charger is connected to the only available phase (L1).","three-phase":"Your 3-phase charger is connected to all three phases.","question":"Which phase is your charger connected to?","option":"Phase %{n}","select-error":"Please select which phase your charger is connected to.","hint-summary":"Not sure?","hint-body":"Check the label on your fuse box, or use the automatic detection below.","connected-label":"Connected to phase","not-set-title":"Charger phase not set","not-set-alert":"Open the charger settings to set it, or have it detected there. Until then the energy per phase cannot be attributed to the charger.","detect":{"title":"Automatic phase detection","explain":"Optionally, the phase can be detected automatically. This briefly charges (and discharges for bidirectional chargers) while monitoring the grid sensors. The charge mode will be temporarily set to Stop during detection. Make sure your car is connected.","start":"Start detection","unavailable":"Select the phase above and save. Detection is unavailable until then: it measures the charger that is connected right now, and the settings you changed are not saved yet. Once they are, reopen these settings to have the phase detected.","starting":"Starting\u2026","baseline":"Measuring baseline\u2026","charge-test":"Charge test\u2026","discharge-test":"Discharge test\u2026","success":"Detected: phase %{label}","failed":"Detection failed. You can select the phase manually.","timeout":"Detection timed out. You can select the phase manually."}}},"dialogs":{"inputnumber":{"error":"Please provide a value between %{min} and %{max}."},"car-battery-usable-capacity":{"header":"Usable capacity for car battery","description":"This is the the maximum energy storage capacity of the car\'s battery that can be used for driving/charging/discharging. This often is lower than the advertised capacity.\\n\\nFind a reliable value on [Electric Vehicle Database](https://ev-database.org).\\n\\n**Battery health**\\nIf a battery get\u2019s older it usually degrades and cannot contain as much energy as when it was new. It\u2019s advised to take this into account here. Do this by looking for the State of Health (SoH) in the cars the menu\u2019s.\\n*E.g: The SoH is 11/12 and the original usable capacity was 59kWh, then use a value of 54kWh.*"},"roundtrip-efficiency":{"header":"Charging efficiency (round-trip)","description":"This is the efficiency of a cycle of charge and discharge and includes charger and car. Note that it covers the whole round trip, not charging alone. A typical value is 85%.\\nA higher setting will result in more cycling in the schedule, a lower value will result in the schedule being idle more often."},"car-energy-consumption":{"header":"Car energy consumption","description":"The average electricity usage of your car in Watt-hour (Wh) per kilometer.\\n\\nIn most cars you can find historical data in the menu\'s or see [Electric Vehicle Database](https://ev-database.org).\\n\\nNormally this is between 140 (very efficient) and 300 (rather in-efficient vans).\\n\\nMake sure you use the right \'unit of measure\': Wh/km."},"allowed-duration-above-max":{"header":"Allowed duration above max soc","description":"When the car connects with a SoC higher than the upper limit, how long may the schedule take to bring the SoC back to this maximum?\\n\\nA longer duration gives opportunity for a more optimal schedule but might have a (minor) degradation effect on the battery.\\nThis duration is excluding the (minimum) time it takes to get back to the desired maximum under normal cycling conditions."},"car-battery-lower-charge-limit":{"header":"Lower charge limit for car battery","description":"The automated schedule will never discharge below this value.\\n**Effects on automated charging**\\nIf the car returns with and SoC below this value, the battery will directly be charged to this limit, before automated (scheduled) charging.\\n\\n**Effects on earnings**\\nA high value results in always having a greater driving range available, even when not planned, but less capacity available for dis-charge and so lesser earnings.\\nA lower value results in sometimes a smaller driving range available for un-planned drives but there is always more capacity for discharge and so more earnings.\\n\\n**Battery life**\\nSome research suggests battery life is shorter if the SoC is below 15% for a longer period.\\n\\n**Odd car behaviour**\\nIn some cars the SoC every now and then skips a number, eg. from 21 to 19%, skipping 20%. This might result in toggling charging behaviour around this minimum SoC. If this happens try a value one higher or lower."},"car-battery-upper-charge-limit":{"header":"Upper charge limit for car battery","description":"The schedule will use this limit for regular automated /scheduled charging.\\n**Effects on earnings**\\nA low setting reduces schedule flexibility and so the capability to earn money and reduce emissions.\\n\\nWhen a calendar item is present with a charge target above this limit, the schedule will ignore this limit and try to charge the battery to the target at the start of the calendar.\\n\\n**Battery life**\\nSome research suggests battery life is shorter if the SoC is above 85% for a longer period (days)."},"optimisation-mode":{"header":"Optimisation mode","description":"**Price optimisation**\\nThis will maximise revenues / savings based on dynamic tarifs.\\n\\n**Emission minimisation**\\nThis minimises CO\u2082 emissions due to electricity production.\\n\\nIf you choose either the other will benefit in general."}},"electricity-contract":{"au":"Australia","gb":"Great Britain","nl":"Netherlands","header":"Electricity contract","alert":"Please configure an electricity contract, V2G Liberty needs this to work.","selection-header":"What electricity contract do you have?","amber-description":"For the electricity contract **Amber Electric (Australia)** V2G Liberty gets electricity prices via the [Amber Electric Home Assistant integration](https://www.home-assistant.io/integrations/amberelectric). Please make sure this is installed and functioning.\\n\\nPlease enter the entity_id of the consumption (`sensor.****_general_forecast`) and production (`sensor.****_feed_in_forecast`) entities that are populated by the Amber Electric integration.","octopus-description":"For the electricity contract **Octopus Energy (Great Britain)** V2G Liberty gets electricity prices via the Octopus API.\\n\\nPlease enter the import / export code that is specific for your contract. E.g. `AGILE-FLEX-22-11-25` / `AGILE-OUTGOING-19-05-13`. If you do not have them, the Octopus help-desk can supply them.","nl-sub-header":"For the electricity contract **%{contract} (%{country})** you get an all included price from our backend.","nl-generic-description":"While not needed, you can add extra price components.\\n\\nVAT and markup are used for transforming the raw price data (from the cloud) to net price to be shown in UI:\\n(market-price-per-kwh + markup-per-kwh) * (100 + VAT)/100\\n\\nIf both are 0 the price from the cloud remains unchanged."},"optimisation":{"header":"Optimisation","description":"How to optimise the charging schedules."},"schedule":{"header":"Smart schedule","alert":"Please configure the smart schedule, V2G Liberty needs this to work.","connection-error":"Could not login to Smart Schedule server, please check account.","connection-success":"Connected, last contact %{time} ago","use-other-server":"Use other server","account-description":"An account for the default server can be requested at https://v2g-liberty.eu.","email-error":"Please enter a valid e-mail address as username","password-error":"Please enter a password of minimal 6 characters","url-error":"Please enter a valid URL","no-asset-error":"No assets found in account, please contact the smart schedule servers administrator.","multiple-asset-description":"Which asset is to be controlled via V2G Liberty?","no-asset-selected-error":"Please select an option","login-success":"Login successful"},"car-dialog":{"add":{"header":"Set up your car"},"edit":{"header":"Edit %{name}","header-unnamed":"Edit car"},"limits":{"description":"Within these limits the schedule is free to charge and discharge the car."},"name-label":"Car name","name-placeholder":"e.g. Nissan Leaf","learn-more":"Learn more","errors":{"name-required":"Please give the car a name.","out-of-range":"Enter a whole number between %{min} and %{max}.","load-failed":"Could not load the car settings. Try again."},"car-id":{"header":"Car identification","explain":"This charger reads the ID of the car that is plugged in. V2G Liberty uses it to tell your car from any other, so it never charges or discharges a visitor\'s car on your schedule.\\n\\nPlug the car into the charger, then read its ID.","read":"Read car ID","read-again":"Read again","reading":"Reading the ID of the connected car\u2026","found":"Car ID %{id} read from the connected car.","registered":"Registered car ID: %{id}","no-car":"No car is connected. Plug the car in and try again.","no-id":"The car is connected but has not reported its ID yet. Try again in a moment.","failed":"The car ID could not be read. Check the charger connection and try again.","different":"A different car is connected (ID %{id}).","will-replace":"The connected car (ID %{id}) becomes the registered car when you save.","explain-edit":"This charger reads the ID of the car that is plugged in. V2G Liberty uses it to tell your car from any other, so it never charges or discharges a visitor\'s car on your schedule.\\n\\nPlug the car into the charger, then read its ID. Everything else you set up stays as it is.","keep-current":"Keep the current car","use-connected-option":"Use the connected car","check-values":"The name and the values below belong to the car that is registered now. Check them for the new car before you save."}}}}');
+$3b34ac5ccae6bad9$exports = JSON.parse('{"input_boolean":{"fm_show_option_to_change_url":"Use an other than the default server","use_reduced_max_charge_power":"Reduce the max. (dis)charge power"},"input_number":{"allowed_duration_above_max_soc_in_hrs":"Allowed duration above max soc","car_consumption_wh_per_km":"Car energy consumption","car_min_soc_in_percent":"Schedule lower limit","car_max_capacity_in_kwh":"Usable capacity","car_max_soc_in_percent":"Schedule upper limit","charger_max_charging_power":"Max. charging power","charger_max_discharging_power":"Max. discharging power","charger_plus_car_roundtrip_efficiency":"Charging efficiency (round-trip)","charger_port":"Port number","energy_price_markup_per_kwh":"Purchase costs","energy_price_feed_in_payment_per_kwh":"Feed-in payment","energy_price_vat":"VAT"},"input_select":{"admin_mobile_platform":"Operating system of the administrator device","car_calendar_name":"Calendar name","electricity_provider":"Electricity contract","gb_dno_region":"Great Brittain DNO region","optimisation_mode":"Optimisation mode"},"input_text":{"admin_mobile_name":"Administrator device","calendar_account_init_url":"Calendar host URL","calendar_account_username":"Username","calendar_account_password":"Password","charger_host_url":"Charger hostname","charger_type":"Charger type","fm_account_username":"Username","fm_account_password":"Password","fm_asset":"Asset name","fm_host_url":"Host URL","octopus_export_code":"Export code","octopus_import_code":"Import code","own_consumption_price_entity_id":"Source entity_id consumption prices","own_production_price_entity_id":"Source entity_id production prices"},"option":{"android":"Android","ios":"iOS","emission":"Emissions","price":"Price","au_amber_electric":"Amber","gb_octopus_energy":"Octopus Energy","nl_generic":"Other supplier","nl_anwb_energie":"ANWB Energie","nl_frank_energie":"Frank Energie","nl_frank_energie_bonus":"Frank Energie with feed-in bonus","nl_greenchoice":"Greenchoice","nl_next_energy":"Next Energy","nl_tibber":"Tibber","nl_zonneplan":"Zonneplan","no_generic":"xxx"},"homepage-stats":{"header":"Today","details":"details"},"data-table":{"granularity":{"quarter_hours":"15 min","hours":"Hours","days":"Days","weeks":"Weeks","months":"Months","years":"Years"},"now":"Now","loading":"Loading data...","no-data":"No data for this period","no-data-hint":"First data available from:","error":"Could not load data. Please try again.","error-timeout":"Loading timed out. Please try again later.","all-time":"All time","page-title":"Smart energy","card-title":"Charging","app-state":{"automatic":"Automatic","charge":"Charge","discharge":"Discharge","pause":"Pause","max_boost":"Max boost","not_connected":"Not connected","error":"Error","unknown":"Unknown","mixed":"other states"},"price-rating":{"very-low":"Very low","low":"Low","average":"Average","high":"High","very-high":"Very high"},"col":{"period":"Period","status":"Status","soc":"SoC","consumption":"Buy price","production":"Sell price","avg-price":"Avg. price","rate":"Price level","energy":"Energy","cost-revenue":"Net cost","charge":"Charge","charge-kwh":"Charge","charge-cost":"Charge cost","discharge":"Discharge","discharge-kwh":"Discharge","discharge-revenue":"Discharge revenue","availability":"Availability","availability-tooltip":"Percentage of the time the vehicle was connected and available for charging/discharging during this period.","net":"Net","net-cost":"Net cost","cost":"Cost","revenue":"Revenue","emissions":"Emissions","avoided-emissions":"Avoided","duration":"Duration"},"totals":{"card-title":"Totals","period":"Period","soc-range":"SoC range","avg-cons-price":"Buy price (avg.)","avg-prod-price":"Sell price (avg.)","avg-price":"Avg. price","net-avg-price":"Avg. net price","availability":"Availability","charge-duration":"Charge duration","discharge-duration":"Discharge duration","savings":"Savings","savings-label":"Savings vs fixed","savings-fixed-label":"vs non-smart charging + fixed contract","savings-dyn-label":"vs non-smart charging + dyn. contract","savings-unavailable":"Savings data not available yet","savings-tooltip":"This is your savings compared to standard charging.\\n\\nStandard charging: every time you plugged in, charge immediately to your configured maximum battery percentage \u2014 without a smart schedule.\\n\\nThe cost of standard charging is calculated based on your charging history in two variants:\\n \u2022 Fixed: standard charging kWh \xd7 monthly average contract prices (CBS).\\n \u2022 Dynamic: standard charging kWh \xd7 the same dynamic energy prices."},"row-details-show":"Show details","row-details-hide":"Hide details","estimated-note":"Partly based on estimated data","estimated-tooltip":"Historical data was not always complete. Missing values have been interpolated where possible. There may still be gaps in the data. The charging status was not historically logged and is therefore unknown.","overflow-reset-database":"Reset history","reset-dialog":{"header":"Reset history","reimport-label":"Re-import history","reimport-explanation":"Re-runs the historical data import from FlexMeasures. Existing data is kept; missing data is added. Use this when the initial import was incomplete or after a software update.","full-label":"Full database reset","full-explanation":"Deletes all charging history and statistics, then re-imports from FlexMeasures. Use this when the database is corrupted or after a schema change.","duration-note":"Importing historical charging data from FlexMeasures takes up to **5 minutes per month** of history.","full-warning":"This will permanently delete all local charging data. This cannot be undone.","confirm-prompt":"Type \\"Yes\\" or \\"Ja\\" to confirm:","confirm-placeholder":"Yes / Ja","confirm-button":"Continue","error":"Reset failed. Please try again.","success":"Done. Historical data is being re-imported \u2014 the Data page will gradually fill up.","close":"Close"}},"ping-card":{"error":"Connection with V2G Liberty lost, please restart the add-on.","restarting":"Connection with V2G Liberty lost. Restarting...","restart":"Restart"},"settings-alert-dialog":{"header":"App not configured correctly","error":"The app is not configured correctly and probably does not work.","message":"The following settings are incomplete or have errors:","cta":"Please go to the settings page and correct all settings.","go_to_settings":"Go to settings","entity_names":{"input_boolean.schedule_settings_initialised":"Schedule Settings","input_boolean.admin_settings_initialised":"Administrator Settings","input_boolean.calendar_settings_initialised":"Calendar Settings","input_boolean.electricity_contract_settings_initialised":"Electricity Contract Settings","input_boolean.charger_settings_initialised":"Charger Settings","sensor.car_settings_initialised":"Car Settings","sensor.fm_connection_status":"FlexMeasures connection","sensor.calendar_account_connection_status":"Calendar connection"},"admin_phone_missing":"Administrator Settings: the phone is no longer in Home Assistant"},"settings":{"grid-connection":{"title":"Grid connection","role":{"consumption":"Consumption L%{n}","production":"Production L%{n}","import":"Import tariff %{n}","export":"Export tariff %{n}"},"card":{"active-alert":"Active \xb7 %{reporting} of %{total} sensors reporting","active-summary":"%{phase}, %{capacity} A per phase.","limit-none":"No power limit in force.","limit-active":"Limited on L%{phase}: charging max. %{charge} W, discharging max. %{discharge} W.","limit-blind":"No meter readings: charging max. %{charge} W, discharging max. %{discharge} W until they return.","phase-1":"1-phase","phase-3":"3-phase","problem-title":"A sensor needs attention","problem-alert":"%{role} is not reporting correctly. Monitoring is paused until it is resolved.","problem-alert-generic":"A sensor is not reporting correctly. Monitoring is paused until it is resolved.","shared-title":"Sensor chosen more than once","shared-alert":"Chosen more than once: %{sensors}. V2G Liberty then cannot see on every phase what your household draws or returns, and it does not limit the charger to your grid connection. Choose a separate sensor for each phase and direction.","incomplete-title":"Not fully set up","incomplete-alert":"%{set} of %{total} sensors selected. Still missing: %{names}. Complete the setup to start monitoring.","not-set-up":"Configure your grid connection so V2G Liberty learns your household energy patterns \u2014 for better predictions and smarter schedules, and to be ready for the end of net metering.","set-up":"Set up","fix":"Fix this"},"header":{"connection":"Connection","power":"Power","meter":"Meter readings","done":"Done"},"fm-gate-subject":"grid connection","intro":{"p1":"By monitoring your grid connection, V2G Liberty learns your household energy patterns. That leads to <strong>better predictions</strong> and <strong>smarter schedules</strong>.","p2":"<strong>For Dutch users:</strong> a valuable preparation for the end of net metering. Once it ends, this configuration will be required.","req-header":"What you need","req-smart-meter-title":"Smart meter","req-smart-meter-desc":"Reports power per phase in real time.","req-cable-title":"P1 cable","req-cable-desc":"A USB P1 port cable or similar (~\u20AC15).","req-integration-title":"Home Assistant integration","req-integration-desc":"E.g. the DSMR Smart Meter integration, exposing the meter as sensor entities."},"connection":{"phases-question":"How many phases does your grid connection have?","phase-1-title":"1 phase","phase-1-sub":"Small connection","phase-3-title":"3 phases","phase-3-sub":"Standard connection","phases-error":"Please select the number of phases.","phases-hint-summary":"Not sure?","phases-hint-body":"Check your smart meter integration. Separate L1, L2 and L3 sensors mean 3 phases; only L1 means 1 phase.","capacity-label":"Capacity per phase (ampere)","capacity-error-empty":"Please enter the capacity.","capacity-error-range":"Must be a whole number between 6 and 80.","capacity-hint-summary":"Where to find this","capacity-hint-body":"On your energy contract or your main fuse \u2014 typically 25 A or 35 A. Enter the actual value, not a lower safety margin.","continue-anyway":"Continue anyway"},"badge":{"auto-detected":"Auto-detected"},"solar-warning":{"title-one":"This change will break a solar panel","title-many":"This change will break solar panels","body-intro":"The new phase count no longer matches the configuration of:","body-outro":"Continue anyway is allowed \u2014 the affected panel(s) get flagged on the solar panels card. Nothing on the panels is changed automatically.","unnamed":"(unnamed)"},"sensors-heading":"Sensors","power":{"intro":"To follow what your household uses and returns, V2G Liberty reads the power on every phase. These sensors were recognised automatically \u2014 please check that each one is right before continuing.","consumption-title":"Consumption","consumption-sub":"power drawn from the grid","production-title":"Production","production-sub":"power fed back to the grid","incomplete-alert":"Sensor(s) still missing \u2014 choose a sensor for every phase, one for consumption and another for production, to continue.","shared-alert":"Chosen more than once: %{sensors}. V2G Liberty could then not see on every phase what your household draws or returns, nor protect your main fuse. Choose a separate sensor for each phase and direction.","signed-hint-summary":"Only one power sensor per phase?","signed-hint-body":"Some meters give one power sensor per phase that goes negative when you return power. Do not choose it for both consumption and production: make two template sensors from it, one per direction, and choose those. The add-on documentation explains how, under Load balancing.","not-recognised-what":"power per phase"},"meter":{"intro":"The cumulative meter readings are what your energy bill is settled on, per tariff. There are always two tariffs \u2014 with a single tariff, tariff 2 simply stays at the same value. These were recognised automatically \u2014 please check them before continuing.","import-title":"Import","import-sub":"total energy taken from the grid","export-title":"Export","export-sub":"total energy fed back to the grid","incomplete-alert":"Sensor(s) still missing \u2014 for both import and export, choose a total register or both tariff 1 and tariff 2 (cumulative kWh).","not-recognised-what":"cumulative kWh readings"},"done":{"all-set":"All set \u2014 %{count} sensors linked.","incomplete-warning":"Not everything is set yet. Go back and complete the missing rows.","phases-label":"Phases","phases-value":"%{smart_count} phase |||| %{smart_count} phases","capacity-label":"Capacity per phase","no-sensor":"No sensor selected yet","keeps-monitoring":"V2G Liberty keeps monitoring these sensors and warns you as soon as one stops reporting.","save-incomplete":"Some rows are still missing \u2014 go back and complete them before saving.","saving":"Saving\u2026"},"detect":{"title":"Sensors not recognised \u2014 or not yet enabled","body":"No sensors reporting %{what} were found. Many integrations provide them but leave them disabled by default \u2014 check Settings \u2192 Devices & services \u2192 your meter \u2192 entities and enable them.","search-again":"Search again","open-integrations":"Open integrations"},"save-error":{"fm":"Could not create the grid sensors in FlexMeasures: %{error}. Please check FlexMeasures and try again.","unreachable":"Could not reach the add-on. Please check that V2G Liberty is running and try again."},"picker":{"consumption":"Consumption","production":"Production","import":"Import","export":"Export","power-subtitle":"%{direction} phase %{phase} \xb7 power","meter-subtitle":"Tariff %{tariff} \xb7 %{direction} \xb7 meter reading"},"choose-sensor":{"title":"Choose sensor","search-label":"Search","clear-title":"Clear the search","search-info":"Prefilled with what you are setting up \u2014 every word has to match. Clear or edit it if your integration names things differently.","filter-power":"W / kW only","filter-meter":"kWh readings only","filter-all":"All sensors","empty":"No matching sensors.","already-in-use":"already in use","measures":"measures %{unit}","select-first":"Choose a sensor from the list first \u2014 search above if you don\'t see it.","unsuitable-title":"This sensor does not fit here","unsuitable-body":"This sensor measures %{unit}, not what this field needs. V2G Liberty cannot use it here and the schedules would be wrong. Pick another sensor, or press OK again to use it anyway.","unsuitable-fallback-unit":"the wrong quantity","help-summary":"Help \u2014 which sensor do I pick?","help-power-1":"Pick the <strong>power</strong> on one phase, in W or kW, measured at your meter \u2014 a value that changes all the time. Consumption is what you take from the grid, production what you feed back. Phase numbering follows your meter, so pick the sensor whose phase matches the row you are filling in.","help-power-2":"A sensor for a single appliance (a heat pump, a charger) measures only that device, not the whole connection.","help-meter-1":"Pick a total in kWh that only ever goes up \u2014 the same kind of number your meter shows. Import is what you took from the grid; export is what you fed back. With DSMR these are usually named <em>energy consumption / production tariff 1 / 2</em>.","help-meter-2":"Not sure between two? Compare the value with the display on your meter \u2014 the numbers should match.","cancel":"Cancel","ok":"OK"},"status":{"reporting":"Reporting","waiting":"Waiting for data","wrong-type":"This sensor does not fit here","stale":"No update for a long time"},"row":{"choose":"Choose sensor","change":"Change"}},"common":{"configure":"Configure","validation_error":"Problem with input (not specified)","retry":"Retry","load-failed":"Could not reach V2G Liberty, so these settings could not be loaded. They have not been changed."},"administrator":{"header":"Administrator","alert":"Please configure your administrator device.","sub-header":"High priority notifications get sent to the administrator\'s mobile device.","phone-missing":"The administrator phone \'%{name}\' is no longer known in Home Assistant. Notifications for the administrator now go to all phones. Choose another phone with Edit.","phone-missing-choose":"\'%{name}\' is no longer known in Home Assistant. Choose another phone.","error":"Please select an option"},"test_notification":{"send-test-notification":"Send a test notification (with sound)","notification-title":"Test notification","notification-message":"Did you hear a loud alarm sound? Long press this notification to see the buttons.","notification-loud-alarm-label":"Loud alarm sound","notification-soft-or-no-sound-label":"Soft beep / no sound","how-to-react-on-mobile-device":"A critical test notification has been sent to your mobile phone. It should play a loud alarm sound, even if your phone is on silent. Long press the notification and two buttons will show up. Please select whether you heard a loud alarm sound or not.","sound-issue-android":"The notification was received, but without the expected alarm sound.\\n\\nTo fix this, go to **Android Settings > Apps > Special app access > Alarms & reminders** and enable access for the Home Assistant app. Menu names may vary between Android versions.\\n\\nAfter changing this setting, try the test again.","sound-issue-ios":"The notification was received, but without the expected alarm sound.\\n\\nTo fix this, open the **Home Assistant Companion App > Settings > Notifications** and make sure critical notifications are enabled.\\n\\nAfter changing this setting, try the test again.","test-notification-timeout":"The test timed out. Please check the administrator configuration.","test-notification-success":"The administrator setup is perfect! Notification received with alarm sound."},"car":{"header":"Car","alert":"V2G Liberty needs your car\'s details to plan its charging.","alert-with-id":"V2G Liberty needs your car\'s details to plan its charging. Connect the car to the charger first, so its ID can be read.","fields":{"capacity":"Usable capacity","efficiency":"Charging efficiency","consumption":"Energy consumption","min-soc":"Schedule lower limit","max-soc":"Schedule upper limit","allowed-duration":"Allowed above upper limit","limits":"Schedule limits","limits-duration":"Up to %{hours} h above the limit","efficiency-dialog":"Charging efficiency (round-trip)"},"alert-title":"Car not set up yet","missing-id-title":"Car ID missing","missing-id":"This charger identifies cars. Read this car\'s ID so V2G Liberty can tell it apart from a visitor\'s car. The settings below stay as they are.","car-id-subtitle":"ID: %{id}"},"car-reservation-calendar":{"header":"Car reservation calendar","alert":"Please configure your car reservation calendar, V2G Liberty needs this to work.","type":"Type","connection-error":"Could not login to caldav server, please check account.","connection-success":"Connected, last contact %{time} ago","source-selection":{"description":"V2G Liberty uses the car reservation calendar to make sure the car is charged and ready to use when you need it. It does this smart, reaching the desired state of charge at in time at the lowest cost.","select-name":"Calendar type","remoteCaldav":{"title":"Remote caldav source","description":"Use this for calendars that are directly accessible via the caldav protocol, e.g. icloud, Nextcloud, etc."},"localIntegration":{"title":"Home Assistant local integration","description":"Use this for Home Assistant calendar integrations, e.g. local calendar integration, Google calendar integration, etc. This must be installed before it can configured here."},"no-selection-error":"Please select an option"},"caldav":{"description":"Please enter your calendar caldav details.\\nIf possible, create and use a separate app-password.","url-error":"Please enter a valid URL","username-error":"Please enter a username of minimal 4 characters","password-error":"Please enter a password of minimal 6 characters","login-success":"Login successful","error":"No calendar found in account, please check your account."},"homeassistant":{"description":"Please choose which calendar to use for car reservations.","error":"No calendar integration found in Home Assistant, please add a calendar integration."}},"charger":{"header":"Charger","wallbox-quasar-1":"Wallbox Quasar 1","evtec-bidi-pro-10":"EVtec BiDiPro 10","alert":"Please configure the charger, V2G Liberty needs this to work.","1-select-charger-type":{"header":"Select charger type","description":"Please select the type of charger you are using:","validation-error":"Please select a charger type to continue."},"invalid-host-error":"Please provide a valid hostname or IP-address (only letters, numbers, dots, hyphens, and underscores allowed).","invalid-port-error":"Please provide a valid port.","connection-error":"No communication with charger. Please check the connection, and whether Modbus is switched on in the charger.","charger-not-recognised-error":"Connected successfully, but the charger at this address does not appear to be the selected type. Please verify the charger type selection.","no-active-plug-error":"Connected to the charger, but no active plug was found. Please check the charger configuration.","connection-success":"Succesfully connected","connected-since":"Connected, last contact %{time} ago","max-power-description":"The charger is configured to (dis)charge at max. **%{value}** W.","grid-limit":"V2G Liberty keeps the (dis)charge power per phase within the capacity of your grid connection, as set under Grid connection.","grid-limit-inactive":"V2G Liberty keeps the (dis)charge power within the capacity of your grid connection only once the grid connection is set up correctly and the charger phase is known. Until then, only the maximum (dis)charge power limits the charger.","reduce-max-power-description":"Reduce max. (dis)charge power.","2-connection-details":{"header":"connection settings","description":{"generic":"To make the connection to the charger, you need the URL (usually the IP-address) and port from the charger.","evtec-bidi-pro-10":"You can find this in your network router or in the EVtec manager via the webbrowser.","wallbox-quasar-1":"You can find these in the Wallbox app: in the app, go to Settings (\u2699-icon in the top right) -> Network -> Ethernet (or WiFi) ->  IP-address. Then you are asked to connect to the charger via Bluetooth."},"port-description":"Default is %{value}, so if you haven\u2019t changed it, keep this."},"3-power-details":{"header":"power settings","no-fuse-margin":"You do not need a margin for your main fuse here.","description":"The charger is configured to (dis)charge at max. **%{value}** W.","reduce-max-power-description":"Use this to further limit the (dis)charge power below the maximum set in the charger.","power-invalid":"Enter a whole number of watts.","power-too-low":"At least %{min} W.","power-too-high":"At most %{max} W: the charger cannot do more."},"phase":{"grid-mismatch":"Your 3-phase charger requires a 3-phase grid connection. Please check your grid connection settings or charger type.","single-phase":"Your charger is connected to the only available phase (L1).","three-phase":"Your 3-phase charger is connected to all three phases.","question":"Which phase is your charger connected to?","option":"Phase %{n}","select-error":"Please select which phase your charger is connected to.","hint-summary":"Not sure?","hint-body":"Check the label on your fuse box, or use the automatic detection below.","connected-label":"Connected to phase","not-set-title":"Charger phase not set","not-set-alert":"Open the charger settings to set it, or have it detected there. Until then the energy per phase cannot be attributed to the charger.","detect":{"title":"Automatic phase detection","explain":"Optionally, the phase can be detected automatically. This briefly charges (and discharges for bidirectional chargers) while monitoring the grid sensors. The charge mode will be temporarily set to Stop during detection. Make sure your car is connected.","start":"Start detection","unavailable":"Select the phase above and save. Detection is unavailable until then: it measures the charger that is connected right now, and the settings you changed are not saved yet. Once they are, reopen these settings to have the phase detected.","starting":"Starting\u2026","baseline":"Measuring baseline\u2026","charge-test":"Charge test\u2026","discharge-test":"Discharge test\u2026","success":"Found: phase %{label}. Save to keep it.","success-charge-test-only":"Found: phase %{label}, with the charge test only: the car was at its schedule lower limit, so no discharge test checked it. Save to keep it.","close-stops":"Closing this dialog stops the detection.","failed":"Detection failed. You can select the phase manually.","timeout":"Detection timed out. You can select the phase manually."}}},"dialogs":{"inputnumber":{"error":"Please provide a value between %{min} and %{max}."},"car-battery-usable-capacity":{"header":"Usable capacity for car battery","description":"This is the the maximum energy storage capacity of the car\'s battery that can be used for driving/charging/discharging. This often is lower than the advertised capacity.\\n\\nFind a reliable value on [Electric Vehicle Database](https://ev-database.org).\\n\\n**Battery health**\\nIf a battery get\u2019s older it usually degrades and cannot contain as much energy as when it was new. It\u2019s advised to take this into account here. Do this by looking for the State of Health (SoH) in the cars the menu\u2019s.\\n*E.g: The SoH is 11/12 and the original usable capacity was 59kWh, then use a value of 54kWh.*"},"roundtrip-efficiency":{"header":"Charging efficiency (round-trip)","description":"This is the efficiency of a cycle of charge and discharge and includes charger and car. Note that it covers the whole round trip, not charging alone. A typical value is 85%.\\nA higher setting will result in more cycling in the schedule, a lower value will result in the schedule being idle more often."},"car-energy-consumption":{"header":"Car energy consumption","description":"The average electricity usage of your car in Watt-hour (Wh) per kilometer.\\n\\nIn most cars you can find historical data in the menu\'s or see [Electric Vehicle Database](https://ev-database.org).\\n\\nNormally this is between 140 (very efficient) and 300 (rather in-efficient vans).\\n\\nMake sure you use the right \'unit of measure\': Wh/km."},"allowed-duration-above-max":{"header":"Allowed duration above max soc","description":"When the car connects with a SoC higher than the upper limit, how long may the schedule take to bring the SoC back to this maximum?\\n\\nA longer duration gives opportunity for a more optimal schedule but might have a (minor) degradation effect on the battery.\\nThis duration is excluding the (minimum) time it takes to get back to the desired maximum under normal cycling conditions."},"car-battery-lower-charge-limit":{"header":"Lower charge limit for car battery","description":"The automated schedule will never discharge below this value.\\n**Effects on automated charging**\\nIf the car returns with and SoC below this value, the battery will directly be charged to this limit, before automated (scheduled) charging.\\n\\n**Effects on earnings**\\nA high value results in always having a greater driving range available, even when not planned, but less capacity available for dis-charge and so lesser earnings.\\nA lower value results in sometimes a smaller driving range available for un-planned drives but there is always more capacity for discharge and so more earnings.\\n\\n**Battery life**\\nSome research suggests battery life is shorter if the SoC is below 15% for a longer period.\\n\\n**Odd car behaviour**\\nIn some cars the SoC every now and then skips a number, eg. from 21 to 19%, skipping 20%. This might result in toggling charging behaviour around this minimum SoC. If this happens try a value one higher or lower."},"car-battery-upper-charge-limit":{"header":"Upper charge limit for car battery","description":"The schedule will use this limit for regular automated /scheduled charging.\\n**Effects on earnings**\\nA low setting reduces schedule flexibility and so the capability to earn money and reduce emissions.\\n\\nWhen a calendar item is present with a charge target above this limit, the schedule will ignore this limit and try to charge the battery to the target at the start of the calendar.\\n\\n**Battery life**\\nSome research suggests battery life is shorter if the SoC is above 85% for a longer period (days)."},"optimisation-mode":{"header":"Optimisation mode","description":"**Price optimisation**\\nThis will maximise revenues / savings based on dynamic tarifs.\\n\\n**Emission minimisation**\\nThis minimises CO\u2082 emissions due to electricity production.\\n\\nIf you choose either the other will benefit in general."}},"electricity-contract":{"au":"Australia","gb":"Great Britain","nl":"Netherlands","header":"Electricity contract","alert":"Please configure an electricity contract, V2G Liberty needs this to work.","selection-header":"What electricity contract do you have?","amber-description":"For the electricity contract **Amber Electric (Australia)** V2G Liberty gets electricity prices via the [Amber Electric Home Assistant integration](https://www.home-assistant.io/integrations/amberelectric). Please make sure this is installed and functioning.\\n\\nPlease enter the entity_id of the consumption (`sensor.****_general_forecast`) and production (`sensor.****_feed_in_forecast`) entities that are populated by the Amber Electric integration.","octopus-description":"For the electricity contract **Octopus Energy (Great Britain)** V2G Liberty gets electricity prices via the Octopus API.\\n\\nPlease enter the import / export code that is specific for your contract. E.g. `AGILE-FLEX-22-11-25` / `AGILE-OUTGOING-19-05-13`. If you do not have them, the Octopus help-desk can supply them.","available-from-1-january":"You can choose this contract from 1 January 2027.","frank-hint-summary":"Frank Energie: with or without feed-in bonus?","frank-hint-body":"During the day, Frank Energie pays a bonus on the electricity you feed in if Frank controls your inverter (Slim Terugleveren switched on in the app and a suitable inverter). Otherwise, choose Frank Energie. Did you not tick Slim Terugleveren when you signed up? Then you pay a fee per kWh you feed in, instead of getting one. Choose Other supplier then, and enter that fee as a negative feed-in payment.","frank-hint-until-1-january":"You can choose the variant with feed-in bonus from 1 January 2027. If you get that bonus, choose Frank Energie until then.","frank-no-slim-terugleveren":"Didn\'t you tick \'Slim Terugleveren\' when you signed up? Then use the option \'Other supplier\'.","nl-sub-header":"Your supplier\'s prices come in complete, with markup, energy tax and VAT, and are kept up to date automatically.","nl-generic-description":"The market price changes throughout the day and forms the basis. Enter the amounts from your contract below, so V2G Liberty works with the price you actually pay.","nl-generic-markup-hint-summary":"What are the purchase costs?","nl-generic-markup-hint-body":"Everything you pay per kWh on top of the market price, excluding VAT: your supplier\'s markup (also called purchase fee) plus the energy tax. Your contract or energy bill lists both, often in euros per kWh. Enter the sum in cents: \u20AC0.12154 becomes 12.154. Update it when your rates change: the energy tax changes every year on 1 January.","nl-generic-markup-description":"Markup + energy tax, excl. VAT","nl-generic-section-consumption":"Taking from the grid","nl-generic-section-feed-in":"Feeding in to the grid","nl-generic-section-feed-in-intro":"From 1 January 2027 net metering ends. What you get for the electricity you feed in is then less than what you pay for the electricity you take. Suppliers and comparison sites use different names for this amount, and not always the same sign: check plus or minus carefully.","nl-generic-feed-in-description":"On top of the market price. Negative if you pay for feeding in","nl-generic-feed-in-hint-summary":"What is the feed-in payment?","nl-generic-feed-in-hint-body":"For every kWh you feed in you get the market price plus this amount. If your supplier withholds an amount instead (feed-in costs), enter it as a negative number, VAT included, for example -2.53. If you get something extra (a feed-in bonus), enter a positive number.","nl-generic-error-whole":"Enter a whole number between %{min} and %{max}.","nl-generic-error-number":"Enter a number between %{min} and %{max}.","saving":"Saving\u2026","save-error-unreachable":"Could not reach the app. Please check that V2G Liberty is running and try again."},"optimisation":{"header":"Optimisation","description":"How to optimise the charging schedules."},"schedule":{"header":"Smart schedule","alert":"Please configure the smart schedule, V2G Liberty needs this to work.","connection-error":"Could not login to Smart Schedule server, please check account.","connection-success":"Connected, last contact %{time} ago","use-other-server":"Use other server","account-description":"An account for the default server can be requested at https://v2g-liberty.eu.","email-error":"Please enter a valid e-mail address as username","password-error":"Please enter a password of minimal 6 characters","url-error":"Please enter a valid URL","no-asset-error":"No assets found in account, please contact the smart schedule servers administrator.","multiple-asset-description":"Which asset is to be controlled via V2G Liberty?","no-asset-selected-error":"Please select an option","login-success":"Login successful"},"car-dialog":{"add":{"header":"Set up your car"},"edit":{"header":"Edit %{name}","header-unnamed":"Edit car"},"limits":{"description":"Within these limits the schedule is free to charge and discharge the car."},"name-label":"Car name","name-placeholder":"e.g. Nissan Leaf","learn-more":"Learn more","errors":{"name-required":"Please give the car a name.","out-of-range":"Enter a whole number between %{min} and %{max}.","load-failed":"Could not load the car settings. Try again."},"car-id":{"header":"Car identification","explain":"This charger reads the ID of the car that is plugged in. V2G Liberty uses it to tell your car from any other, so it never charges or discharges a visitor\'s car on your schedule.\\n\\nPlug the car into the charger, then read its ID.","read":"Read car ID","read-again":"Read again","reading":"Reading the ID of the connected car\u2026","found":"Car ID %{id} read from the connected car.","registered":"Registered car ID: %{id}","no-car":"No car is connected. Plug the car in and try again.","no-id":"The car is connected but has not reported its ID yet. Try again in a moment.","failed":"The car ID could not be read. Check the charger connection and try again.","different":"A different car is connected (ID %{id}).","will-replace":"The connected car (ID %{id}) becomes the registered car when you save.","explain-edit":"This charger reads the ID of the car that is plugged in. V2G Liberty uses it to tell your car from any other, so it never charges or discharges a visitor\'s car on your schedule.\\n\\nPlug the car into the charger, then read its ID. Everything else you set up stays as it is.","keep-current":"Keep the current car","use-connected-option":"Use the connected car","check-values":"The name and the values below belong to the car that is registered now. Check them for the new car before you save."}}}}');
 
 
 var $4db9c280a88445d4$exports = {};
-$4db9c280a88445d4$exports = JSON.parse('{"settings":{"grid-connection":{"title":"Netaansluiting","role":{"consumption":"Inkoop L%{n}","production":"Verkoop L%{n}","import":"Inkoop tarief %{n}","export":"Verkoop tarief %{n}"},"card":{"active-alert":"Actief \xb7 %{reporting} van %{total} sensoren rapporteren","active-summary":"%{phase}, %{capacity} A per fase.","limit-none":"Geen vermogensbegrenzing actief.","limit-active":"Begrensd op L%{phase}: laden max. %{charge} W, ontladen max. %{discharge} W.","limit-blind":"Geen meterwaarden: laden max. %{charge} W, ontladen max. %{discharge} W tot ze er weer zijn.","phase-1":"1-fase","phase-3":"3-fase","problem-title":"Een sensor heeft aandacht nodig","problem-alert":"%{role} rapporteert niet correct. De monitoring is gepauzeerd totdat dit is opgelost.","problem-alert-generic":"Een sensor rapporteert niet correct. De monitoring is gepauzeerd totdat dit is opgelost.","shared-title":"Sensor meer dan eens gekozen","shared-alert":"Meer dan eens gekozen: %{sensors}. V2G Liberty ziet dan niet op elke fase wat je huishouden afneemt of teruglevert, en begrenst de lader niet op je netaansluiting. Kies voor elke fase en richting een eigen sensor.","incomplete-title":"Nog niet volledig ingesteld","incomplete-alert":"%{set} van %{total} sensoren geselecteerd. Nog niet ingesteld: %{names}. Rond de configuratie af om te starten met monitoren.","not-set-up":"Configureer je netaansluiting zodat V2G Liberty de energiepatronen van je huishouden leert \u2014 voor betere voorspellingen en slimmere schema\'s, en om klaar te zijn voor het einde van de saldering.","set-up":"Instellen","fix":"Herstel dit"},"header":{"connection":"Aansluiting","power":"Vermogen","meter":"Meterstanden","done":"Klaar"},"fm-gate-subject":"netaansluiting","intro":{"p1":"Door je netaansluiting te monitoren leert V2G Liberty de energiepatronen van je huishouden kennen. Dat leidt tot <strong>betere voorspellingen</strong> en <strong>slimmere schema\'s</strong>.","p2":"<strong>Voor Nederlandse gebruikers:</strong> een waardevolle voorbereiding op het einde van de saldering. Zodra die stopt, is deze configuratie vereist.","req-header":"Wat je nodig hebt","req-smart-meter-title":"Slimme meter","req-smart-meter-desc":"Rapporteert het vermogen per fase in real time.","req-cable-title":"P1-kabel","req-cable-desc":"Een USB-P1-poortkabel of vergelijkbaar (~\u20AC15).","req-integration-title":"Home Assistant-integratie","req-integration-desc":"Bijv. de DSMR Smart Meter-integratie, die de meter als sensor-entiteiten beschikbaar maakt."},"connection":{"phases-question":"Hoeveel fasen heeft je netaansluiting?","phase-1-title":"1 fase","phase-1-sub":"Kleine aansluiting","phase-3-title":"3 fasen","phase-3-sub":"Standaardaansluiting","phases-error":"Selecteer het aantal fasen.","phases-hint-summary":"Niet zeker?","phases-hint-body":"Kijk in je slimme-meter-integratie. Aparte L1-, L2- en L3-sensoren betekenen 3 fasen; alleen L1 betekent 1 fase.","capacity-label":"Capaciteit per fase (amp\xe8re)","capacity-error-empty":"Vul de capaciteit in.","capacity-error-range":"Moet een heel getal tussen 6 en 80 zijn.","capacity-hint-summary":"Waar vind ik dit","capacity-hint-body":"Op je energiecontract of je hoofdzekering \u2014 meestal 25 A of 35 A. Vul de werkelijke waarde in, niet een lagere veiligheidsmarge.","continue-anyway":"Toch doorgaan"},"badge":{"auto-detected":"Automatisch gedetecteerd"},"solar-warning":{"title-one":"Deze wijziging maakt een zonnepaneel ongeldig","title-many":"Deze wijziging maakt zonnepanelen ongeldig","body-intro":"Het nieuwe aantal fasen komt niet meer overeen met de configuratie van:","body-outro":"Toch doorgaan mag \u2014 de betreffende paneel(en) worden gemarkeerd op de zonnepanelen-kaart. Er wordt niets automatisch aan de panelen gewijzigd.","unnamed":"(naamloos)"},"sensors-heading":"Sensoren","power":{"intro":"Om te volgen wat je huishouden gebruikt en teruglevert, leest V2G Liberty het vermogen op elke fase. Deze sensoren zijn automatisch herkend \u2014 controleer of elke sensor klopt voordat je verdergaat.","consumption-title":"Inkoop","consumption-sub":"vermogen dat van het net wordt afgenomen","production-title":"Verkoop","production-sub":"vermogen dat aan het net wordt teruggeleverd","incomplete-alert":"Sensor(en) ontbreken nog \u2014 kies voor elke fase een sensor voor inkoop en een andere voor verkoop, om verder te gaan.","shared-alert":"Meer dan eens gekozen: %{sensors}. V2G Liberty zou dan niet op elke fase zien wat je huishouden afneemt of teruglevert, en je hoofdzekering niet kunnen beschermen. Kies voor elke fase en richting een eigen sensor.","signed-hint-summary":"Maar \xe9\xe9n vermogenssensor per fase?","signed-hint-body":"Sommige meters geven per fase \xe9\xe9n vermogenssensor die negatief wordt als je teruglevert. Kies die dan niet voor zowel inkoop als verkoop: maak er twee template-sensoren van, \xe9\xe9n per richting, en kies die. De documentatie van de add-on legt onder Load balancing uit hoe.","not-recognised-what":"vermogen per fase"},"meter":{"intro":"De cumulatieve meterstanden zijn waarop je energierekening wordt afgerekend, per tarief. Er zijn altijd twee tarieven \u2014 bij \xe9\xe9n tarief blijft tarief 2 simpelweg op dezelfde waarde. Deze zijn automatisch herkend \u2014 controleer ze voordat je verdergaat.","import-title":"Inkoop","import-sub":"totale energie die van het net is afgenomen","export-title":"Verkoop","export-sub":"totale energie die aan het net is teruggeleverd","incomplete-alert":"Sensor(en) ontbreken nog \u2014 kies voor zowel inkoop als verkoop een totaalregister of zowel tarief 1 als tarief 2 (cumulatieve kWh).","not-recognised-what":"cumulatieve kWh-standen"},"done":{"all-set":"Helemaal klaar \u2014 %{count} sensoren gekoppeld.","incomplete-warning":"Nog niet alles is ingesteld. Ga terug en vul de ontbrekende rijen aan.","phases-label":"Fasen","phases-value":"%{smart_count} fase |||| %{smart_count} fasen","capacity-label":"Capaciteit per fase","no-sensor":"Nog geen sensor geselecteerd","keeps-monitoring":"V2G Liberty blijft deze sensoren monitoren en waarschuwt je zodra er \xe9\xe9n stopt met rapporteren.","save-incomplete":"Sommige rijen ontbreken nog \u2014 ga terug en vul ze aan voordat je opslaat.","saving":"Opslaan\u2026"},"detect":{"title":"Sensoren niet herkend \u2014 of nog niet ingeschakeld","body":"Er zijn geen sensoren gevonden die %{what} rapporteren. Veel integraties leveren ze wel maar laten ze standaard uitgeschakeld \u2014 ga naar Instellingen \u2192 Apparaten & services \u2192 je meter \u2192 entiteiten en schakel ze in.","search-again":"Opnieuw zoeken","open-integrations":"Integraties openen"},"save-error":{"fm":"Kon de grid-sensoren niet aanmaken in FlexMeasures: %{error}. Controleer FlexMeasures en probeer het opnieuw.","unreachable":"Kon de add-on niet bereiken. Controleer of V2G Liberty draait en probeer het opnieuw."},"picker":{"consumption":"Inkoop","production":"Verkoop","import":"Inkoop","export":"Verkoop","power-subtitle":"%{direction} fase %{phase} \xb7 vermogen","meter-subtitle":"Tarief %{tariff} \xb7 %{direction} \xb7 meterstand"},"choose-sensor":{"title":"Sensor kiezen","search-label":"Zoeken","clear-title":"Zoekopdracht wissen","search-info":"Voorgevuld met wat je instelt \u2014 elk woord moet matchen. Wis of pas het aan als je integratie dingen anders benoemt.","filter-power":"Alleen W / kW","filter-meter":"Alleen kWh-standen","filter-all":"Alle sensoren","empty":"Geen passende sensoren.","already-in-use":"al in gebruik","measures":"meet %{unit}","select-first":"Kies eerst een sensor uit de lijst \u2014 zoek hierboven als je \'m niet ziet.","unsuitable-title":"Deze sensor past hier niet","unsuitable-body":"Deze sensor meet %{unit}, niet wat dit veld nodig heeft. V2G Liberty kan \'m hier niet gebruiken en de schema\'s zouden fout zijn. Kies een andere sensor, of druk nogmaals op OK om \'m toch te gebruiken.","unsuitable-fallback-unit":"de verkeerde grootheid","help-summary":"Help \u2014 welke sensor kies ik?","help-power-1":"Kies het <strong>vermogen</strong> op \xe9\xe9n fase, in W of kW, gemeten bij je meter \u2014 een waarde die continu verandert. Inkoop is wat je van het net afneemt, verkoop wat je teruglevert. De fasenummering volgt je meter, dus kies de sensor waarvan de fase overeenkomt met de rij die je invult.","help-power-2":"Een sensor voor \xe9\xe9n apparaat (een warmtepomp, een lader) meet alleen dat apparaat, niet de hele aansluiting.","help-meter-1":"Kies een totaal in kWh dat alleen maar oploopt \u2014 hetzelfde soort getal dat je meter toont. Inkoop is wat je van het net hebt afgenomen; verkoop is wat je hebt teruggeleverd. Bij DSMR heten deze meestal <em>energy consumption / production tariff 1 / 2</em>.","help-meter-2":"Twijfel je tussen twee? Vergelijk de waarde met het display op je meter \u2014 de getallen moeten overeenkomen.","cancel":"Annuleren","ok":"OK"},"status":{"reporting":"Rapporteert","waiting":"Wachten op data","wrong-type":"Deze sensor past hier niet","stale":"Lang geen update"},"row":{"choose":"Sensor kiezen","change":"Wijzigen"}},"administrator":{"phone-missing":"De beheerdertelefoon \'%{name}\' is niet meer bekend in Home Assistant. Meldingen voor de beheerder gaan nu naar alle telefoons. Kies met Bewerken een andere telefoon.","phone-missing-choose":"\'%{name}\' is niet meer bekend in Home Assistant. Kies een andere telefoon."},"common":{"configure":"Instellen","validation_error":"Probleem met de invoer (niet gespecificeerd)","retry":"Opnieuw","load-failed":"Kon V2G Liberty niet bereiken, dus deze instellingen zijn niet geladen. Er is niets gewijzigd."},"car":{"header":"Auto","alert":"V2G Liberty heeft de gegevens van je auto nodig om het laden te plannen.","alert-with-id":"V2G Liberty heeft de gegevens van je auto nodig om het laden te plannen. Sluit de auto eerst aan op de lader, zodat het ID kan worden uitgelezen.","alert-title":"Auto nog niet ingesteld","missing-id-title":"Auto-ID ontbreekt","missing-id":"Deze lader herkent auto\'s. Lees het ID van deze auto uit, zodat V2G Liberty hem kan onderscheiden van de auto van een bezoeker. De instellingen hieronder blijven zoals ze zijn.","car-id-subtitle":"ID: %{id}","fields":{"capacity":"Bruikbare capaciteit","efficiency":"Laad-effici\xebntie","consumption":"Energieverbruik","min-soc":"Ondergrens schema","max-soc":"Bovengrens schema","allowed-duration":"Toegestaan boven de bovengrens","limits":"Schemagrenzen","limits-duration":"Tot %{hours} h boven de grens","efficiency-dialog":"Laad-effici\xebntie (cyclus)"}},"car-dialog":{"add":{"header":"Je auto instellen"},"edit":{"header":"%{name} bewerken","header-unnamed":"Auto bewerken"},"limits":{"description":"Binnen deze grenzen mag het schema de auto laden en ontladen."},"name-label":"Naam van de auto","name-placeholder":"bijv. Nissan Leaf","learn-more":"Meer uitleg","errors":{"name-required":"Geef de auto een naam.","out-of-range":"Vul een heel getal tussen %{min} en %{max} in.","load-failed":"De auto-instellingen konden niet worden geladen. Probeer het opnieuw."},"car-id":{"header":"Auto-identificatie","explain":"Deze lader leest het ID van de auto die is aangesloten. V2G Liberty gebruikt dat om jouw auto van elke andere te onderscheiden, zodat de auto van een bezoeker nooit op jouw schema wordt geladen of ontladen.\\n\\nSluit de auto aan op de lader en lees daarna het ID uit.","explain-edit":"Deze lader leest het ID van de auto die is aangesloten. V2G Liberty gebruikt dat om jouw auto van elke andere te onderscheiden, zodat de auto van een bezoeker nooit op jouw schema wordt geladen of ontladen.\\n\\nSluit de auto aan op de lader en lees daarna het ID uit. Al het andere dat je hebt ingesteld blijft zoals het is.","read":"Auto-ID uitlezen","read-again":"Opnieuw uitlezen","reading":"Bezig met uitlezen van het ID van de aangesloten auto\u2026","found":"Auto-ID %{id} uitgelezen van de aangesloten auto.","registered":"Geregistreerd auto-ID: %{id}","no-car":"Er is geen auto aangesloten. Sluit de auto aan en probeer het opnieuw.","no-id":"De auto is aangesloten maar heeft zijn ID nog niet doorgegeven. Probeer het zo nog eens.","failed":"Het auto-ID kon niet worden uitgelezen. Controleer de verbinding met de lader en probeer het opnieuw.","different":"Er is een andere auto aangesloten (ID %{id}).","will-replace":"De aangesloten auto (ID %{id}) wordt de geregistreerde auto zodra je opslaat.","keep-current":"Huidige auto behouden","use-connected-option":"Aangesloten auto gebruiken","check-values":"De naam en de waarden hieronder horen bij de auto die nu geregistreerd is. Controleer ze voor de nieuwe auto voordat je opslaat."}},"optimisation":{"header":"Optimalisatie","description":"Waarop de laadschema\'s worden geoptimaliseerd."},"dialogs":{"car-battery-usable-capacity":{"header":"Bruikbare capaciteit van de accu","description":"Dit is de maximale hoeveelheid energie in de accu van de auto die bruikbaar is om te rijden, laden en ontladen. Vaak is dat minder dan de capaciteit die de fabrikant noemt.\\n\\nEen betrouwbare waarde vind je op de [Electric Vehicle Database](https://ev-database.org).\\n\\n**Gezondheid van de accu**\\nEen accu die ouder wordt, gaat meestal achteruit en kan minder energie bevatten dan toen hij nieuw was. Houd daar rekening mee. Zoek in de menu\'s van de auto naar de State of Health (SoH).\\n*Bijvoorbeeld: is de SoH 11/12 en was de bruikbare capaciteit oorspronkelijk 59 kWh, gebruik dan 54 kWh.*"},"roundtrip-efficiency":{"header":"Laad-effici\xebntie (cyclus)","description":"Dit is de effici\xebntie van \xe9\xe9n cyclus laden en ontladen, inclusief de lader en de auto. Let op: het gaat dus om de hele cyclus, niet om het laden alleen. Een gebruikelijke waarde is 85%.\\nEen hogere waarde leidt tot meer laden en ontladen in het schema, een lagere waarde tot een schema dat vaker stilstaat."},"car-energy-consumption":{"header":"Energieverbruik van de auto","description":"Het gemiddelde stroomverbruik van je auto in wattuur (Wh) per kilometer.\\n\\nIn de meeste auto\'s vind je het verbruik over de afgelopen tijd in de menu\'s, of kijk op de [Electric Vehicle Database](https://ev-database.org).\\n\\nNormaal ligt dit tussen 140 (heel zuinig) en 300 (nogal onzuinige bestelauto\'s).\\n\\nLet op dat je de juiste eenheid gebruikt: Wh/km."},"car-battery-lower-charge-limit":{"header":"Ondergrens voor de accu","description":"Het automatische schema ontlaadt nooit onder deze waarde.\\n**Gevolgen voor het automatisch laden**\\nKomt de auto terug met een lading onder deze waarde, dan wordt de accu eerst tot deze grens opgeladen, v\xf3\xf3r het geplande laden begint.\\n\\n**Gevolgen voor de opbrengst**\\nEen hoge waarde betekent dat je altijd een grotere actieradius beschikbaar hebt, ook als je niets gepland had, maar er blijft minder capaciteit over om te ontladen en dus minder opbrengst.\\nEen lagere waarde betekent soms een kleinere actieradius voor ongeplande ritten, maar altijd meer capaciteit om te ontladen en dus meer opbrengst.\\n\\n**Levensduur van de accu**\\nUit onderzoek blijkt dat een accu korter meegaat als de lading langere tijd onder de 15% blijft.\\n\\n**Vreemd gedrag van de auto**\\nSommige auto\'s slaan af en toe een waarde over, bijvoorbeeld van 21 naar 19%, waarbij 20% wordt overgeslagen. Daardoor kan het laden rond die ondergrens gaan schommelen. Gebeurt dat, probeer dan een waarde \xe9\xe9n procentpunt hoger of lager."},"car-battery-upper-charge-limit":{"header":"Bovengrens voor de accu","description":"Het schema gebruikt deze grens voor het gewone, geplande laden.\\n**Gevolgen voor de opbrengst**\\nEen lage waarde geeft het schema minder ruimte en daarmee minder mogelijkheid om geld te verdienen en uitstoot te besparen.\\n\\nStaat er een agenda-afspraak met een laaddoel boven deze grens, dan negeert het schema de grens en probeert het de accu tot dat doel te laden bij aanvang van de afspraak.\\n\\n**Levensduur van de accu**\\nUit onderzoek blijkt dat een accu korter meegaat als de lading dagenlang boven de 85% blijft."},"allowed-duration-above-max":{"header":"Toegestane duur boven de bovengrens","description":"Als de auto wordt aangesloten met een lading boven de bovengrens: hoe lang mag het schema erover doen om weer op die grens uit te komen?\\n\\nEen langere duur geeft ruimte voor een gunstiger schema, maar kan de accu (licht) sneller doen verouderen.\\nDeze duur staat los van de tijd die het onder normale omstandigheden minimaal kost om terug te komen op de gewenste bovengrens."},"optimisation-mode":{"header":"Optimalisatiemodus","description":"**Optimaliseren op prijs**\\nDit haalt de hoogste opbrengst of besparing uit dynamische tarieven.\\n\\n**Uitstoot beperken**\\nDit beperkt de CO\u2082-uitstoot van de elektriciteitsproductie.\\n\\nWelke je ook kiest, de ander vaart er meestal wel bij."},"inputnumber":{"error":"Vul een waarde tussen %{min} en %{max} in."}},"charger":{"header":"Lader","wallbox-quasar-1":"Wallbox Quasar 1","evtec-bidi-pro-10":"EVtec BiDiPro 10","alert":"Stel de lader in, V2G Liberty heeft dit nodig om te werken.","1-select-charger-type":{"header":"Kies het type lader","description":"Kies het type lader dat je gebruikt:","validation-error":"Kies een type lader om verder te gaan."},"invalid-host-error":"Vul een geldige hostnaam of IP-adres in (alleen letters, cijfers, punten, koppeltekens en liggende streepjes).","invalid-port-error":"Vul een geldige poort in.","connection-error":"Geen verbinding met de lader. Controleer de aansluiting, en of Modbus in de lader aanstaat.","charger-not-recognised-error":"De verbinding is gelukt, maar de lader op dit adres lijkt niet het gekozen type te zijn. Controleer je keuze.","no-active-plug-error":"Verbonden met de lader, maar er is geen actieve aansluiting gevonden. Controleer de configuratie van de lader.","connection-success":"Verbinding gelukt","connected-since":"Verbonden, laatste contact %{time} geleden","max-power-description":"De lader is ingesteld op maximaal **%{value}** W laden en ontladen.","grid-limit":"V2G Liberty houdt het (ont)laadvermogen per fase binnen de capaciteit van je netaansluiting, zoals ingesteld bij Netaansluiting.","grid-limit-inactive":"V2G Liberty houdt het (ont)laadvermogen pas binnen de capaciteit van je netaansluiting als de netaansluiting goed is ingesteld en de laderfase bekend is. Tot die tijd begrenst alleen het maximale (ont)laadvermogen de lader.","reduce-max-power-description":"Beperk het maximale laad- en ontlaadvermogen.","2-connection-details":{"header":"verbindingsinstellingen","description":{"generic":"Om verbinding te maken met de lader heb je het adres (meestal het IP-adres) en de poort van de lader nodig.","evtec-bidi-pro-10":"Die vind je in je router of in de EVtec-manager via de webbrowser.","wallbox-quasar-1":"Die vind je in de Wallbox-app: ga naar Instellingen (het tandwiel rechtsboven) \u2192 Netwerk \u2192 Ethernet (of wifi) \u2192 IP-adres. Daarna wordt gevraagd via bluetooth verbinding te maken met de lader."},"port-description":"Standaard is dit %{value}; heb je dat niet gewijzigd, laat het dan zo."},"3-power-details":{"header":"vermogensinstellingen","no-fuse-margin":"Een marge voor de hoofdzekering hoef je hier niet in te stellen.","description":"De lader is ingesteld op maximaal **%{value}** W laden en ontladen.","reduce-max-power-description":"Hiermee beperk je het laad- en ontlaadvermogen verder, onder het maximum dat in de lader zelf is ingesteld.","power-invalid":"Vul een heel aantal watt in.","power-too-low":"Minimaal %{min} W.","power-too-high":"Hooguit %{max} W: meer kan de lader niet."},"phase":{"grid-mismatch":"Je 3-fase lader heeft een 3-fase netaansluiting nodig. Controleer je netaansluiting-instellingen of het type lader.","single-phase":"Je lader is aangesloten op de enige beschikbare fase (L1).","three-phase":"Je 3-fase lader is op alle drie de fasen aangesloten.","question":"Op welke fase is je lader aangesloten?","option":"Fase %{n}","select-error":"Kies op welke fase je lader is aangesloten.","hint-summary":"Niet zeker?","hint-body":"Kijk op het label in je meterkast, of gebruik de automatische detectie hieronder.","connected-label":"Aangesloten op fase","not-set-title":"Laderfase niet ingesteld","not-set-alert":"Open de laderinstellingen om de fase in te stellen of daar te laten vaststellen. Tot die tijd kan de energie per fase niet aan de lader worden toegerekend.","detect":{"title":"Automatische fasedetectie","explain":"De fase kan ook automatisch worden vastgesteld. Daarbij wordt kort geladen (en bij een bidirectionele lader ook ontladen) terwijl de sensoren van je netaansluiting worden gevolgd. De laadmodus gaat tijdens de detectie tijdelijk op Pauze. Zorg dat je auto is aangesloten.","start":"Detectie starten","unavailable":"Kies de fase hierboven en sla op. Detectie kan nu niet: die meet de lader die op dit moment is aangesloten, en je wijzigingen zijn nog niet opgeslagen. Open deze instellingen daarna opnieuw om de fase te laten vaststellen.","starting":"Bezig met starten\u2026","baseline":"Nulmeting\u2026","charge-test":"Laadtest\u2026","discharge-test":"Ontlaadtest\u2026","success":"Vastgesteld: fase %{label}","failed":"De detectie is mislukt. Je kunt de fase handmatig kiezen.","timeout":"De detectie duurde te lang. Je kunt de fase handmatig kiezen."}}}},"data-table":{"granularity":{"quarter_hours":"15 min","hours":"Uren","days":"Dagen","weeks":"Weken","months":"Maanden","years":"Jaren"},"now":"Nu","loading":"Data laden...","no-data":"Geen data voor deze periode","no-data-hint":"Eerste data beschikbaar:","error":"Kon geen data laden. Probeer het opnieuw.","error-timeout":"Data laden duurde te lang. Probeer het later opnieuw.","all-time":"Alles","page-title":"Slimme energie","card-title":"Laden","app-state":{"automatic":"Automatisch","charge":"Laden","discharge":"Ontladen","pause":"Pauze","max_boost":"Max boost","not_connected":"Niet verbonden","error":"Fout","unknown":"Onbekend","mixed":"andere staten"},"price-rating":{"very-low":"Zeer laag","low":"Laag","average":"Gemiddeld","high":"Hoog","very-high":"Zeer hoog"},"col":{"period":"Periode","status":"Status","soc":"SoC","consumption":"Inkoop","production":"Verkoop","avg-price":"Gem. prijs","rate":"Prijspeil","energy":"Energie","cost-revenue":"Netto kosten","charge":"Laden","charge-kwh":"Laden","charge-cost":"Laadkosten","discharge":"Ontladen","discharge-kwh":"Ontladen","discharge-revenue":"Ontlaadopbrengst","availability":"Beschikbaarheid","availability-tooltip":"Percentage van de tijd dat het voertuig verbonden en beschikbaar was voor laden/ontladen in deze periode.","net":"Netto","net-cost":"Netto kosten","cost":"Kosten","revenue":"Opbrengst","emissions":"Emissies","avoided-emissions":"Vermeden","duration":"Duur"},"totals":{"card-title":"Totalen","period":"Periode","soc-range":"SoC bereik","avg-cons-price":"Inkoop (gem.)","avg-prod-price":"Verkoop (gem.)","avg-price":"Gem. prijs","net-avg-price":"Prijs","availability":"Beschikbaarheid","charge-duration":"Laadduur","discharge-duration":"Ontlaadduur","savings":"Besparingen","savings-label":"Besparing tov vast","savings-fixed-label":"t.o.v. standaard laden + vast contract","savings-dyn-label":"t.o.v. standaard laden + dyn. contract","savings-unavailable":"Besparingsdata nog niet beschikbaar","savings-tooltip":"Dit is uw besparing t.o.v. standaard laden.\\n\\nStandaard laden: elke keer dat u de auto aansloot, direct laden tot uw ingestelde maximum batterijpercentage \u2014 zonder slim schema.\\n\\nDe kosten voor standaard laden berekenen we op basis van uw laad-historie in twee varianten:\\n \u2022 Vast: standaard laden kWh \xd7 maandelijkse gemiddelde contractprijzen (CBS).\\n \u2022 Dynamisch: standaard laden kWh \xd7 dezelfde dynamische energieprijzen."},"row-details-show":"Toon details","row-details-hide":"Verberg details","estimated-note":"Deels gebaseerd op geschatte data","estimated-tooltip":"Historische data was niet altijd compleet. Er is getracht ontbrekende waarden zo goed mogelijk te interpoleren. Er kunnen nog steeds gaten in de data zitten. De laadstatus werd historisch niet gelogd en is daarom onbekend.","overflow-reset-database":"Geschiedenis resetten","reset-dialog":{"header":"Geschiedenis resetten","reimport-label":"Geschiedenis opnieuw importeren","reimport-explanation":"Voert de historische data-import vanuit FlexMeasures opnieuw uit. Bestaande data wordt bewaard; ontbrekende data wordt aangevuld. Gebruik dit als de eerste import niet volledig was of na een software-update.","full-label":"Volledige database reset","full-explanation":"Verwijdert alle laadgeschiedenis en statistieken en importeert opnieuw vanuit FlexMeasures. Gebruik dit als de database beschadigd is of na een schemawijziging.","duration-note":"De import van historische laadata uit FlexMeasures duurt tot wel **5 minuten per maand** aan geschiedenis.","full-warning":"Dit verwijdert permanent alle lokale laaddata. Dit kan niet ongedaan worden gemaakt.","confirm-prompt":"Typ \\"Yes\\" of \\"Ja\\" ter bevestiging:","confirm-placeholder":"Yes / Ja","confirm-button":"Doorgaan","error":"Reset mislukt. Probeer het opnieuw.","success":"Klaar. Historische data wordt opnieuw ge\xefmporteerd \u2014 de Data-pagina wordt geleidelijk gevuld.","close":"Sluiten"}},"settings-alert-dialog":{"header":"App niet goed geconfigureerd","error":"De app is niet goed geconfigureerd en werkt waarschijnlijk niet.","message":"De volgende instellingen zijn niet compleet of bevatten fouten:","cta":"Ga naar de instellingen en corrigeer ze.","go_to_settings":"Naar instellingen","entity_names":{"input_boolean.schedule_settings_initialised":"Schema-instellingen","input_boolean.admin_settings_initialised":"Beheerdersinstellingen","input_boolean.calendar_settings_initialised":"Agenda-instellingen","input_boolean.electricity_contract_settings_initialised":"Instellingen energiecontract","input_boolean.charger_settings_initialised":"Laderinstellingen","sensor.car_settings_initialised":"Auto-instellingen","sensor.fm_connection_status":"Verbinding met FlexMeasures","sensor.calendar_account_connection_status":"Verbinding met de agenda"},"admin_phone_missing":"Beheerdersinstellingen: de telefoon staat niet meer in Home Assistant"},"input_number":{"car_max_capacity_in_kwh":"Bruikbare capaciteit","charger_plus_car_roundtrip_efficiency":"Laad-effici\xebntie","car_consumption_wh_per_km":"Energieverbruik van de auto","car_min_soc_in_percent":"Ondergrens schema","car_max_soc_in_percent":"Bovengrens schema","allowed_duration_above_max_soc_in_hrs":"Toegestane duur boven de bovengrens","charger_port":"Poortnummer","charger_max_charging_power":"Max. laadvermogen","charger_max_discharging_power":"Max. ontlaadvermogen"},"input_text":{"charger_host_url":"Hostnaam van de lader","charger_type":"Type lader"},"input_boolean":{"use_reduced_max_charge_power":"Beperk het maximale vermogen"}}');
+$4db9c280a88445d4$exports = JSON.parse('{"settings":{"grid-connection":{"title":"Netaansluiting","role":{"consumption":"Inkoop L%{n}","production":"Verkoop L%{n}","import":"Inkoop tarief %{n}","export":"Verkoop tarief %{n}"},"card":{"active-alert":"Actief \xb7 %{reporting} van %{total} sensoren rapporteren","active-summary":"%{phase}, %{capacity} A per fase.","limit-none":"Geen vermogensbegrenzing actief.","limit-active":"Begrensd op L%{phase}: laden max. %{charge} W, ontladen max. %{discharge} W.","limit-blind":"Geen meterwaarden: laden max. %{charge} W, ontladen max. %{discharge} W tot ze er weer zijn.","phase-1":"1-fase","phase-3":"3-fase","problem-title":"Een sensor heeft aandacht nodig","problem-alert":"%{role} rapporteert niet correct. De monitoring is gepauzeerd totdat dit is opgelost.","problem-alert-generic":"Een sensor rapporteert niet correct. De monitoring is gepauzeerd totdat dit is opgelost.","shared-title":"Sensor meer dan eens gekozen","shared-alert":"Meer dan eens gekozen: %{sensors}. V2G Liberty ziet dan niet op elke fase wat je huishouden afneemt of teruglevert, en begrenst de lader niet op je netaansluiting. Kies voor elke fase en richting een eigen sensor.","incomplete-title":"Nog niet volledig ingesteld","incomplete-alert":"%{set} van %{total} sensoren geselecteerd. Nog niet ingesteld: %{names}. Rond de configuratie af om te starten met monitoren.","not-set-up":"Configureer je netaansluiting zodat V2G Liberty de energiepatronen van je huishouden leert \u2014 voor betere voorspellingen en slimmere schema\'s, en om klaar te zijn voor het einde van de saldering.","set-up":"Instellen","fix":"Herstel dit"},"header":{"connection":"Aansluiting","power":"Vermogen","meter":"Meterstanden","done":"Klaar"},"fm-gate-subject":"netaansluiting","intro":{"p1":"Door je netaansluiting te monitoren leert V2G Liberty de energiepatronen van je huishouden kennen. Dat leidt tot <strong>betere voorspellingen</strong> en <strong>slimmere schema\'s</strong>.","p2":"<strong>Voor Nederlandse gebruikers:</strong> een waardevolle voorbereiding op het einde van de saldering. Zodra die stopt, is deze configuratie vereist.","req-header":"Wat je nodig hebt","req-smart-meter-title":"Slimme meter","req-smart-meter-desc":"Rapporteert het vermogen per fase in real time.","req-cable-title":"P1-kabel","req-cable-desc":"Een USB-P1-poortkabel of vergelijkbaar (~\u20AC15).","req-integration-title":"Home Assistant-integratie","req-integration-desc":"Bijv. de DSMR Smart Meter-integratie, die de meter als sensor-entiteiten beschikbaar maakt."},"connection":{"phases-question":"Hoeveel fasen heeft je netaansluiting?","phase-1-title":"1 fase","phase-1-sub":"Kleine aansluiting","phase-3-title":"3 fasen","phase-3-sub":"Standaardaansluiting","phases-error":"Selecteer het aantal fasen.","phases-hint-summary":"Niet zeker?","phases-hint-body":"Kijk in je slimme-meter-integratie. Aparte L1-, L2- en L3-sensoren betekenen 3 fasen; alleen L1 betekent 1 fase.","capacity-label":"Capaciteit per fase (amp\xe8re)","capacity-error-empty":"Vul de capaciteit in.","capacity-error-range":"Moet een heel getal tussen 6 en 80 zijn.","capacity-hint-summary":"Waar vind ik dit","capacity-hint-body":"Op je energiecontract of je hoofdzekering \u2014 meestal 25 A of 35 A. Vul de werkelijke waarde in, niet een lagere veiligheidsmarge.","continue-anyway":"Toch doorgaan"},"badge":{"auto-detected":"Automatisch gedetecteerd"},"solar-warning":{"title-one":"Deze wijziging maakt een zonnepaneel ongeldig","title-many":"Deze wijziging maakt zonnepanelen ongeldig","body-intro":"Het nieuwe aantal fasen komt niet meer overeen met de configuratie van:","body-outro":"Toch doorgaan mag \u2014 de betreffende paneel(en) worden gemarkeerd op de zonnepanelen-kaart. Er wordt niets automatisch aan de panelen gewijzigd.","unnamed":"(naamloos)"},"sensors-heading":"Sensoren","power":{"intro":"Om te volgen wat je huishouden gebruikt en teruglevert, leest V2G Liberty het vermogen op elke fase. Deze sensoren zijn automatisch herkend \u2014 controleer of elke sensor klopt voordat je verdergaat.","consumption-title":"Inkoop","consumption-sub":"vermogen dat van het net wordt afgenomen","production-title":"Verkoop","production-sub":"vermogen dat aan het net wordt teruggeleverd","incomplete-alert":"Sensor(en) ontbreken nog \u2014 kies voor elke fase een sensor voor inkoop en een andere voor verkoop, om verder te gaan.","shared-alert":"Meer dan eens gekozen: %{sensors}. V2G Liberty zou dan niet op elke fase zien wat je huishouden afneemt of teruglevert, en je hoofdzekering niet kunnen beschermen. Kies voor elke fase en richting een eigen sensor.","signed-hint-summary":"Maar \xe9\xe9n vermogenssensor per fase?","signed-hint-body":"Sommige meters geven per fase \xe9\xe9n vermogenssensor die negatief wordt als je teruglevert. Kies die dan niet voor zowel inkoop als verkoop: maak er twee template-sensoren van, \xe9\xe9n per richting, en kies die. De documentatie van de add-on legt onder Load balancing uit hoe.","not-recognised-what":"vermogen per fase"},"meter":{"intro":"De cumulatieve meterstanden zijn waarop je energierekening wordt afgerekend, per tarief. Er zijn altijd twee tarieven \u2014 bij \xe9\xe9n tarief blijft tarief 2 simpelweg op dezelfde waarde. Deze zijn automatisch herkend \u2014 controleer ze voordat je verdergaat.","import-title":"Inkoop","import-sub":"totale energie die van het net is afgenomen","export-title":"Verkoop","export-sub":"totale energie die aan het net is teruggeleverd","incomplete-alert":"Sensor(en) ontbreken nog \u2014 kies voor zowel inkoop als verkoop een totaalregister of zowel tarief 1 als tarief 2 (cumulatieve kWh).","not-recognised-what":"cumulatieve kWh-standen"},"done":{"all-set":"Helemaal klaar \u2014 %{count} sensoren gekoppeld.","incomplete-warning":"Nog niet alles is ingesteld. Ga terug en vul de ontbrekende rijen aan.","phases-label":"Fasen","phases-value":"%{smart_count} fase |||| %{smart_count} fasen","capacity-label":"Capaciteit per fase","no-sensor":"Nog geen sensor geselecteerd","keeps-monitoring":"V2G Liberty blijft deze sensoren monitoren en waarschuwt je zodra er \xe9\xe9n stopt met rapporteren.","save-incomplete":"Sommige rijen ontbreken nog \u2014 ga terug en vul ze aan voordat je opslaat.","saving":"Opslaan\u2026"},"detect":{"title":"Sensoren niet herkend \u2014 of nog niet ingeschakeld","body":"Er zijn geen sensoren gevonden die %{what} rapporteren. Veel integraties leveren ze wel maar laten ze standaard uitgeschakeld \u2014 ga naar Instellingen \u2192 Apparaten & services \u2192 je meter \u2192 entiteiten en schakel ze in.","search-again":"Opnieuw zoeken","open-integrations":"Integraties openen"},"save-error":{"fm":"Kon de grid-sensoren niet aanmaken in FlexMeasures: %{error}. Controleer FlexMeasures en probeer het opnieuw.","unreachable":"Kon de add-on niet bereiken. Controleer of V2G Liberty draait en probeer het opnieuw."},"picker":{"consumption":"Inkoop","production":"Verkoop","import":"Inkoop","export":"Verkoop","power-subtitle":"%{direction} fase %{phase} \xb7 vermogen","meter-subtitle":"Tarief %{tariff} \xb7 %{direction} \xb7 meterstand"},"choose-sensor":{"title":"Sensor kiezen","search-label":"Zoeken","clear-title":"Zoekopdracht wissen","search-info":"Voorgevuld met wat je instelt \u2014 elk woord moet matchen. Wis of pas het aan als je integratie dingen anders benoemt.","filter-power":"Alleen W / kW","filter-meter":"Alleen kWh-standen","filter-all":"Alle sensoren","empty":"Geen passende sensoren.","already-in-use":"al in gebruik","measures":"meet %{unit}","select-first":"Kies eerst een sensor uit de lijst \u2014 zoek hierboven als je \'m niet ziet.","unsuitable-title":"Deze sensor past hier niet","unsuitable-body":"Deze sensor meet %{unit}, niet wat dit veld nodig heeft. V2G Liberty kan \'m hier niet gebruiken en de schema\'s zouden fout zijn. Kies een andere sensor, of druk nogmaals op OK om \'m toch te gebruiken.","unsuitable-fallback-unit":"de verkeerde grootheid","help-summary":"Help \u2014 welke sensor kies ik?","help-power-1":"Kies het <strong>vermogen</strong> op \xe9\xe9n fase, in W of kW, gemeten bij je meter \u2014 een waarde die continu verandert. Inkoop is wat je van het net afneemt, verkoop wat je teruglevert. De fasenummering volgt je meter, dus kies de sensor waarvan de fase overeenkomt met de rij die je invult.","help-power-2":"Een sensor voor \xe9\xe9n apparaat (een warmtepomp, een lader) meet alleen dat apparaat, niet de hele aansluiting.","help-meter-1":"Kies een totaal in kWh dat alleen maar oploopt \u2014 hetzelfde soort getal dat je meter toont. Inkoop is wat je van het net hebt afgenomen; verkoop is wat je hebt teruggeleverd. Bij DSMR heten deze meestal <em>energy consumption / production tariff 1 / 2</em>.","help-meter-2":"Twijfel je tussen twee? Vergelijk de waarde met het display op je meter \u2014 de getallen moeten overeenkomen.","cancel":"Annuleren","ok":"OK"},"status":{"reporting":"Rapporteert","waiting":"Wachten op data","wrong-type":"Deze sensor past hier niet","stale":"Lang geen update"},"row":{"choose":"Sensor kiezen","change":"Wijzigen"}},"administrator":{"phone-missing":"De beheerdertelefoon \'%{name}\' is niet meer bekend in Home Assistant. Meldingen voor de beheerder gaan nu naar alle telefoons. Kies met Bewerken een andere telefoon.","phone-missing-choose":"\'%{name}\' is niet meer bekend in Home Assistant. Kies een andere telefoon."},"common":{"configure":"Instellen","validation_error":"Probleem met de invoer (niet gespecificeerd)","retry":"Opnieuw","load-failed":"Kon V2G Liberty niet bereiken, dus deze instellingen zijn niet geladen. Er is niets gewijzigd."},"car":{"header":"Auto","alert":"V2G Liberty heeft de gegevens van je auto nodig om het laden te plannen.","alert-with-id":"V2G Liberty heeft de gegevens van je auto nodig om het laden te plannen. Sluit de auto eerst aan op de lader, zodat het ID kan worden uitgelezen.","alert-title":"Auto nog niet ingesteld","missing-id-title":"Auto-ID ontbreekt","missing-id":"Deze lader herkent auto\'s. Lees het ID van deze auto uit, zodat V2G Liberty hem kan onderscheiden van de auto van een bezoeker. De instellingen hieronder blijven zoals ze zijn.","car-id-subtitle":"ID: %{id}","fields":{"capacity":"Bruikbare capaciteit","efficiency":"Laad-effici\xebntie","consumption":"Energieverbruik","min-soc":"Ondergrens schema","max-soc":"Bovengrens schema","allowed-duration":"Toegestaan boven de bovengrens","limits":"Schemagrenzen","limits-duration":"Tot %{hours} h boven de grens","efficiency-dialog":"Laad-effici\xebntie (cyclus)"}},"car-dialog":{"add":{"header":"Je auto instellen"},"edit":{"header":"%{name} bewerken","header-unnamed":"Auto bewerken"},"limits":{"description":"Binnen deze grenzen mag het schema de auto laden en ontladen."},"name-label":"Naam van de auto","name-placeholder":"bijv. Nissan Leaf","learn-more":"Meer uitleg","errors":{"name-required":"Geef de auto een naam.","out-of-range":"Vul een heel getal tussen %{min} en %{max} in.","load-failed":"De auto-instellingen konden niet worden geladen. Probeer het opnieuw."},"car-id":{"header":"Auto-identificatie","explain":"Deze lader leest het ID van de auto die is aangesloten. V2G Liberty gebruikt dat om jouw auto van elke andere te onderscheiden, zodat de auto van een bezoeker nooit op jouw schema wordt geladen of ontladen.\\n\\nSluit de auto aan op de lader en lees daarna het ID uit.","explain-edit":"Deze lader leest het ID van de auto die is aangesloten. V2G Liberty gebruikt dat om jouw auto van elke andere te onderscheiden, zodat de auto van een bezoeker nooit op jouw schema wordt geladen of ontladen.\\n\\nSluit de auto aan op de lader en lees daarna het ID uit. Al het andere dat je hebt ingesteld blijft zoals het is.","read":"Auto-ID uitlezen","read-again":"Opnieuw uitlezen","reading":"Bezig met uitlezen van het ID van de aangesloten auto\u2026","found":"Auto-ID %{id} uitgelezen van de aangesloten auto.","registered":"Geregistreerd auto-ID: %{id}","no-car":"Er is geen auto aangesloten. Sluit de auto aan en probeer het opnieuw.","no-id":"De auto is aangesloten maar heeft zijn ID nog niet doorgegeven. Probeer het zo nog eens.","failed":"Het auto-ID kon niet worden uitgelezen. Controleer de verbinding met de lader en probeer het opnieuw.","different":"Er is een andere auto aangesloten (ID %{id}).","will-replace":"De aangesloten auto (ID %{id}) wordt de geregistreerde auto zodra je opslaat.","keep-current":"Huidige auto behouden","use-connected-option":"Aangesloten auto gebruiken","check-values":"De naam en de waarden hieronder horen bij de auto die nu geregistreerd is. Controleer ze voor de nieuwe auto voordat je opslaat."}},"optimisation":{"header":"Optimalisatie","description":"Waarop de laadschema\'s worden geoptimaliseerd."},"dialogs":{"car-battery-usable-capacity":{"header":"Bruikbare capaciteit van de accu","description":"Dit is de maximale hoeveelheid energie in de accu van de auto die bruikbaar is om te rijden, laden en ontladen. Vaak is dat minder dan de capaciteit die de fabrikant noemt.\\n\\nEen betrouwbare waarde vind je op de [Electric Vehicle Database](https://ev-database.org).\\n\\n**Gezondheid van de accu**\\nEen accu die ouder wordt, gaat meestal achteruit en kan minder energie bevatten dan toen hij nieuw was. Houd daar rekening mee. Zoek in de menu\'s van de auto naar de State of Health (SoH).\\n*Bijvoorbeeld: is de SoH 11/12 en was de bruikbare capaciteit oorspronkelijk 59 kWh, gebruik dan 54 kWh.*"},"roundtrip-efficiency":{"header":"Laad-effici\xebntie (cyclus)","description":"Dit is de effici\xebntie van \xe9\xe9n cyclus laden en ontladen, inclusief de lader en de auto. Let op: het gaat dus om de hele cyclus, niet om het laden alleen. Een gebruikelijke waarde is 85%.\\nEen hogere waarde leidt tot meer laden en ontladen in het schema, een lagere waarde tot een schema dat vaker stilstaat."},"car-energy-consumption":{"header":"Energieverbruik van de auto","description":"Het gemiddelde stroomverbruik van je auto in wattuur (Wh) per kilometer.\\n\\nIn de meeste auto\'s vind je het verbruik over de afgelopen tijd in de menu\'s, of kijk op de [Electric Vehicle Database](https://ev-database.org).\\n\\nNormaal ligt dit tussen 140 (heel zuinig) en 300 (nogal onzuinige bestelauto\'s).\\n\\nLet op dat je de juiste eenheid gebruikt: Wh/km."},"car-battery-lower-charge-limit":{"header":"Ondergrens voor de accu","description":"Het automatische schema ontlaadt nooit onder deze waarde.\\n**Gevolgen voor het automatisch laden**\\nKomt de auto terug met een lading onder deze waarde, dan wordt de accu eerst tot deze grens opgeladen, v\xf3\xf3r het geplande laden begint.\\n\\n**Gevolgen voor de opbrengst**\\nEen hoge waarde betekent dat je altijd een grotere actieradius beschikbaar hebt, ook als je niets gepland had, maar er blijft minder capaciteit over om te ontladen en dus minder opbrengst.\\nEen lagere waarde betekent soms een kleinere actieradius voor ongeplande ritten, maar altijd meer capaciteit om te ontladen en dus meer opbrengst.\\n\\n**Levensduur van de accu**\\nUit onderzoek blijkt dat een accu korter meegaat als de lading langere tijd onder de 15% blijft.\\n\\n**Vreemd gedrag van de auto**\\nSommige auto\'s slaan af en toe een waarde over, bijvoorbeeld van 21 naar 19%, waarbij 20% wordt overgeslagen. Daardoor kan het laden rond die ondergrens gaan schommelen. Gebeurt dat, probeer dan een waarde \xe9\xe9n procentpunt hoger of lager."},"car-battery-upper-charge-limit":{"header":"Bovengrens voor de accu","description":"Het schema gebruikt deze grens voor het gewone, geplande laden.\\n**Gevolgen voor de opbrengst**\\nEen lage waarde geeft het schema minder ruimte en daarmee minder mogelijkheid om geld te verdienen en uitstoot te besparen.\\n\\nStaat er een agenda-afspraak met een laaddoel boven deze grens, dan negeert het schema de grens en probeert het de accu tot dat doel te laden bij aanvang van de afspraak.\\n\\n**Levensduur van de accu**\\nUit onderzoek blijkt dat een accu korter meegaat als de lading dagenlang boven de 85% blijft."},"allowed-duration-above-max":{"header":"Toegestane duur boven de bovengrens","description":"Als de auto wordt aangesloten met een lading boven de bovengrens: hoe lang mag het schema erover doen om weer op die grens uit te komen?\\n\\nEen langere duur geeft ruimte voor een gunstiger schema, maar kan de accu (licht) sneller doen verouderen.\\nDeze duur staat los van de tijd die het onder normale omstandigheden minimaal kost om terug te komen op de gewenste bovengrens."},"optimisation-mode":{"header":"Optimalisatiemodus","description":"**Optimaliseren op prijs**\\nDit haalt de hoogste opbrengst of besparing uit dynamische tarieven.\\n\\n**Uitstoot beperken**\\nDit beperkt de CO\u2082-uitstoot van de elektriciteitsproductie.\\n\\nWelke je ook kiest, de ander vaart er meestal wel bij."},"inputnumber":{"error":"Vul een waarde tussen %{min} en %{max} in."}},"electricity-contract":{"au":"Australi\xeb","gb":"Groot-Brittanni\xeb","nl":"Nederland","header":"Energiecontract","alert":"Stel je energiecontract in: V2G Liberty heeft dit nodig om te werken.","selection-header":"Welk energiecontract heb je?","amber-description":"Bij het energiecontract **Amber Electric (Australi\xeb)** haalt V2G Liberty de stroomprijzen op via de [Amber Electric-integratie van Home Assistant](https://www.home-assistant.io/integrations/amberelectric). Zorg dat die ge\xefnstalleerd is en werkt.\\n\\nVul de entity_id in van de entiteiten voor afname (`sensor.****_general_forecast`) en teruglevering (`sensor.****_feed_in_forecast`) die de Amber Electric-integratie vult.","octopus-description":"Bij het energiecontract **Octopus Energy (Groot-Brittanni\xeb)** haalt V2G Liberty de stroomprijzen op via de API van Octopus.\\n\\nVul de import- en exportcode van je contract in, bijvoorbeeld `AGILE-FLEX-22-11-25` / `AGILE-OUTGOING-19-05-13`. Heb je ze niet, dan kan de helpdesk van Octopus ze je geven.","available-from-1-january":"Dit contract kun je kiezen vanaf 1 januari 2027.","frank-hint-summary":"Frank Energie: met of zonder terugleverbonus?","frank-hint-body":"Frank geeft overdag een bonus op teruggeleverde stroom als Frank je omvormer aanstuurt (Slim Terugleveren aan in de app en een geschikte omvormer). Kies anders Frank Energie. Heb je Slim Terugleveren bij je aanmelding niet aangevinkt? Dan betaal je per teruggeleverde kWh een vergoeding in plaats van er een te krijgen. Kies dan Andere leverancier en vul die vergoeding in als negatieve verkoopvergoeding.","frank-hint-until-1-january":"De variant met terugleverbonus kun je kiezen vanaf 1 januari 2027. Krijg je die bonus, kies dan tot die tijd Frank Energie.","frank-no-slim-terugleveren":"Heb je \'Slim Terugleveren\' niet aangevinkt bij je aanmelding? Gebruik dan de optie \'Andere leverancier\'.","nl-sub-header":"De prijzen van je leverancier komen compleet binnen, met opslag, energiebelasting en btw, en worden automatisch bijgewerkt.","nl-generic-description":"De marktprijs verandert door de dag heen en vormt de basis. Vul hieronder de bedragen uit jouw contract in, dan rekent V2G Liberty met de prijs die je echt betaalt.","nl-generic-markup-hint-summary":"Wat zijn de inkoopkosten?","nl-generic-markup-hint-body":"Alles wat je per kWh bovenop de marktprijs betaalt, exclusief btw: de opslag (ook wel inkoopvergoeding) van je leverancier plus de energiebelasting. Beide staan in je contract of op je energierekening, vaak in euro per kWh. Vul de som in centen in: \u20AC 0,12154 wordt 12,154. Pas de inkoopkosten aan als je tarieven veranderen: de energiebelasting verandert elk jaar op 1 januari.","nl-generic-markup-description":"Opslag + energiebelasting, excl. btw","nl-generic-section-consumption":"Afname van het net","nl-generic-section-feed-in":"Teruglevering aan het net","nl-generic-section-feed-in-intro":"Vanaf 1 januari 2027 is er geen saldering meer. Voor stroom die je teruglevert krijg je dan minder dan je betaalt voor stroom die je afneemt. Leveranciers en vergelijkingssites gebruiken verschillende namen voor dit bedrag, en niet altijd hetzelfde teken: let goed op plus of min.","nl-generic-feed-in-description":"Bovenop de marktprijs. Negatief als je voor terugleveren betaalt","nl-generic-feed-in-hint-summary":"Wat is de verkoopvergoeding?","nl-generic-feed-in-hint-body":"Voor elke kWh die je teruglevert krijg je de marktprijs plus dit bedrag. Houdt je leverancier juist iets in (terugleverkosten), vul het dan in als negatief getal, inclusief btw, bijvoorbeeld -2,53. Krijg je iets extra (een terugleverbonus), vul dan een positief getal in.","nl-generic-error-whole":"Vul een heel getal tussen %{min} en %{max} in.","nl-generic-error-number":"Vul een getal tussen %{min} en %{max} in.","saving":"Opslaan\u2026","save-error-unreachable":"Kon de app niet bereiken. Controleer of V2G Liberty draait en probeer het opnieuw."},"charger":{"header":"Lader","wallbox-quasar-1":"Wallbox Quasar 1","evtec-bidi-pro-10":"EVtec BiDiPro 10","alert":"Stel de lader in, V2G Liberty heeft dit nodig om te werken.","1-select-charger-type":{"header":"Kies het type lader","description":"Kies het type lader dat je gebruikt:","validation-error":"Kies een type lader om verder te gaan."},"invalid-host-error":"Vul een geldige hostnaam of IP-adres in (alleen letters, cijfers, punten, koppeltekens en liggende streepjes).","invalid-port-error":"Vul een geldige poort in.","connection-error":"Geen verbinding met de lader. Controleer de aansluiting, en of Modbus in de lader aanstaat.","charger-not-recognised-error":"De verbinding is gelukt, maar de lader op dit adres lijkt niet het gekozen type te zijn. Controleer je keuze.","no-active-plug-error":"Verbonden met de lader, maar er is geen actieve aansluiting gevonden. Controleer de configuratie van de lader.","connection-success":"Verbinding gelukt","connected-since":"Verbonden, laatste contact %{time} geleden","max-power-description":"De lader is ingesteld op maximaal **%{value}** W laden en ontladen.","grid-limit":"V2G Liberty houdt het (ont)laadvermogen per fase binnen de capaciteit van je netaansluiting, zoals ingesteld bij Netaansluiting.","grid-limit-inactive":"V2G Liberty houdt het (ont)laadvermogen pas binnen de capaciteit van je netaansluiting als de netaansluiting goed is ingesteld en de laderfase bekend is. Tot die tijd begrenst alleen het maximale (ont)laadvermogen de lader.","reduce-max-power-description":"Beperk het maximale laad- en ontlaadvermogen.","2-connection-details":{"header":"verbindingsinstellingen","description":{"generic":"Om verbinding te maken met de lader heb je het adres (meestal het IP-adres) en de poort van de lader nodig.","evtec-bidi-pro-10":"Die vind je in je router of in de EVtec-manager via de webbrowser.","wallbox-quasar-1":"Die vind je in de Wallbox-app: ga naar Instellingen (het tandwiel rechtsboven) \u2192 Netwerk \u2192 Ethernet (of wifi) \u2192 IP-adres. Daarna wordt gevraagd via bluetooth verbinding te maken met de lader."},"port-description":"Standaard is dit %{value}; heb je dat niet gewijzigd, laat het dan zo."},"3-power-details":{"header":"vermogensinstellingen","no-fuse-margin":"Een marge voor de hoofdzekering hoef je hier niet in te stellen.","description":"De lader is ingesteld op maximaal **%{value}** W laden en ontladen.","reduce-max-power-description":"Hiermee beperk je het laad- en ontlaadvermogen verder, onder het maximum dat in de lader zelf is ingesteld.","power-invalid":"Vul een heel aantal watt in.","power-too-low":"Minimaal %{min} W.","power-too-high":"Hooguit %{max} W: meer kan de lader niet."},"phase":{"grid-mismatch":"Je 3-fase lader heeft een 3-fase netaansluiting nodig. Controleer je netaansluiting-instellingen of het type lader.","single-phase":"Je lader is aangesloten op de enige beschikbare fase (L1).","three-phase":"Je 3-fase lader is op alle drie de fasen aangesloten.","question":"Op welke fase is je lader aangesloten?","option":"Fase %{n}","select-error":"Kies op welke fase je lader is aangesloten.","hint-summary":"Niet zeker?","hint-body":"Kijk op het label in je meterkast, of gebruik de automatische detectie hieronder.","connected-label":"Aangesloten op fase","not-set-title":"Laderfase niet ingesteld","not-set-alert":"Open de laderinstellingen om de fase in te stellen of daar te laten vaststellen. Tot die tijd kan de energie per fase niet aan de lader worden toegerekend.","detect":{"title":"Automatische fasedetectie","explain":"De fase kan ook automatisch worden vastgesteld. Daarbij wordt kort geladen (en bij een bidirectionele lader ook ontladen) terwijl de sensoren van je netaansluiting worden gevolgd. De laadmodus gaat tijdens de detectie tijdelijk op Pauze. Zorg dat je auto is aangesloten.","start":"Detectie starten","unavailable":"Kies de fase hierboven en sla op. Detectie kan nu niet: die meet de lader die op dit moment is aangesloten, en je wijzigingen zijn nog niet opgeslagen. Open deze instellingen daarna opnieuw om de fase te laten vaststellen.","starting":"Bezig met starten\u2026","baseline":"Nulmeting\u2026","charge-test":"Laadtest\u2026","discharge-test":"Ontlaadtest\u2026","success":"Gevonden: fase %{label}. Sla op om dit te bewaren.","success-charge-test-only":"Gevonden: fase %{label}, alleen met de laadtest: de auto stond op de ondergrens van het schema, dus er was geen ontlaadtest ter controle. Sla op om dit te bewaren.","close-stops":"Sluit je dit venster, dan stopt de detectie.","failed":"De detectie is mislukt. Je kunt de fase handmatig kiezen.","timeout":"De detectie duurde te lang. Je kunt de fase handmatig kiezen."}}}},"data-table":{"granularity":{"quarter_hours":"15 min","hours":"Uren","days":"Dagen","weeks":"Weken","months":"Maanden","years":"Jaren"},"now":"Nu","loading":"Data laden...","no-data":"Geen data voor deze periode","no-data-hint":"Eerste data beschikbaar:","error":"Kon geen data laden. Probeer het opnieuw.","error-timeout":"Data laden duurde te lang. Probeer het later opnieuw.","all-time":"Alles","page-title":"Slimme energie","card-title":"Laden","app-state":{"automatic":"Automatisch","charge":"Laden","discharge":"Ontladen","pause":"Pauze","max_boost":"Max boost","not_connected":"Niet verbonden","error":"Fout","unknown":"Onbekend","mixed":"andere staten"},"price-rating":{"very-low":"Zeer laag","low":"Laag","average":"Gemiddeld","high":"Hoog","very-high":"Zeer hoog"},"col":{"period":"Periode","status":"Status","soc":"SoC","consumption":"Inkoop","production":"Verkoop","avg-price":"Gem. prijs","rate":"Prijspeil","energy":"Energie","cost-revenue":"Netto kosten","charge":"Laden","charge-kwh":"Laden","charge-cost":"Laadkosten","discharge":"Ontladen","discharge-kwh":"Ontladen","discharge-revenue":"Ontlaadopbrengst","availability":"Beschikbaarheid","availability-tooltip":"Percentage van de tijd dat het voertuig verbonden en beschikbaar was voor laden/ontladen in deze periode.","net":"Netto","net-cost":"Netto kosten","cost":"Kosten","revenue":"Opbrengst","emissions":"Emissies","avoided-emissions":"Vermeden","duration":"Duur"},"totals":{"card-title":"Totalen","period":"Periode","soc-range":"SoC bereik","avg-cons-price":"Inkoop (gem.)","avg-prod-price":"Verkoop (gem.)","avg-price":"Gem. prijs","net-avg-price":"Prijs","availability":"Beschikbaarheid","charge-duration":"Laadduur","discharge-duration":"Ontlaadduur","savings":"Besparingen","savings-label":"Besparing tov vast","savings-fixed-label":"t.o.v. standaard laden + vast contract","savings-dyn-label":"t.o.v. standaard laden + dyn. contract","savings-unavailable":"Besparingsdata nog niet beschikbaar","savings-tooltip":"Dit is uw besparing t.o.v. standaard laden.\\n\\nStandaard laden: elke keer dat u de auto aansloot, direct laden tot uw ingestelde maximum batterijpercentage \u2014 zonder slim schema.\\n\\nDe kosten voor standaard laden berekenen we op basis van uw laad-historie in twee varianten:\\n \u2022 Vast: standaard laden kWh \xd7 maandelijkse gemiddelde contractprijzen (CBS).\\n \u2022 Dynamisch: standaard laden kWh \xd7 dezelfde dynamische energieprijzen."},"row-details-show":"Toon details","row-details-hide":"Verberg details","estimated-note":"Deels gebaseerd op geschatte data","estimated-tooltip":"Historische data was niet altijd compleet. Er is getracht ontbrekende waarden zo goed mogelijk te interpoleren. Er kunnen nog steeds gaten in de data zitten. De laadstatus werd historisch niet gelogd en is daarom onbekend.","overflow-reset-database":"Geschiedenis resetten","reset-dialog":{"header":"Geschiedenis resetten","reimport-label":"Geschiedenis opnieuw importeren","reimport-explanation":"Voert de historische data-import vanuit FlexMeasures opnieuw uit. Bestaande data wordt bewaard; ontbrekende data wordt aangevuld. Gebruik dit als de eerste import niet volledig was of na een software-update.","full-label":"Volledige database reset","full-explanation":"Verwijdert alle laadgeschiedenis en statistieken en importeert opnieuw vanuit FlexMeasures. Gebruik dit als de database beschadigd is of na een schemawijziging.","duration-note":"De import van historische laadata uit FlexMeasures duurt tot wel **5 minuten per maand** aan geschiedenis.","full-warning":"Dit verwijdert permanent alle lokale laaddata. Dit kan niet ongedaan worden gemaakt.","confirm-prompt":"Typ \\"Yes\\" of \\"Ja\\" ter bevestiging:","confirm-placeholder":"Yes / Ja","confirm-button":"Doorgaan","error":"Reset mislukt. Probeer het opnieuw.","success":"Klaar. Historische data wordt opnieuw ge\xefmporteerd \u2014 de Data-pagina wordt geleidelijk gevuld.","close":"Sluiten"}},"settings-alert-dialog":{"header":"App niet goed geconfigureerd","error":"De app is niet goed geconfigureerd en werkt waarschijnlijk niet.","message":"De volgende instellingen zijn niet compleet of bevatten fouten:","cta":"Ga naar de instellingen en corrigeer ze.","go_to_settings":"Naar instellingen","entity_names":{"input_boolean.schedule_settings_initialised":"Schema-instellingen","input_boolean.admin_settings_initialised":"Beheerdersinstellingen","input_boolean.calendar_settings_initialised":"Agenda-instellingen","input_boolean.electricity_contract_settings_initialised":"Instellingen energiecontract","input_boolean.charger_settings_initialised":"Laderinstellingen","sensor.car_settings_initialised":"Auto-instellingen","sensor.fm_connection_status":"Verbinding met FlexMeasures","sensor.calendar_account_connection_status":"Verbinding met de agenda"},"admin_phone_missing":"Beheerdersinstellingen: de telefoon staat niet meer in Home Assistant"},"input_number":{"car_max_capacity_in_kwh":"Bruikbare capaciteit","charger_plus_car_roundtrip_efficiency":"Laad-effici\xebntie","car_consumption_wh_per_km":"Energieverbruik van de auto","car_min_soc_in_percent":"Ondergrens schema","car_max_soc_in_percent":"Bovengrens schema","allowed_duration_above_max_soc_in_hrs":"Toegestane duur boven de bovengrens","charger_port":"Poortnummer","charger_max_charging_power":"Max. laadvermogen","charger_max_discharging_power":"Max. ontlaadvermogen","energy_price_markup_per_kwh":"Inkoopkosten","energy_price_feed_in_payment_per_kwh":"Verkoopvergoeding","energy_price_vat":"Btw"},"input_text":{"charger_host_url":"Hostnaam van de lader","charger_type":"Type lader","octopus_export_code":"Exportcode","octopus_import_code":"Importcode","own_consumption_price_entity_id":"Entity_id voor afnameprijzen","own_production_price_entity_id":"Entity_id voor terugleverprijzen"},"input_select":{"electricity_provider":"Energiecontract","gb_dno_region":"DNO-regio (Groot-Brittanni\xeb)"},"input_boolean":{"use_reduced_max_charge_power":"Beperk het maximale vermogen"},"option":{"nl_generic":"Andere leverancier","nl_frank_energie_bonus":"Frank Energie met terugleverbonus"}}');
 
 
 const $aa1795080f053cd4$var$LANGUAGES = {
@@ -3987,6 +3987,7 @@ const $755a87c9ee93218f$export$6803b8e9884353c8 = 'input_boolean.electricity_con
 const $755a87c9ee93218f$export$6106300be9012ff7 = 'input_select.electricity_provider';
 const $755a87c9ee93218f$export$8f62940f89c0da8a = 'input_number.energy_price_vat';
 const $755a87c9ee93218f$export$50c9c5ee61c4032 = 'input_number.energy_price_markup_per_kwh';
+const $755a87c9ee93218f$export$5056f0e03c9536aa = 'input_number.energy_price_feed_in_payment_per_kwh';
 const $755a87c9ee93218f$export$41b3f48b3847d98f = 'input_text.own_consumption_price_entity_id';
 const $755a87c9ee93218f$export$30f7c2c4e2d9b638 = 'input_text.own_production_price_entity_id';
 const $755a87c9ee93218f$export$7264ac5bb217f690 = 'input_text.octopus_import_code';
@@ -12674,7 +12675,7 @@ function $4dbea3927e6cdc74$export$6784655213c448c5(isChecked) {
     </span>
   `;
 }
-function $4dbea3927e6cdc74$export$e19e5a7ef8e7713c(currentValue, options, changedCallback, labelFor = (option)=>(0, $aa1795080f053cd4$export$2c618a4308a30424)(option) || option) {
+function $4dbea3927e6cdc74$export$e19e5a7ef8e7713c(currentValue, options, changedCallback, labelFor = (option)=>(0, $aa1795080f053cd4$export$2c618a4308a30424)(option) || option, renderAfter) {
     return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
     <div role="radiogroup">
       ${options.map((option)=>{
@@ -12704,6 +12705,7 @@ function $4dbea3927e6cdc74$export$e19e5a7ef8e7713c(currentValue, options, change
             ${$4dbea3927e6cdc74$export$6784655213c448c5(isChecked)}
             <span style="flex:1;">${labelFor(option)}</span>
           </div>
+          ${renderAfter ? renderAfter(option) : ''}
         `;
     })}
     </div>
@@ -12763,8 +12765,12 @@ function $4dbea3927e6cdc74$export$1bc2b02519e65ffd(currentValue, stateObj, chang
   `;
 }
 function $4dbea3927e6cdc74$export$849e03e1dc76274b(opts) {
+    // A number field gets the class that numberInputStyles (card.styles)
+    // right-aligns. A numeric keyboard marks a number field as well.
+    const isNumber = opts.isNumber || opts.type === 'number' || opts.inputmode === 'numeric' || opts.inputmode === 'decimal';
     return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
     <ha-input
+      class=${(0, $eebc81779975f478$export$f68dd208b5df064d)(isNumber ? 'number' : undefined)}
       appearance="material"
       type=${opts.type ?? 'text'}
       inputmode=${(0, $eebc81779975f478$export$f68dd208b5df064d)(opts.inputmode)}
@@ -12788,28 +12794,89 @@ function $4dbea3927e6cdc74$export$849e03e1dc76274b(opts) {
     </ha-input>
   `;
 }
-function $4dbea3927e6cdc74$export$4560e40fc05e15cf(value, stateObj, changedCallback, // pattern is kept for signature compatibility; ha-input validates via min/max.
+function $4dbea3927e6cdc74$export$4560e40fc05e15cf(value, stateObj, changedCallback, // pattern is kept for signature compatibility; the dialogs validate with
+// isNumberFieldValid().
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-pattern = '^[0-9\\.]+$') {
+pattern = '^[0-9\\.]+$', { description: description, signed: signed = false, width: width } = {}) {
     const name = (0, $aa1795080f053cd4$export$625550452a3fa3ec)(stateObj.entity_id) || stateObj.attributes.friendly_name;
+    const numericMode = Number(stateObj.attributes.step) < 1 ? 'decimal' : 'numeric';
     return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
     <ha-settings-row>
       ${$4dbea3927e6cdc74$export$f7fb48fe16349927(stateObj.attributes.icon, name)}
+      ${description ? (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`<span slot="description">${description}</span>` : (0, $f58f44579a4747ac$export$45b790e32b2810ee)}
       ${$4dbea3927e6cdc74$export$849e03e1dc76274b({
-        value: Number(value).toString(),
+        value: value ?? '',
         onChange: changedCallback,
-        type: 'number',
-        inputmode: 'numeric',
-        noSpinButtons: true,
-        min: stateObj.attributes.min,
-        max: stateObj.attributes.max,
-        step: stateObj.attributes.step,
+        type: 'text',
+        // A step below 1 needs a decimal separator, which 'numeric' lacks on
+        // phones.
+        inputmode: signed ? 'text' : numericMode,
+        isNumber: true,
         suffix: stateObj.attributes.unit_of_measurement || undefined,
         id: 'inputField',
-        testId: stateObj.entity_id
+        testId: stateObj.entity_id,
+        style: width ? `width: ${width};` : undefined
     })}
     </ha-settings-row>
   `;
+}
+function $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af(value) {
+    const text = `${value ?? ''}`.trim().replace(',', '.');
+    if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(text)) return NaN;
+    return Number(text);
+}
+function $4dbea3927e6cdc74$export$6aa2fb379d9afb08(value, stateObj) {
+    const number = $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af(value);
+    const step = Number(stateObj.attributes.step ?? 1);
+    return !isNaN(number) && number >= Number(stateObj.attributes.min) && number <= Number(stateObj.attributes.max) && (!(step >= 1 && Number.isInteger(step)) || Number.isInteger(number));
+}
+/**
+ * The locale Home Assistant formats numbers with, from the number format in
+ * the user's profile; the same mapping as the frontend's own.
+ */ function $4dbea3927e6cdc74$var$numberFormatLocale(hass) {
+    const locale = hass?.locale;
+    switch(locale?.number_format){
+        case 'comma_decimal':
+            return [
+                'en-US',
+                'en'
+            ];
+        case 'decimal_comma':
+            return [
+                'de',
+                'es',
+                'it'
+            ];
+        case 'space_comma':
+            return [
+                'fr',
+                'sv',
+                'cs'
+            ];
+        case 'quote_decimal':
+            return [
+                'de-CH'
+            ];
+        case 'none':
+            // HA shows unformatted numbers then, with a point.
+            return 'en-US';
+        case 'system':
+            return undefined;
+        default:
+            return locale?.language ?? hass?.language;
+    }
+}
+function $4dbea3927e6cdc74$export$4455bbccd4ca8cb0(hass) {
+    try {
+        const parts = new Intl.NumberFormat($4dbea3927e6cdc74$var$numberFormatLocale(hass)).formatToParts(1.5);
+        return parts.find((part)=>part.type === 'decimal')?.value ?? '.';
+    } catch  {
+        return '.';
+    }
+}
+function $4dbea3927e6cdc74$export$2569998869276aea(state, hass) {
+    const number = $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af(state);
+    return isNaN(number) ? '' : number.toString().replace('.', $4dbea3927e6cdc74$export$4455bbccd4ca8cb0(hass));
 }
 var $4dbea3927e6cdc74$export$7034fcb7d6351061 = /*#__PURE__*/ function(InputText) {
     // TODO: Fix these patterns and use the correct ones, see:
@@ -12859,7 +12926,14 @@ function $4dbea3927e6cdc74$export$bc401cf358a8ff27(pattern, value, stateObj, cha
 
 
 
+const $120c5a859c012378$export$e88d702f68931d4e = (0, $def2de46b9306e8a$export$dbf350e5966cf602)`
+  ha-input.number::part(wa-input) {
+    text-align: end;
+  }
+`;
 const $120c5a859c012378$export$9dd6ff9ea0189349 = (0, $def2de46b9306e8a$export$dbf350e5966cf602)`
+  ${$120c5a859c012378$export$e88d702f68931d4e}
+
   .select-name {
     font-weigth: bold;
   }
@@ -14058,7 +14132,7 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
         this._hasConfiguredPort = this.hass.states[$755a87c9ee93218f$export$6b510d2e1eeb3e11]?.state !== 'unknown';
         this._selectedChargerType = $4163850e13316b31$var$chargerOption(this.hass.states[$755a87c9ee93218f$export$c85d806694fc5565]?.state)?.value ?? null;
         this._chargerHost = (0, $942308f826de48c4$export$49d5fc8cba920a0)(this.hass.states[$755a87c9ee93218f$export$bb6b29d6e8205d89], '');
-        this._chargerPort = (0, $942308f826de48c4$export$49d5fc8cba920a0)(this.hass.states[$755a87c9ee93218f$export$6b510d2e1eeb3e11], this._defaultPort());
+        this._chargerPort = (0, $4dbea3927e6cdc74$export$2569998869276aea)((0, $942308f826de48c4$export$49d5fc8cba920a0)(this.hass.states[$755a87c9ee93218f$export$6b510d2e1eeb3e11], this._defaultPort()), this.hass);
         this._chargerConnectionStatus = '';
         this._useReducedMaxPower = this.hass.states[$755a87c9ee93218f$export$c541138e582b8ea2].state;
         this._hasTriedToConnect = false;
@@ -14218,7 +14292,8 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
         </div>`;
     }
     _isChargerPortValid() {
-        return !this._chargerPortField || typeof this._chargerPortField.checkValidity !== 'function' || this._chargerPort && this._chargerPortField.checkValidity();
+        const portState = this.hass.states[$755a87c9ee93218f$export$6b510d2e1eeb3e11];
+        return !portState || (0, $4dbea3927e6cdc74$export$6aa2fb379d9afb08)(this._chargerPort, portState);
     }
     _isBusyConnecting() {
         return this._chargerConnectionStatus === "Trying to connect...";
@@ -14270,10 +14345,10 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
     // number passes it. So the limits are checked here, with the charger's own
     // maximum as the ceiling.
     _powerError(value, entityId) {
-        const power = Number(value);
+        const power = (0, $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af)(value);
         const min = Number(this.hass.states[entityId]?.attributes.min ?? 0);
         const max = Number(this._maxAvailablePower);
-        if (value === '' || !Number.isInteger(power)) return $4163850e13316b31$var$tp('3-power-details.power-invalid');
+        if (!Number.isInteger(power)) return $4163850e13316b31$var$tp('3-power-details.power-invalid');
         if (power < min) return $4163850e13316b31$var$tp('3-power-details.power-too-low', {
             min: min
         });
@@ -14300,7 +14375,7 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
     _storedPowerOrMax(entityId) {
         const state = this.hass.states[entityId]?.state;
         // 1380 is the entity's minimum and initial value: never chosen, so not set.
-        return state === undefined || state === 'unknown' || parseInt(state, 10) === 1380 ? this._maxAvailablePower : state;
+        return state === undefined || state === 'unknown' || parseInt(state, 10) === 1380 ? this._maxAvailablePower : (0, $4dbea3927e6cdc74$export$2569998869276aea)(state, this.hass);
     }
     async _goToPowerDetails() {
         this._hasTriedToConnect = true;
@@ -14312,7 +14387,7 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
             this._chargerPortField.focus();
             return;
         }
-        this._chargerPort = `${parseInt(this._chargerPort, 10)}`;
+        this._chargerPort = `${(0, $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af)(this._chargerPort)}`;
         // The test cannot be cancelled, so remember what it is testing: if the
         // user goes back and picks another type meanwhile, its answer says
         // nothing about the now-selected charger and must be dropped.
@@ -14373,8 +14448,8 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
             port: this._chargerPort,
             useReducedMaxChargePower: isUsingReducedMaxPower,
             ...isUsingReducedMaxPower ? {
-                maxChargingPower: this._chargerMaxChargingPower,
-                maxDischargingPower: this._chargerMaxDischargingPower
+                maxChargingPower: `${(0, $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af)(this._chargerMaxChargingPower)}`,
+                maxDischargingPower: `${(0, $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af)(this._chargerMaxDischargingPower)}`
             } : {},
             ...phase !== null ? {
                 connected_to_phase: phase
@@ -14480,6 +14555,9 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
             <ha-spinner size="small"></ha-spinner>
             <span>${this._detectStep || $4163850e13316b31$var$tp('phase.detect.starting')}</span>
           </div>
+          <p style="font-size: 0.875em; color: var(--secondary-text-color);">
+            ${$4163850e13316b31$var$tp('phase.detect.close-stops')}
+          </p>
         </div>
       `;
         if (this._detectSuccess) return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
@@ -14494,7 +14572,7 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
           <div style="margin-bottom: 12px;">
             <ha-alert alert-type="warning">${this._detectError}</ha-alert>
           </div>
-          ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, ()=>this._startDetection(), false, $4163850e13316b31$var$tc('retry'))}
+          ${this._renderDetectButton($4163850e13316b31$var$tc('retry'))}
         </div>
       `;
         if (this._chargerSettingsChanged) return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
@@ -14511,31 +14589,59 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
         <p style="font-size: 0.875em; color: var(--secondary-text-color);">
           ${$4163850e13316b31$var$tp('phase.detect.explain')}
         </p>
-        ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, ()=>this._startDetection(), false, $4163850e13316b31$var$tp('phase.detect.start'))}
+        ${this._renderDetectButton($4163850e13316b31$var$tp('phase.detect.start'))}
       </div>
     `;
     }
+    // Between Save (filled) and Back (neutral outline) in weight: an action,
+    // but not the one that ends the page. Not in the footer, so no slot.
+    _renderDetectButton(label) {
+        return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
+      <ha-button
+        @click=${()=>this._startDetection()}
+        appearance="outlined"
+        variant="brand"
+        test-id="detect"
+        size="s"
+        style="width: auto; min-width: 5em;"
+      >
+        ${label}
+      </ha-button>
+    `;
+    }
     async _startDetection() {
+        const run = ++this._detectRun;
+        // Not crypto.randomUUID: HA on a plain http address is no secure context.
+        this._detectRunId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         this._detecting = true;
         this._detectStep = '';
         this._detectError = '';
         this._detectSuccess = '';
         // Subscribe to progress events
         const unsub = await this.hass.connection.subscribeEvents((event)=>{
+            if (run !== this._detectRun) return;
             const step = event.data.step;
             if (step === 'baseline') this._detectStep = $4163850e13316b31$var$tp('phase.detect.baseline');
             else if (step === 'charge_test') this._detectStep = $4163850e13316b31$var$tp('phase.detect.charge-test');
             else if (step === 'discharge_test') this._detectStep = $4163850e13316b31$var$tp('phase.detect.discharge-test');
         }, 'charger_phase_detection.progress');
         try {
-            const result = await (0, $1288c864b62d557b$export$d883fbf232f0d35a)(this.hass, 'detect_charger_phase', {}, 180000 // 3 min timeout
-            );
+            // A detection takes up to about 5.5 minutes: a minute for the charger
+            // and meter to come to rest, two tests of 2 minutes, and the restore.
+            this._detectResult = (0, $1288c864b62d557b$export$d883fbf232f0d35a)(this.hass, 'detect_charger_phase', {
+                run_id: this._detectRunId
+            }, 360000);
+            const result = await this._detectResult;
+            if (run !== this._detectRun) return;
             if (result.success) {
+                // Proposed, not stored: Save stores it, like the rest of the flow.
                 this._selectedPhase = $4163850e13316b31$var$asSelectablePhase(result.connected_to_phase);
                 this._detectError = '';
                 const phase = result.connected_to_phase;
                 const label = Array.isArray(phase) ? phase.map((p)=>`L${p}`).join(', ') : `L${phase}`;
-                this._detectSuccess = $4163850e13316b31$var$tp('phase.detect.success', {
+                this._detectSuccess = result.charge_test_only ? $4163850e13316b31$var$tp('phase.detect.success-charge-test-only', {
+                    label: label
+                }) : $4163850e13316b31$var$tp('phase.detect.success', {
                     label: label
                 });
             } else {
@@ -14543,22 +14649,47 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
                 this._detectError = result.error || $4163850e13316b31$var$tp('phase.detect.failed');
             }
         } catch (e) {
-            this._detectError = $4163850e13316b31$var$tp('phase.detect.timeout');
+            if (run === this._detectRun) this._detectError = $4163850e13316b31$var$tp('phase.detect.timeout');
         } finally{
             unsub();
-            this._detecting = false;
+            if (run === this._detectRun) this._detecting = false;
         }
+    }
+    // Closing the dialog, going back or saving another choice stops a running
+    // detection: nothing is stored before Save, and the charger should not go
+    // on testing with nobody watching. Resolves once the detection has stopped
+    // and restored the charge mode.
+    async _cancelDetection() {
+        if (!this._detecting) return;
+        const running = this._detectResult;
+        this._detectRun++;
+        this._detecting = false;
+        this._detectStep = '';
+        this.hass.callApi('POST', 'events/cancel_charger_phase_detection', {
+            run_id: this._detectRunId
+        });
+        await running?.catch(()=>undefined);
+    }
+    closeDialog() {
+        this._cancelDetection();
+        super.closeDialog();
     }
     _renderPhaseBackButton() {
         return (0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, ()=>{
+            this._cancelDetection();
             this._showPhaseStep = false;
             this._triedSavePhase = false;
         }, false, this.hass.localize('ui.common.back'), false, 'back', true);
     }
-    _handleSavePhase() {
+    async _handleSavePhase() {
         this._triedSavePhase = true;
         if (this._selectedPhase === null) return;
-        this._savePhase(this._selectedPhase);
+        const phase = this._selectedPhase;
+        // A detection still running is stopped first: saving swaps in a new
+        // driver, which must not happen while the detection restores the mode.
+        this._savingPhase = true;
+        await this._cancelDetection();
+        this._savePhase(phase);
     }
     async _savePhase(phase) {
         await this._saveAll(phase);
@@ -14583,8 +14714,8 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 2px;
-        padding: 12px 12px 12px 4px;
+        gap: 10px;
+        padding: 12px 16px;
         border: 1px solid var(--divider-color);
         border-radius: 12px;
         cursor: pointer;
@@ -14596,6 +14727,8 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
       .phase-option.selected {
         border-color: var(--primary-color);
         border-width: 2px;
+        /* One px less, so the thicker border does not shift the content. */
+        padding: 11px 15px;
         background: color-mix(in srgb, var(--primary-color) 5%, transparent);
       }
       .hint {
@@ -14640,7 +14773,11 @@ class $4163850e13316b31$var$EditChargerSettingsDialog extends (0, $942308f826de4
     }
     constructor(...args){
         super(...args), this._currentPage = '1-select-charger-type', this._selectedChargerType = null, this._hasTriedToSelectType = false, this._hasTriedToContinue = false, // Phase step state
-        this._showPhaseStep = false, this._gridPhases = null, this._selectedPhase = null, this._triedSavePhase = false, this._savingPhase = false, this._phaseSaveError = null, this._detecting = false, this._detectStep = '', this._detectError = '', this._detectSuccess = '', // The charger type the power fields were filled for in this dialog session.
+        this._showPhaseStep = false, this._gridPhases = null, this._selectedPhase = null, this._triedSavePhase = false, this._savingPhase = false, this._phaseSaveError = null, this._detecting = false, this._detectStep = '', this._detectError = '', this._detectSuccess = '', // The running detection's result, and its number: a result that arrives
+        // after a cancel belongs to an older number and is ignored. The id goes
+        // with the start and with a cancel, so a cancel that overtakes its start
+        // still stops that run.
+        this._detectResult = null, this._detectRun = 0, this._detectRunId = '', // The charger type the power fields were filled for in this dialog session.
         this._powerFieldsType = null, // True once the user has edited the port in this dialog session; until then
         // switching the charger type prefills that type's default Modbus port.
         this._hasTypedPort = false, // Whether a port was already stored in the settings. Selecting another
@@ -14731,15 +14868,37 @@ $4163850e13316b31$var$EditChargerSettingsDialog = (0, $24c52f343453d62d$export$2
 
 
 
+
 const $528a5968cd9760bd$export$45e0b80f1e500bd4 = 'edit-electricity-contract-settings-dialog';
 const $528a5968cd9760bd$var$tp = (0, $aa1795080f053cd4$export$e45945969df8035a)('settings.electricity-contract');
+// Contracts that can only be chosen from a given moment. Until 1 January 2027
+// FlexMeasures gives Frank Energie's feed-in price the bonus on every quarter
+// of an hour, at night too, so a schedule would charge and discharge the car
+// all night for it. From then on the bonus only counts in daylight.
+const $528a5968cd9760bd$var$AVAILABLE_FROM = {
+    nl_frank_energie_bonus: new Date('2027-01-01T00:00:00+01:00')
+};
 class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $942308f826de48c4$export$569e42c9a98af7b7) {
     async showDialog() {
         super.showDialog();
         this._currentPage = 'contract-selection';
+        this._hasTriedToSave = false;
+        this._saveError = null;
+        this._saving = false;
         this._electricityContract = this.hass.states[$755a87c9ee93218f$export$6106300be9012ff7].state;
-        this._energyPriceVat = this.hass.states[$755a87c9ee93218f$export$8f62940f89c0da8a].state;
-        this._energyPriceMarkup = this.hass.states[$755a87c9ee93218f$export$50c9c5ee61c4032].state;
+        // Empty unless the generic contract is the stored one: whoever picks it
+        // enters both values, nothing is filled in for them. 0 is a valid answer.
+        const isGenericStored = this._electricityContract === 'nl_generic' && this.hass.states[$755a87c9ee93218f$export$6803b8e9884353c8]?.state === 'on';
+        this._energyPriceVat = isGenericStored ? (0, $4dbea3927e6cdc74$export$2569998869276aea)(this.hass.states[$755a87c9ee93218f$export$8f62940f89c0da8a].state, this.hass) : '';
+        this._energyPriceMarkup = isGenericStored ? (0, $4dbea3927e6cdc74$export$2569998869276aea)(this.hass.states[$755a87c9ee93218f$export$50c9c5ee61c4032].state, this.hass) : '';
+        // 0 when nothing is stored yet: it is the bare market price, what the
+        // app planned with before this setting existed. Home Assistant starts a
+        // new input_number at its minimum, -10 here, until the app has written
+        // the stored value; saving that would store -10, so it counts as nothing
+        // stored too.
+        const feedInState = this.hass.states[$755a87c9ee93218f$export$5056f0e03c9536aa];
+        const isFeedInStored = isGenericStored && Number(feedInState?.state) !== Number(feedInState?.attributes.min);
+        this._energyPriceFeedInPayment = feedInState ? (0, $4dbea3927e6cdc74$export$2569998869276aea)(isFeedInStored ? feedInState.state : '0', this.hass) : '';
         this._ownConsumptionPriceEntityId = (0, $942308f826de48c4$export$49d5fc8cba920a0)(this.hass.states[$755a87c9ee93218f$export$41b3f48b3847d98f], '');
         this._ownProductionPriceEntityId = (0, $942308f826de48c4$export$49d5fc8cba920a0)(this.hass.states[$755a87c9ee93218f$export$30f7c2c4e2d9b638], '');
         this._octopusImportCode = (0, $942308f826de48c4$export$49d5fc8cba920a0)(this.hass.states[$755a87c9ee93218f$export$7264ac5bb217f690], '');
@@ -14751,15 +14910,20 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
         if (!this.isOpen) return 0, $f58f44579a4747ac$export$45b790e32b2810ee;
         const header = $528a5968cd9760bd$var$tp('header');
         const _isNew = (0, $4dbea3927e6cdc74$export$1c4516d5ce51d99c)(this.hass);
-        const content = this._currentPage === 'contract-selection' ? this._renderContractSelection() : this._renderContractDetails();
+        const isSelection = this._currentPage === 'contract-selection';
+        const content = isSelection ? this._renderContractSelection() : this._renderContractDetails();
+        const subtitle = isSelection ? undefined : this._contractSubtitle();
         return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
       <ha-dialog
         open
         @closed=${this.closeDialog}
         .heading=${_isNew ? null : (0, $4dbea3927e6cdc74$export$c695b36f298a6297)(this.hass, header)}
         .headerTitle=${_isNew ? header : null}
+        .headerSubtitle=${_isNew ? subtitle : undefined}
       >
+        ${subtitle && !_isNew ? (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`<p><strong>${subtitle}</strong></p>` : (0, $f58f44579a4747ac$export$45b790e32b2810ee)}
         ${content}
+        ${this._saveError ? (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`<ha-alert alert-type="error">${this._saveError}</ha-alert>` : (0, $f58f44579a4747ac$export$45b790e32b2810ee)}
       </ha-dialog>
     `;
     }
@@ -14769,14 +14933,36 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
         const nlProviders = filterNLProviders(stateObj.attributes.options);
         const current = this._electricityContract;
         const callback = (evt)=>this._electricityContract = evt.target.value;
-        const isSelectionValid = stateObj.attributes.options.includes(current);
+        const availableFrom = $528a5968cd9760bd$var$AVAILABLE_FROM[current];
+        const isAvailable = !availableFrom || new Date() >= availableFrom;
+        const isSelectionValid = stateObj.attributes.options.includes(current) && isAvailable;
         return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
       <p>${header}</p>
       <p><strong>${$528a5968cd9760bd$var$tp('nl')}</strong></p>
       ${(0, $4dbea3927e6cdc74$export$e19e5a7ef8e7713c)(current, [
             ...nlProviders,
             'nl_generic'
-        ], callback)}
+        ], callback, undefined, (option)=>{
+            if (option !== current) return 0, $f58f44579a4747ac$export$45b790e32b2810ee;
+            if (!isAvailable) return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`<ha-alert alert-type="warning" class="under-option"
+              >${$528a5968cd9760bd$var$tp('available-from-1-january')}</ha-alert
+            >`;
+            // Customers who did not tick Slim Terugleveren pay a fee per kWh fed
+            // in; the price FlexMeasures gives for Frank Energie does not.
+            if (option === 'nl_frank_energie') return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`<ha-alert alert-type="info" class="under-option"
+              >${$528a5968cd9760bd$var$tp('frank-no-slim-terugleveren')}</ha-alert
+            >`;
+            return 0, $f58f44579a4747ac$export$45b790e32b2810ee;
+        })}
+      ${nlProviders.includes('nl_frank_energie_bonus') ? (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
+            <details class="hint under-options">
+              <summary>${$528a5968cd9760bd$var$tp('frank-hint-summary')}</summary>
+              <p>
+                ${$528a5968cd9760bd$var$tp('frank-hint-body')}
+                ${new Date() < $528a5968cd9760bd$var$AVAILABLE_FROM.nl_frank_energie_bonus ? $528a5968cd9760bd$var$tp('frank-hint-until-1-january') : (0, $f58f44579a4747ac$export$45b790e32b2810ee)}
+              </p>
+            </details>
+          ` : (0, $f58f44579a4747ac$export$45b790e32b2810ee)}
       <p><strong>${$528a5968cd9760bd$var$tp('au')}</strong></p>
       ${(0, $4dbea3927e6cdc74$export$e19e5a7ef8e7713c)(current, [
             'au_amber_electric'
@@ -14792,6 +14978,11 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
             result.sort();
             return result;
         }
+    }
+    /** The chosen contract under the title, for the Dutch contracts. */ _contractSubtitle() {
+        const contract = this._electricityContract;
+        if (contract === 'au_amber_electric' || contract === 'gb_octopus_energy') return undefined;
+        return `${(0, $aa1795080f053cd4$export$2c618a4308a30424)(contract)} (${$528a5968cd9760bd$var$tp('nl')})`;
     }
     _renderContractDetails() {
         switch(this._electricityContract){
@@ -14814,7 +15005,7 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
       ${(0, $4dbea3927e6cdc74$export$bc401cf358a8ff27)((0, $4dbea3927e6cdc74$export$7034fcb7d6351061).EntityId, this._ownConsumptionPriceEntityId, consumptionPriceIdState, consumptionPriceEntityIdChanged, "", "text", this.hass)}
       ${(0, $4dbea3927e6cdc74$export$bc401cf358a8ff27)((0, $4dbea3927e6cdc74$export$7034fcb7d6351061).EntityId, this._ownProductionPriceEntityId, productionPriceIdState, productionPriceEntityIdChanged, "", "text", this.hass)}
       ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, this._back, false, this.hass.localize('ui.common.back'), false, 'back', true)}
-      ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, this._save, true, this.hass.localize('ui.common.save'), false, 'save')}
+      ${this._renderSaveButton()}
     `;
     }
     _renderOctopusContractDetails() {
@@ -14831,47 +15022,106 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
       ${(0, $4dbea3927e6cdc74$export$bc401cf358a8ff27)((0, $4dbea3927e6cdc74$export$7034fcb7d6351061).OctopusCode, this._octopusExportCode, exportCodeState, exportCodeChanged, "", "text", this.hass)}
       ${(0, $4dbea3927e6cdc74$export$1bc2b02519e65ffd)(this._gbDnoRegion, dnoRegionState, dnoRegionChanged)}
       ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, this._back, false, this.hass.localize('ui.common.back'), false, 'back', true)}
-      ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, this._save, true, this.hass.localize('ui.common.save'), false, 'save')}
+      ${this._renderSaveButton()}
     `;
     }
     _renderNLContractDetails() {
-        const subHeader = $528a5968cd9760bd$var$tp('nl-sub-header', {
-            contract: (0, $aa1795080f053cd4$export$2c618a4308a30424)(this._electricityContract),
-            country: $528a5968cd9760bd$var$tp('nl')
-        });
+        // The generic contract gets the bare market price, not an all-in one.
+        const isGeneric = this._electricityContract === 'nl_generic';
+        const subHeader = $528a5968cd9760bd$var$tp(isGeneric ? 'nl-generic-description' : 'nl-sub-header');
         return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
       <ha-markdown breaks .content=${subHeader}></ha-markdown>
       ${this._renderNLGenericContractDetails()}
       ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, this._back, false, this.hass.localize('ui.common.back'), false, 'back', true)}
-      ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, this._save, true, this.hass.localize('ui.common.save'), false, 'save')}
+      ${this._renderSaveButton()}
 
     `;
     }
     _renderNLGenericContractDetails() {
         if (this._electricityContract !== 'nl_generic') return 0, $f58f44579a4747ac$export$45b790e32b2810ee;
-        const description = $528a5968cd9760bd$var$tp('nl-generic-description');
         const vatState = this.hass.states[$755a87c9ee93218f$export$8f62940f89c0da8a];
         const markupState = this.hass.states[$755a87c9ee93218f$export$50c9c5ee61c4032];
-        const vatChanged = (evt)=>this._energyPriceVat = evt.target.value;
-        const markupChanged = (evt)=>this._energyPriceMarkup = evt.target.value;
+        // Unknown to Home Assistant until it restarts after the update: then the
+        // field is left out, and the save leaves the stored value alone.
+        const feedInState = this.hass.states[$755a87c9ee93218f$export$5056f0e03c9536aa];
+        const vatChanged = (evt)=>this._energyPriceVat = `${evt.target.value}`;
+        const markupChanged = (evt)=>this._energyPriceMarkup = `${evt.target.value}`;
+        const feedInChanged = (evt)=>this._energyPriceFeedInPayment = `${evt.target.value}`;
+        // One width for all three, so they line up; enough for "-10,000 ct/kWh".
+        const width = '150px';
         return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
-      <ha-markdown breaks .content=${description}></ha-markdown>
-      ${(0, $4dbea3927e6cdc74$export$4560e40fc05e15cf)(this._energyPriceVat, vatState, vatChanged)}
-      ${(0, $4dbea3927e6cdc74$export$4560e40fc05e15cf)(this._energyPriceMarkup, markupState, markupChanged)}
+      <p class="section-title">
+        <strong>${$528a5968cd9760bd$var$tp('nl-generic-section-consumption')}</strong>
+      </p>
+      ${(0, $4dbea3927e6cdc74$export$4560e40fc05e15cf)(this._energyPriceMarkup, markupState, markupChanged, undefined, {
+            description: $528a5968cd9760bd$var$tp('nl-generic-markup-description'),
+            width: width
+        })}
+      ${this._renderPriceComponentError(this._energyPriceMarkup, markupState, false)}
+      <details class="hint" name="nl-generic-hint">
+        <summary>${$528a5968cd9760bd$var$tp('nl-generic-markup-hint-summary')}</summary>
+        <p>${$528a5968cd9760bd$var$tp('nl-generic-markup-hint-body')}</p>
+      </details>
+      ${(0, $4dbea3927e6cdc74$export$4560e40fc05e15cf)(this._energyPriceVat, vatState, vatChanged, undefined, {
+            width: width
+        })}
+      ${this._renderPriceComponentError(this._energyPriceVat, vatState, true)}
+      ${feedInState ? (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
+            <p class="section-title">
+              <strong>${$528a5968cd9760bd$var$tp('nl-generic-section-feed-in')}</strong>
+            </p>
+            <p class="section-intro">
+              ${$528a5968cd9760bd$var$tp('nl-generic-section-feed-in-intro')}
+            </p>
+            ${(0, $4dbea3927e6cdc74$export$4560e40fc05e15cf)(this._energyPriceFeedInPayment, feedInState, feedInChanged, undefined, {
+            description: $528a5968cd9760bd$var$tp('nl-generic-feed-in-description'),
+            signed: true,
+            width: width
+        })}
+            ${this._renderPriceComponentError(this._energyPriceFeedInPayment, feedInState, false)}
+            <details class="hint" name="nl-generic-hint">
+              <summary>${$528a5968cd9760bd$var$tp('nl-generic-feed-in-hint-summary')}</summary>
+              <p>${$528a5968cd9760bd$var$tp('nl-generic-feed-in-hint-body')}</p>
+            </details>
+          ` : (0, $f58f44579a4747ac$export$45b790e32b2810ee)}
     `;
+    }
+    _renderPriceComponentError(value, stateObj, whole) {
+        if (!this._hasTriedToSave || $528a5968cd9760bd$var$isPriceComponentValid(value, stateObj, whole)) return 0, $f58f44579a4747ac$export$45b790e32b2810ee;
+        const limits = {
+            min: stateObj.attributes.min,
+            max: stateObj.attributes.max
+        };
+        const key = whole ? 'nl-generic-error-whole' : 'nl-generic-error-number';
+        return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`<div class="invalid">${$528a5968cd9760bd$var$tp(key, limits)}</div>`;
+    }
+    // Disabled while a save is under way, so a second press cannot send it
+    // twice.
+    _renderSaveButton() {
+        return (0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, this._save, true, this._saving ? $528a5968cd9760bd$var$tp('saving') : this.hass.localize('ui.common.save'), this._saving, 'save');
     }
     _continue() {
         this._currentPage = 'contract-details';
     }
     _back() {
+        this._hasTriedToSave = false;
+        this._saveError = null;
         this._currentPage = 'contract-selection';
     }
     async _save() {
         const selected = this._electricityContract;
-        // TODO: add validation
+        const feedInState = this.hass.states[$755a87c9ee93218f$export$5056f0e03c9536aa];
+        if (selected === 'nl_generic') {
+            this._hasTriedToSave = true;
+            const isValid = $528a5968cd9760bd$var$isPriceComponentValid(this._energyPriceVat, this.hass.states[$755a87c9ee93218f$export$8f62940f89c0da8a], true) && $528a5968cd9760bd$var$isPriceComponentValid(this._energyPriceMarkup, this.hass.states[$755a87c9ee93218f$export$50c9c5ee61c4032], false) && (!feedInState || $528a5968cd9760bd$var$isPriceComponentValid(this._energyPriceFeedInPayment, feedInState, false));
+            if (!isValid) return;
+        }
         const nlGenericArgs = selected === 'nl_generic' ? {
-            vat: this._energyPriceVat,
-            markup: this._energyPriceMarkup
+            vat: (0, $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af)(this._energyPriceVat),
+            markup: (0, $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af)(this._energyPriceMarkup),
+            ...feedInState ? {
+                feedInPayment: (0, $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af)(this._energyPriceFeedInPayment)
+            } : {}
         } : {};
         const amberArgs = selected === 'au_amber_electric' ? {
             // TODO: add validation -- check for existing entity
@@ -14889,22 +15139,86 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
             ...amberArgs,
             ...octopusArgs
         };
-        const result = await (0, $1288c864b62d557b$export$d883fbf232f0d35a)(this.hass, 'save_electricity_contract_settings', args);
-        this.closeDialog();
+        this._saveError = null;
+        this._saving = true;
+        try {
+            // The app answers as soon as the settings are stored, before it
+            // restarts its schedules, so a short wait is enough: a stopped or
+            // restarting app should be reported, not waited a minute for.
+            const result = await (0, $1288c864b62d557b$export$d883fbf232f0d35a)(this.hass, 'save_electricity_contract_settings', args, (0, $1288c864b62d557b$export$9153b1a7e25d0caa));
+            // A refusal stored nothing; say why and keep the dialog open.
+            if (result?.error) {
+                this._saveError = `${result.error}`;
+                return;
+            }
+            this.closeDialog();
+        } catch (e) {
+            // Usually the app is not running, but keep the real cause for support.
+            console.warn('V2G Liberty: saving the electricity contract failed', e);
+            this._saveError = $528a5968cd9760bd$var$tp('save-error-unreachable');
+        } finally{
+            this._saving = false;
+        }
     }
     static{
-        this.styles = (0, $def2de46b9306e8a$export$dbf350e5966cf602)`
-    .select-name {
-      font-weight: bold;
-    }
+        this.styles = [
+            (0, $120c5a859c012378$export$e88d702f68931d4e),
+            (0, $def2de46b9306e8a$export$dbf350e5966cf602)`
+      .select-name {
+        font-weight: bold;
+      }
 
-    .select-options {
-      columns: 2;
+      .select-options {
+        columns: 2;
+      }
+      ha-dialog {
+        --mdc-dialog-min-width: 350px;
+      }
+      .invalid {
+        color: var(--error-color);
+        font-size: 0.875em;
+      }
+      p.section-title {
+        margin: 16px 0 0 0;
+      }
+      p.section-intro {
+        margin: 4px 0 0 0;
+        line-height: 1.4;
+      }
+      /* Close to the field it explains, with room before the next field: the
+         settings row above already ends in padding of its own. */
+      details.hint {
+        margin-top: -8px;
+        margin-bottom: 24px;
+        font-size: 0.875em;
+        color: var(--secondary-text-color);
+      }
+      details.hint summary {
+        cursor: pointer;
+        color: var(--primary-color);
+      }
+      details.hint p {
+        margin: 4px 0 0 0;
+        line-height: 1.4;
+      }
+      /* The rows of the radio list have 8px padding in front of the radio
+         button, and a 20px button and a 12px gap in front of the label. The
+         hint below the list lines up with the buttons, as it belongs to the
+         whole list; the note under one option lines up with its label. */
+      details.hint.under-options {
+        margin-top: 12px;
+        margin-bottom: 40px;
+        margin-left: 8px;
+      }
+      ha-alert.under-option {
+        display: block;
+        margin: 4px 0 8px 40px;
+      }
+    `
+        ];
     }
-    ha-dialog {
-      --mdc-dialog-min-width: 350px;
-    }
-  `;
+    constructor(...args){
+        super(...args), this._saving = false;
     }
 }
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([
@@ -14921,6 +15235,9 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
 ], $528a5968cd9760bd$var$EditElectricityContractSettingsDialog.prototype, "_energyPriceMarkup", void 0);
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([
     (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
+], $528a5968cd9760bd$var$EditElectricityContractSettingsDialog.prototype, "_energyPriceFeedInPayment", void 0);
+(0, $24c52f343453d62d$export$29e00dfd3077644b)([
+    (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
 ], $528a5968cd9760bd$var$EditElectricityContractSettingsDialog.prototype, "_ownConsumptionPriceEntityId", void 0);
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([
     (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
@@ -14934,9 +15251,27 @@ class $528a5968cd9760bd$var$EditElectricityContractSettingsDialog extends (0, $9
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([
     (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
 ], $528a5968cd9760bd$var$EditElectricityContractSettingsDialog.prototype, "_gbDnoRegion", void 0);
+(0, $24c52f343453d62d$export$29e00dfd3077644b)([
+    (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
+], $528a5968cd9760bd$var$EditElectricityContractSettingsDialog.prototype, "_hasTriedToSave", void 0);
+(0, $24c52f343453d62d$export$29e00dfd3077644b)([
+    (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
+], $528a5968cd9760bd$var$EditElectricityContractSettingsDialog.prototype, "_saveError", void 0);
+(0, $24c52f343453d62d$export$29e00dfd3077644b)([
+    (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
+], $528a5968cd9760bd$var$EditElectricityContractSettingsDialog.prototype, "_saving", void 0);
 $528a5968cd9760bd$var$EditElectricityContractSettingsDialog = (0, $24c52f343453d62d$export$29e00dfd3077644b)([
     (0, $14742f68afc766d6$export$da64fc29f17f9d0e)($528a5968cd9760bd$export$45e0b80f1e500bd4)
 ], $528a5968cd9760bd$var$EditElectricityContractSettingsDialog);
+/**
+ * Whether a price component of the generic contract is filled in and within
+ * the limits of its helper. Empty is refused, 0 is fine: whoever picks this
+ * contract enters both values. A comma counts as the decimal separator; an
+ * empty field is no number (parseNumberField).
+ */ function $528a5968cd9760bd$var$isPriceComponentValid(value, stateObj, whole) {
+    const number = (0, $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af)(value);
+    return !isNaN(number) && number >= Number(stateObj.attributes.min) && number <= Number(stateObj.attributes.max) && (!whole || Number.isInteger(number));
+}
 
 
 
@@ -15160,9 +15495,9 @@ class $967516c80143d3e3$var$EditInputNumberDialog extends (0, $942308f826de48c4$
     async showDialog(params) {
         super.showDialog();
         this._params = params;
-        this._value = this.hass.states[this._params.entity_id].state;
-        await this.updateComplete;
-        this._isInputValid = this._inputField.checkValidity();
+        const stateObj = this.hass.states[this._params.entity_id];
+        this._value = (0, $4dbea3927e6cdc74$export$2569998869276aea)(stateObj.state, this.hass);
+        this._isInputValid = (0, $4dbea3927e6cdc74$export$6aa2fb379d9afb08)(this._value, stateObj);
     }
     render() {
         if (!this.isOpen) return 0, $f58f44579a4747ac$export$45b790e32b2810ee;
@@ -15192,14 +15527,14 @@ class $967516c80143d3e3$var$EditInputNumberDialog extends (0, $942308f826de48c4$
         return this._isInputValid ? (0, $f58f44579a4747ac$export$45b790e32b2810ee) : (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`<ha-alert alert-type="error">${error}</ha-alert>`;
     }
     async _save() {
-        this._isInputValid = this._inputField.checkValidity();
+        this._isInputValid = (0, $4dbea3927e6cdc74$export$6aa2fb379d9afb08)(this._value, this.hass.states[this._params.entity_id]);
         if (!this._isInputValid) {
             this._inputField.focus();
             return;
         }
         const result = await (0, $1288c864b62d557b$export$d883fbf232f0d35a)(this.hass, 'save_setting', {
             entity: this._params.entity_id,
-            value: this._value
+            value: `${(0, $4dbea3927e6cdc74$export$b80fa1f5aaf3c3af)(this._value)}`
         });
         this.closeDialog();
     }
@@ -16682,8 +17017,8 @@ class $c39c194e2cc8bd35$export$7bc40f611da49691 extends (0, $942308f826de48c4$ex
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 12px;
+        gap: 10px;
+        padding: 12px 16px;
         border: 1px solid var(--divider-color);
         border-radius: 12px;
         cursor: pointer;
@@ -16695,6 +17030,8 @@ class $c39c194e2cc8bd35$export$7bc40f611da49691 extends (0, $942308f826de48c4$ex
       .phase-card.selected {
         border-color: var(--primary-color);
         border-width: 2px;
+        /* One px less, so the thicker border does not shift the content. */
+        padding: 11px 15px;
         background: color-mix(in srgb, var(--primary-color) 5%, transparent);
       }
       .phase-subtitle {
@@ -17525,8 +17862,8 @@ class $69c2d5e8861124e5$export$49872103a5fed138 extends (0, $942308f826de48c4$ex
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 12px;
+        gap: 10px;
+        padding: 12px 16px;
         border: 1px solid var(--divider-color);
         border-radius: 12px;
         cursor: pointer;
@@ -17540,6 +17877,8 @@ class $69c2d5e8861124e5$export$49872103a5fed138 extends (0, $942308f826de48c4$ex
       .phase-card.selected {
         border-color: var(--primary-color);
         border-width: 2px;
+        /* One px less, so the thicker border does not shift the content. */
+        padding: 11px 15px;
         background: color-mix(in srgb, var(--primary-color) 5%, transparent);
       }
       .phase-subtitle {
@@ -19423,6 +19762,56 @@ $ce5bce3a7c4706d2$export$4eef4984dcaac30c = (0, $24c52f343453d62d$export$29e00df
 
 
 
+class $b13236a8f6df7230$export$33852336528d9629 {
+    constructor(_eventTypes, _onEvent){
+        this._eventTypes = _eventTypes;
+        this._onEvent = _onEvent;
+        this._unsubscribes = [];
+        this._run = 0;
+        this._active = false;
+    }
+    /** Whether the subscriptions are in place or being made. */ get active() {
+        return this._active;
+    }
+    async start(hass) {
+        // Claimed before the first await: two calls in a row subscribe once.
+        if (this._active) return;
+        this._active = true;
+        const run = ++this._run;
+        try {
+            for (const eventType of this._eventTypes){
+                const unsubscribe = await hass.connection.subscribeEvents(()=>this._onEvent(), eventType);
+                if (run !== this._run) {
+                    $b13236a8f6df7230$var$safeUnsubscribe(unsubscribe);
+                    return;
+                }
+                this._unsubscribes.push(unsubscribe);
+            }
+        } catch (e) {
+            // The connection dropped while subscribing. Undo this run and release
+            // the claim, so the next connectedCallback can try again.
+            console.warn('V2G Liberty: subscribing to result events failed', e);
+            if (run === this._run) this.stop();
+        }
+    }
+    stop() {
+        this._run++;
+        this._active = false;
+        this._unsubscribes.forEach($b13236a8f6df7230$var$safeUnsubscribe);
+        this._unsubscribes = [];
+    }
+}
+// Unsubscribing rejects when the connection is already closed; there is
+// nothing left to undo then, so the rejection is dropped.
+function $b13236a8f6df7230$var$safeUnsubscribe(unsubscribe) {
+    try {
+        Promise.resolve(unsubscribe()).catch(()=>{});
+    } catch  {
+    // A synchronous throw means the same.
+    }
+}
+
+
 const $5d8785103791dbcd$var$tp = (0, $aa1795080f053cd4$export$e45945969df8035a)('settings.car');
 const $5d8785103791dbcd$var$tc = (0, $aa1795080f053cd4$export$e45945969df8035a)('settings.common');
 class $5d8785103791dbcd$var$CarSettingsCard extends (0, $ab210b2da7b39b9d$export$3f2f9f5909897157) {
@@ -19434,7 +19823,7 @@ class $5d8785103791dbcd$var$CarSettingsCard extends (0, $ab210b2da7b39b9d$export
         if (firstSet) {
             this._rebootedAt = hass.states[$755a87c9ee93218f$export$51935392396870c1]?.state ?? null;
             this._loadSettings();
-            this._subscribe();
+            this._subscriptions.start(hass);
             return;
         }
         // The add-on stamps this at the end of every start-up. Reloading on a
@@ -19494,22 +19883,19 @@ class $5d8785103791dbcd$var$CarSettingsCard extends (0, $ab210b2da7b39b9d$export
         }
         this._loading = false;
     }
-    async _subscribe() {
-        this._unsubCar = await this._hass.connection.subscribeEvents(()=>this._loadSettings(), 'save_car_settings.result');
-        // Whether the charger identifies cars decides if the car ID is shown and
-        // required, so a charger save can change what this card has to say.
-        this._unsubCharger = await this._hass.connection.subscribeEvents(()=>this._loadSettings(), 'save_charger_settings.result');
+    // Home Assistant keeps the card when the user switches views and puts it
+    // back on return without setting hass anew: subscribe again, and reload
+    // what a dialog may have saved meanwhile.
+    connectedCallback() {
+        super.connectedCallback();
+        if (this._hass && !this._subscriptions.active) {
+            this._subscriptions.start(this._hass);
+            this._loadSettings();
+        }
     }
     disconnectedCallback() {
         super.disconnectedCallback();
-        if (this._unsubCar) {
-            this._unsubCar();
-            this._unsubCar = null;
-        }
-        if (this._unsubCharger) {
-            this._unsubCharger();
-            this._unsubCharger = null;
-        }
+        this._subscriptions.stop();
     }
     render() {
         if (this._loading) return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`<ha-card header=${$5d8785103791dbcd$var$tp('header')}>
@@ -19604,7 +19990,12 @@ class $5d8785103791dbcd$var$CarSettingsCard extends (0, $ab210b2da7b39b9d$export
         (0, $de105ef1fecb85b1$export$f65787da8a28ec8b)(this);
     }
     constructor(...args){
-        super(...args), this._settings = null, this._loading = true, this._loadFailed = false, this._unsubCar = null, this._unsubCharger = null, this._rebootedAt = null;
+        super(...args), this._settings = null, this._loading = true, this._loadFailed = false, // Whether the charger identifies cars decides if the car ID is shown and
+        // required, so a charger save can change what this card has to say.
+        this._subscriptions = new (0, $b13236a8f6df7230$export$33852336528d9629)([
+            'save_car_settings.result',
+            'save_charger_settings.result'
+        ], ()=>this._loadSettings()), this._rebootedAt = null;
     }
 }
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([
@@ -19761,6 +20152,7 @@ $8b666ded8df00928$export$5fb852718b75e058 = (0, $24c52f343453d62d$export$29e00df
 
 
 
+
 const $8462057a459186b4$var$tp = (0, $aa1795080f053cd4$export$e45945969df8035a)('settings.charger');
 const $8462057a459186b4$var$tc = (0, $aa1795080f053cd4$export$e45945969df8035a)('settings.common');
 var $8462057a459186b4$var$ChargerConnectionStatus = /*#__PURE__*/ function(ChargerConnectionStatus) {
@@ -19777,7 +20169,7 @@ class $8462057a459186b4$export$bfa1cde860c39587 extends (0, $ab210b2da7b39b9d$ex
         (0, $aa1795080f053cd4$export$4b6bf64406ec64af)(hass.locale?.language ?? hass.language);
         if (firstSet) {
             this._loadPhaseInfo();
-            this._subscribeToPhaseEvents();
+            this._subscriptions.start(hass);
         }
         this._chargerSettingsInitialised = hass.states[$755a87c9ee93218f$export$2b7224725565ef34];
         this._chargerType = hass.states[$755a87c9ee93218f$export$c85d806694fc5565];
@@ -19855,31 +20247,19 @@ class $8462057a459186b4$export$bfa1cde860c39587 extends (0, $ab210b2da7b39b9d$ex
         // Ignore — phase info not available
         }
     }
-    async _subscribeToPhaseEvents() {
-        // The phase is saved as part of the charger settings, in one call at the
-        // end of the settings flow.
-        this._unsubPhase = await this._hass.connection.subscribeEvents(()=>this._loadPhaseInfo(), 'save_charger_settings.result');
-        // A grid settings change clears the charger phase (and changes whether it
-        // is required), so reload the phase info to reflect it immediately.
-        this._unsubGrid = await this._hass.connection.subscribeEvents(()=>this._loadPhaseInfo(), 'save_grid_connection_settings.result');
-        // Phase detection from the charger settings sets the phase, so reload so
-        // the warning clears without a page reload.
-        this._unsubDetect = await this._hass.connection.subscribeEvents(()=>this._loadPhaseInfo(), 'detect_charger_phase.result');
+    // Home Assistant keeps the card when the user switches views and puts it
+    // back on return without setting hass anew: subscribe again, and reload
+    // what a dialog may have saved meanwhile.
+    connectedCallback() {
+        super.connectedCallback();
+        if (this._hass && !this._subscriptions.active) {
+            this._subscriptions.start(this._hass);
+            this._loadPhaseInfo();
+        }
     }
     disconnectedCallback() {
         super.disconnectedCallback();
-        if (this._unsubPhase) {
-            this._unsubPhase();
-            this._unsubPhase = null;
-        }
-        if (this._unsubGrid) {
-            this._unsubGrid();
-            this._unsubGrid = null;
-        }
-        if (this._unsubDetect) {
-            this._unsubDetect();
-            this._unsubDetect = null;
-        }
+        this._subscriptions.stop();
     }
     _renderChargerPhase() {
         if (!this._phaseLoaded) return 0, $f58f44579a4747ac$export$45b790e32b2810ee;
@@ -19937,7 +20317,14 @@ class $8462057a459186b4$export$bfa1cde860c39587 extends (0, $ab210b2da7b39b9d$ex
     }
     constructor(...args){
         super(...args), // Charger phase (from JSON settings, not HA entity)
-        this._connectedToPhase = null, this._phaseRequired = false, this._phaseValid = false, this._phaseLoaded = false, this._unsubPhase = null, this._unsubGrid = null, this._unsubDetect = null;
+        this._connectedToPhase = null, this._phaseRequired = false, this._phaseValid = false, this._phaseLoaded = false, // The phase is saved as part of the charger settings, in one call at the
+        // end of the settings flow. A grid settings change clears the charger
+        // phase (and changes whether it is required), so reload the phase info on
+        // that too.
+        this._subscriptions = new (0, $b13236a8f6df7230$export$33852336528d9629)([
+            'save_charger_settings.result',
+            'save_grid_connection_settings.result'
+        ], ()=>this._loadPhaseInfo());
     }
 }
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([
@@ -20003,6 +20390,7 @@ class $31e0aca5546fddf6$export$f58cebbb0e887608 extends (0, $ab210b2da7b39b9d$ex
         this._electricityProvider = hass.states[$755a87c9ee93218f$export$6106300be9012ff7];
         this._energyPriceVat = hass.states[$755a87c9ee93218f$export$8f62940f89c0da8a];
         this._energyPriceMarkup = hass.states[$755a87c9ee93218f$export$50c9c5ee61c4032];
+        this._energyPriceFeedInPayment = hass.states[$755a87c9ee93218f$export$5056f0e03c9536aa];
         this._ownConsumptionPriceEntityId = hass.states[$755a87c9ee93218f$export$41b3f48b3847d98f];
         this._ownProductionPriceEntityId = hass.states[$755a87c9ee93218f$export$30f7c2c4e2d9b638];
         this._octopusImportCode = hass.states[$755a87c9ee93218f$export$7264ac5bb217f690];
@@ -20043,14 +20431,18 @@ class $31e0aca5546fddf6$export$f58cebbb0e887608 extends (0, $ab210b2da7b39b9d$ex
     }
     _renderNLGenericContractDetails() {
         return this._electricityProvider.state === 'nl_generic' ? (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
-          ${(0, $4dbea3927e6cdc74$export$555d2b0b4c35578d)(this._energyPriceVat, {
-            // @ts-ignore
-            state: this._hass.formatEntityState(this._energyPriceVat)
-        })}
           ${(0, $4dbea3927e6cdc74$export$555d2b0b4c35578d)(this._energyPriceMarkup, {
             // @ts-ignore
             state: this._hass.formatEntityState(this._energyPriceMarkup)
         })}
+          ${(0, $4dbea3927e6cdc74$export$555d2b0b4c35578d)(this._energyPriceVat, {
+            // @ts-ignore
+            state: this._hass.formatEntityState(this._energyPriceVat)
+        })}
+          ${this._energyPriceFeedInPayment ? (0, $4dbea3927e6cdc74$export$555d2b0b4c35578d)(this._energyPriceFeedInPayment, {
+            // @ts-ignore
+            state: this._hass.formatEntityState(this._energyPriceFeedInPayment)
+        }) : (0, $f58f44579a4747ac$export$45b790e32b2810ee)}
         ` : (0, $f58f44579a4747ac$export$45b790e32b2810ee);
     }
     _renderAmberContractDetails() {
@@ -20079,6 +20471,9 @@ class $31e0aca5546fddf6$export$f58cebbb0e887608 extends (0, $ab210b2da7b39b9d$ex
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([
     (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
 ], $31e0aca5546fddf6$export$f58cebbb0e887608.prototype, "_energyPriceMarkup", void 0);
+(0, $24c52f343453d62d$export$29e00dfd3077644b)([
+    (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
+], $31e0aca5546fddf6$export$f58cebbb0e887608.prototype, "_energyPriceFeedInPayment", void 0);
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([
     (0, $04c21ea1ce1f6057$export$ca000e230c0caa3e)()
 ], $31e0aca5546fddf6$export$f58cebbb0e887608.prototype, "_ownConsumptionPriceEntityId", void 0);
@@ -20341,6 +20736,7 @@ $8fab4e1af811a2cc$export$cbe6bee2f3c0a7fa = (0, $24c52f343453d62d$export$29e00df
 
 
 
+
 const $fcb07f75f9ef44be$var$tp = (0, $aa1795080f053cd4$export$e45945969df8035a)('settings.grid-connection');
 class $fcb07f75f9ef44be$export$fc44a86842da187a extends (0, $ab210b2da7b39b9d$export$3f2f9f5909897157) {
     setConfig(_config) {}
@@ -20350,7 +20746,7 @@ class $fcb07f75f9ef44be$export$fc44a86842da187a extends (0, $ab210b2da7b39b9d$ex
         if (!old) {
             this._rebootedAt = hass.states[$755a87c9ee93218f$export$51935392396870c1]?.state ?? null;
             this._loadSettings();
-            this._subscribeToSaveEvents();
+            this._subscriptions.start(hass);
             return;
         }
         // The add-on stamps this at the end of every start-up. Reloading on a
@@ -20374,15 +20770,19 @@ class $fcb07f75f9ef44be$export$fc44a86842da187a extends (0, $ab210b2da7b39b9d$ex
         ].filter(Boolean);
         if (ids.some((id)=>old.states[id] !== hass.states[id])) this.requestUpdate();
     }
-    async _subscribeToSaveEvents() {
-        this._unsubscribe = await this._hass.connection.subscribeEvents(()=>this._loadSettings(), 'save_grid_connection_settings.result');
+    // Home Assistant keeps the card when the user switches views and puts it
+    // back on return without setting hass anew: subscribe again, and reload
+    // what a dialog may have saved meanwhile.
+    connectedCallback() {
+        super.connectedCallback();
+        if (this._hass && !this._subscriptions.active) {
+            this._subscriptions.start(this._hass);
+            this._loadSettings();
+        }
     }
     disconnectedCallback() {
         super.disconnectedCallback();
-        if (this._unsubscribe) {
-            this._unsubscribe();
-            this._unsubscribe = null;
-        }
+        this._subscriptions.stop();
     }
     async _loadSettings() {
         this._loading = true;
@@ -20585,7 +20985,9 @@ class $fcb07f75f9ef44be$export$fc44a86842da187a extends (0, $ab210b2da7b39b9d$ex
         ];
     }
     constructor(...args){
-        super(...args), this._isConfigured = false, this._phases = null, this._capacityPerPhase = null, this._consumptionEntities = [], this._productionEntities = [], this._consumptionRegisters = [], this._productionRegisters = [], this._loading = true, this._loadFailed = false, this._unsubscribe = null, this._rebootedAt = null;
+        super(...args), this._isConfigured = false, this._phases = null, this._capacityPerPhase = null, this._consumptionEntities = [], this._productionEntities = [], this._consumptionRegisters = [], this._productionRegisters = [], this._loading = true, this._loadFailed = false, this._subscriptions = new (0, $b13236a8f6df7230$export$33852336528d9629)([
+            'save_grid_connection_settings.result'
+        ], ()=>this._loadSettings()), this._rebootedAt = null;
     }
 }
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([
@@ -20629,6 +21031,7 @@ $fcb07f75f9ef44be$export$fc44a86842da187a = (0, $24c52f343453d62d$export$29e00df
 
 
 
+
 class $35ba43e7ac8b244d$export$34371b2164e98a89 extends (0, $ab210b2da7b39b9d$export$3f2f9f5909897157) {
     setConfig(config) {}
     set hass(hass) {
@@ -20637,7 +21040,7 @@ class $35ba43e7ac8b244d$export$34371b2164e98a89 extends (0, $ab210b2da7b39b9d$ex
         if (firstSet) {
             this._rebootedAt = hass.states[$755a87c9ee93218f$export$51935392396870c1]?.state ?? null;
             this._loadPanels();
-            this._subscribeToUpdates();
+            this._subscriptions.start(hass);
             return;
         }
         // The add-on stamps this at the end of every start-up. Reloading on a
@@ -20649,25 +21052,19 @@ class $35ba43e7ac8b244d$export$34371b2164e98a89 extends (0, $ab210b2da7b39b9d$ex
             this._loadPanels();
         }
     }
-    async _subscribeToUpdates() {
-        this._unsubscribeSave = await this._hass.connection.subscribeEvents(()=>this._loadPanels(), 'save_solar_panel.result');
-        this._unsubscribeDelete = await this._hass.connection.subscribeEvents(()=>this._loadPanels(), 'delete_solar_panel.result');
-        this._unsubscribeGridSave = await this._hass.connection.subscribeEvents(()=>this._loadPanels(), 'save_grid_connection_settings.result');
+    // Home Assistant keeps the card when the user switches views and puts it
+    // back on return without setting hass anew: subscribe again, and reload
+    // what a dialog may have saved meanwhile.
+    connectedCallback() {
+        super.connectedCallback();
+        if (this._hass && !this._subscriptions.active) {
+            this._subscriptions.start(this._hass);
+            this._loadPanels();
+        }
     }
     disconnectedCallback() {
         super.disconnectedCallback();
-        if (this._unsubscribeSave) {
-            this._unsubscribeSave();
-            this._unsubscribeSave = null;
-        }
-        if (this._unsubscribeDelete) {
-            this._unsubscribeDelete();
-            this._unsubscribeDelete = null;
-        }
-        if (this._unsubscribeGridSave) {
-            this._unsubscribeGridSave();
-            this._unsubscribeGridSave = null;
-        }
+        this._subscriptions.stop();
     }
     async _loadPanels() {
         this._loading = true;
@@ -20773,10 +21170,14 @@ class $35ba43e7ac8b244d$export$34371b2164e98a89 extends (0, $ab210b2da7b39b9d$ex
         ];
     }
     constructor(...args){
-        super(...args), this._panels = [], this._loading = true, this._loadFailed = false, this._rebootedAt = null, this._unsubscribeSave = null, this._unsubscribeDelete = null, // Inconsistency_reason depends on grid phases, so also refresh on grid
+        super(...args), this._panels = [], this._loading = true, this._loadFailed = false, this._rebootedAt = null, // Inconsistency_reason depends on grid phases, so also refresh on grid
         // save events — otherwise the alert icon would only appear after a
         // manual page reload.
-        this._unsubscribeGridSave = null;
+        this._subscriptions = new (0, $b13236a8f6df7230$export$33852336528d9629)([
+            'save_solar_panel.result',
+            'delete_solar_panel.result',
+            'save_grid_connection_settings.result'
+        ], ()=>this._loadPanels());
     }
 }
 (0, $24c52f343453d62d$export$29e00dfd3077644b)([

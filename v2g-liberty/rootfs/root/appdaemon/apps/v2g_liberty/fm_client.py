@@ -1,9 +1,13 @@
 """Module to manage the communication with the FlexMeasures platform"""
 
 import asyncio
+import csv
 import json
+import logging
 import math
+import os
 import re
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from pyee.asyncio import AsyncIOEventEmitter
@@ -13,7 +17,12 @@ from . import constants as c
 from .log_wrapper import get_class_method_logger
 from .recourse.rules import InvalidReactionError, parse_reaction
 from .event_bus import EventBus
-from .v2g_globals import time_round, time_ceil, get_local_now
+from .v2g_globals import time_round, time_ceil, time_floor, get_local_now
+from .nl_generic_price import (
+    NET_METERING_END,
+    consumption_price_segments,
+    production_price_segments,
+)
 from .time_range_util import (
     consolidate_time_ranges,
     convert_dates_to_iso_format,
@@ -58,21 +67,27 @@ def _is_connection_error(exception: Exception) -> bool:
     return False
 
 
-# A test facility, switched on by a file and inert without it, so that a
-# test installation can run unattended against a FlexMeasures server that
-# serves the reaction rules. Nothing for a user to set; a release does not
-# ship the file. It is looked for in the add-on's own config folder first
-# (/config here, /addon_configs/<slug>/ on the host, reachable without
-# docker) and then in /data (the development container's bind mount).
-#
-# Present: the trigger carries ``react: true`` and the charger's operation
-# modes, the opt-in of the reaction rules, which a server without the
-# feature refuses as an unknown field, and the inflexible sensors whose
-# forecasts make each slot's reference. Absent: today's request.
-TEST_REACTION_OPT_IN_FILES = ("/config/fm_reaction_optin", "/data/fm_reaction_optin")
+# The reaction opt-in of the FlexMeasures contract: the trigger carries
+# ``react: true`` and the charger's operation modes, and the inflexible
+# sensors whose forecasts make each slot's reference. With the house in the
+# request the plan uses the car for the house's own consumption, which after
+# the end of net metering is worth far more than feeding in. Sent to every
+# server of REACTION_MIN_SERVER_VERSION or newer. An older server refuses
+# the fields as unknown, so it gets the request without them, as does a
+# server whose version could not be read.
+REACTION_MIN_SERVER_VERSION = "1.2.0"
+# A test facility to switch the opt-in off, for comparing plans with and
+# without it. Nothing for a user to set; a release does not ship the file.
+# It is looked for in the add-on's own config folder first (/config here,
+# /addon_configs/<slug>/ on the host, reachable without docker) and then in
+# /data (the development container's bind mount).
+TEST_REACTION_OFF_FILES = ("/config/fm_reaction_off", "/data/fm_reaction_off")
 # The charger's minimum power in its operation modes: the contract's value;
 # the Quasar's floor is 6 A, about 1380 W.
 REACTION_MIN_POWER_W = 1400
+# For the site capacity: the connection's phases times its amperes per phase
+# at this voltage, as Seita proposed.
+NOMINAL_VOLTAGE_V = 230
 
 
 def _test_file(candidates) -> Path | None:
@@ -84,33 +99,126 @@ def _test_file(candidates) -> Path | None:
     return None
 
 
+# Whether the server of the last connection takes the opt-in. False until a
+# connection has read the server's version, so a request made before that
+# is today's request.
+_server_takes_reaction = False
+# When the server last refused a request with the opt-in and took it
+# without. The opt-in then stays off for REACTION_RETRY_AFTER_REFUSAL, not
+# until the next connection: the version is only read again at a restart or
+# when the user saves the FlexMeasures settings, often weeks away, and a
+# refusal may pass (a deploy on the server) or be a misreading.
+_reaction_refused_at: datetime | None = None
+REACTION_RETRY_AFTER_REFUSAL = timedelta(hours=1)
+
+
+def _set_server_takes_reaction(value: bool) -> None:
+    """From the server's version, read at connecting; a fresh start for the
+    opt-in, so it also forgets an earlier refusal."""
+    global _server_takes_reaction, _reaction_refused_at  # pylint: disable=global-statement
+    _server_takes_reaction = value
+    _reaction_refused_at = None
+
+
+def _set_reaction_refused_at(moment: datetime | None) -> None:
+    global _reaction_refused_at  # pylint: disable=global-statement
+    _reaction_refused_at = moment
+
+
+def _reaction_refusal_in_force() -> bool:
+    """Whether a refusal of the opt-in is less than
+    REACTION_RETRY_AFTER_REFUSAL ago."""
+    return (
+        _reaction_refused_at is not None
+        and get_local_now() - _reaction_refused_at < REACTION_RETRY_AFTER_REFUSAL
+    )
+
+
+def reaction_opt_in_on() -> bool:
+    """Whether the schedule trigger carries the reaction opt-in: when the
+    server takes it, it has not refused it within the last hour, and no test
+    file switches it off."""
+    return (
+        _server_takes_reaction
+        and not _reaction_refusal_in_force()
+        and _test_file(TEST_REACTION_OFF_FILES) is None
+    )
+
+
+class _WithoutUploadErrors(logging.Filter):
+    """flexmeasures-client logs an ERROR of its own for every failed file
+    upload and then raises; against an answer that is not JSON, such as a
+    proxy's error page, it logs a second one first. Only the reaction log
+    uploads files, and it classifies and limits its own failure messages
+    (post_reaction_data), so these lines are dropped: during an outage they
+    would come every hour, and an error page can make them long."""
+
+    _PREFIXES = ("Error uploading file", "Error parsing response")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not str(record.msg).startswith(self._PREFIXES)
+
+
+logging.getLogger("flexmeasures_client.client").addFilter(_WithoutUploadErrors())
+
+_STATUS_CODE = re.compile(r"status code (\d{3})")
+# The answers of a server that will not take the request as it is.
+_REFUSAL_STATUSES = {"400", "422"}
+
+
+def _refused_by_the_server(error: Exception) -> bool:
+    """Whether the server refused the request itself, as it does with HTTP
+    422 for a field it does not take.
+
+    The client raises a ValueError for every 4xx or 5xx answer that carries
+    a message, and the call it makes covers more than the trigger: the job
+    lookup and fetching the schedule too. So a ValueError counts only when
+    the status it names is 400 or 422. Any other status says nothing about
+    the fields: a 5xx is the server's own trouble, a 401 or 403 is about
+    logging in, a 404, 409 or 429 about something else again. An answer
+    whose body is a list of errors names no status; it still counts, as a
+    refusal of the fields may come that way. A body that is not JSON (a
+    JSONDecodeError is a ValueError) does not count. A misreading costs at
+    most an hour without the opt-in, see REACTION_RETRY_AFTER_REFUSAL."""
+    if not isinstance(error, ValueError) or isinstance(error, json.JSONDecodeError):
+        return False
+    status = _STATUS_CODE.search(str(error))
+    return status is None or status.group(1) in _REFUSAL_STATUSES
+
+
 def reaction_opt_in_fields() -> dict:
-    """The flex-model fields of the reaction opt-in while the opt-in file is
-    present: ``react`` and the operation modes, a production range and a
-    consumption range from the minimum power to the charger's maximum with
-    idle between them. Empty otherwise."""
-    if _test_file(TEST_REACTION_OPT_IN_FILES) is None:
+    """The flex-model fields of the reaction opt-in while it is on:
+    ``react`` and the operation modes, a production range and a consumption
+    range from the minimum power to the charger's maximum with idle between
+    them. Empty otherwise."""
+    if not reaction_opt_in_on():
         return {}
-    lo = REACTION_MIN_POWER_W
+    discharge_max = c.CHARGER_MAX_DISCHARGE_POWER
+    charge_max = c.CHARGER_MAX_CHARGE_POWER
+    # A user may limit the charger to 1380 W, below the minimum: then the
+    # range is that one power, as idle's is, never a minimum above its
+    # maximum.
+    discharge_min = min(REACTION_MIN_POWER_W, discharge_max)
+    charge_min = min(REACTION_MIN_POWER_W, charge_max)
     return {
         "react": True,
         "operation-modes": [
-            {"production-range": [f"{lo} W", f"{c.CHARGER_MAX_DISCHARGE_POWER} W"]},
+            {"production-range": [f"{discharge_min} W", f"{discharge_max} W"]},
             {"consumption-range": ["0 W", "0 W"]},
-            {"consumption-range": [f"{lo} W", f"{c.CHARGER_MAX_CHARGE_POWER} W"]},
+            {"consumption-range": [f"{charge_min} W", f"{charge_max} W"]},
         ],
     }
 
 
 def reaction_opt_in_context() -> dict:
-    """The flex-context fields of the reaction opt-in while the opt-in file
-    is present: the inflexible sensors. FlexMeasures sums their forecasts
+    """The flex-context fields of the reaction opt-in while it is on: the
+    inflexible sensors. FlexMeasures sums their forecasts
     into each slot's ``reference``, the uncontrolled power the plan is
     balanced against; without them the reference is 0. Each sensor goes
     under the field that matches the sign it is stored with: the house's
     Residential Load per phase (consumption positive) under
     ``inflexible-consumption``, each solar panel's power (production
-    positive) under ``inflexible-production``. Empty without the file.
+    positive) under ``inflexible-production``. Empty while it is off.
 
     Only with the house: until the grid connection is provisioned, which
     after a start completes just after the first schedule request, the
@@ -124,8 +232,17 @@ def reaction_opt_in_context() -> dict:
     aggregate it writes covers the whole site, not only the car. That is
     what the design asks (the reference is the uncontrolled power the plan
     is balanced against), but it means the opt-in changes the plan as well
-    as the reference."""
-    if _test_file(TEST_REACTION_OPT_IN_FILES) is None:
+    as the reference.
+
+    With the house goes ``site-power-capacity``: the connection's phases
+    times its amperes per phase at 230 V, 3 x 25 A making "17250 W". Without
+    it the planner does not know the connection's limit at all. With
+    ``relax-capacity-constraints`` it is a limit with a breach price.
+    FlexMeasures plans the connection as a whole, so each phase stays the
+    fuse guard's. Sent with the house because the grid connection is then
+    provisioned, so its phases and amperes are the user's, not the
+    defaults."""
+    if not reaction_opt_in_on():
         return {}
     consumption = [
         {"sensor": sensor_id}
@@ -142,6 +259,18 @@ def reaction_opt_in_context() -> dict:
     context = {"inflexible-consumption": consumption}
     if production:
         context["inflexible-production"] = production
+    phases, amperes = c.GRID_PHASES, c.GRID_CAPACITY_PER_PHASE
+    # A value FlexMeasures cannot read would refuse the whole request. The
+    # same checks as when the grid connection is saved, so that what is
+    # stored is also sent.
+    if (
+        phases in (1, 3)
+        and not isinstance(phases, bool)
+        and isinstance(amperes, (int, float))
+        and amperes > 0
+    ):
+        watts = round(phases * amperes * NOMINAL_VOLTAGE_V)
+        context["site-power-capacity"] = f"{watts} W"
     return context
 
 
@@ -215,6 +344,10 @@ class FMClient(AsyncIOEventEmitter):
         # The inflexible sensors last logged: a request logs them when they
         # differ, so without the opt-in nothing is logged at all.
         self._logged_opt_in_context: dict = {}
+        # The last prices read for the generic Dutch contract, as
+        # (first slot, resolution, prices): a request whose reading fails
+        # uses the part of them that still lies ahead.
+        self._last_good_prices: tuple[datetime, timedelta, list] | None = None
         self.__log = get_class_method_logger(module_name="fm_client")
 
         self.event_bus = event_bus
@@ -296,6 +429,43 @@ class FMClient(AsyncIOEventEmitter):
         finally:
             await client.close()
 
+    async def __read_reaction_support(self):
+        """Read whether the server takes the reaction opt-in, from its
+        version, and log what the schedule trigger will carry. A version
+        that cannot be read counts as too old: the request without the
+        opt-in is one every server takes."""
+        try:
+            takes = await self.client.server_version_at_least(
+                REACTION_MIN_SERVER_VERSION
+            )
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            _set_server_takes_reaction(False)
+            self.__log(
+                f"Could not read the FlexMeasures version ({e!r}): the schedule "
+                "trigger carries no react, operation modes or inflexible sensors.",
+                level="WARNING",
+            )
+            return
+        _set_server_takes_reaction(takes)
+        version = self.client.server_version
+        off_file = _test_file(TEST_REACTION_OFF_FILES)
+        if not takes:
+            self.__log(
+                f"FlexMeasures {version} is older than {REACTION_MIN_SERVER_VERSION}: "
+                "the schedule trigger carries no react, operation modes or "
+                "inflexible sensors."
+            )
+        elif off_file is not None:
+            self.__log(
+                f"{off_file} present: the schedule trigger carries no react, "
+                "operation modes or inflexible sensors."
+            )
+        else:
+            self.__log(
+                f"FlexMeasures {version}: the schedule trigger carries react, the "
+                "charger's operation modes and the inflexible sensors."
+            )
+
     async def initialise_and_test_fm_client(self) -> str:
         """Initialise at startup"""
         self.__log("called")
@@ -360,12 +530,7 @@ class FMClient(AsyncIOEventEmitter):
             self.__log("access token is None", level="WARNING")
             return "Unknown error with FlexMeasures"
         self.__log("access token received, returning 'Successfully connected'.")
-        if reaction_opt_in_fields():
-            self.__log(
-                f"{_test_file(TEST_REACTION_OPT_IN_FILES)} present: the schedule "
-                "trigger carries react, the charger's operation modes and the "
-                "inflexible sensors."
-            )
+        await self.__read_reaction_support()
 
         # TODO: Anti-pattern — connection status is set here on success but callers are
         # responsible for setting it on failure. Ideally callers own the status update in
@@ -772,6 +937,7 @@ class FMClient(AsyncIOEventEmitter):
         uom: str,
         resolution: str | timedelta,
         source: int = None,
+        source_type: str = None,
     ) -> dict:
         """
         :param sensor_id: fm sensor id
@@ -779,6 +945,8 @@ class FMClient(AsyncIOEventEmitter):
         :param duration:
         :param uom: unit of measurement
         :param resolution:
+        :param source: only data from the source with this ID
+        :param source_type: only data from sources of this type, e.g. "market"
         :return: sensor data as dictionary, for example:
                 {
                     'values': [2.15, 3, 2],
@@ -805,6 +973,8 @@ class FMClient(AsyncIOEventEmitter):
         }
         if source is not None:
             kwargs["source"] = source
+        if source_type is not None:
+            kwargs["source-type"] = source_type
 
         try:
             res = await self.client.get_sensor_data(**kwargs)
@@ -925,6 +1095,73 @@ class FMClient(AsyncIOEventEmitter):
         self._clear_data_issue(sensor_id)
         return True
 
+    async def post_reaction_data(
+        self,
+        sensor_id: int,
+        uom: str,
+        start: str | None = None,
+        duration: str | None = None,
+        values: list[float] | None = None,
+        events: list[tuple[datetime, float]] | None = None,
+    ) -> str:
+        """Post the reaction log's data (recourse/reaction_log.py): either the
+        ``values`` of a run of intervals, from ``start`` over ``duration``,
+        or ``events`` with their own timestamps.
+
+        The JSON post spreads its values evenly over the duration, so events
+        go as a CSV file, already in the sensor's unit, with the time each
+        was measured as its belief time. These are diagnostics: unlike
+        post_sensor_data, a failure raises no warning for the user and does
+        not mark the connection as down.
+
+        Returns "ok", "refused" (a 4xx other than 401 or 429: the server will
+        not take these data) or "failed" (anything else; worth another
+        try)."""
+        if self.client is None:
+            return "failed"
+        try:
+            if events is not None:
+                with tempfile.NamedTemporaryFile(
+                    "w", suffix=".csv", delete=False, newline=""
+                ) as file:
+                    writer = csv.writer(file)
+                    writer.writerow(["event_start", "event_value"])
+                    for time, value in events:
+                        writer.writerow(
+                            [time.isoformat(timespec="milliseconds"), value]
+                        )
+                    path = file.name
+                try:
+                    await self.client.post_sensor_data(
+                        sensor_id=sensor_id,
+                        file_path=path,
+                        belief_time_measured_instantly=True,
+                        await_ingestion=False,
+                    )
+                finally:
+                    os.unlink(path)
+            else:
+                await self.client.post_sensor_data(
+                    sensor_id=sensor_id,
+                    values=values,
+                    start=start,
+                    duration=duration,
+                    unit=uom,
+                    await_ingestion=False,
+                )
+        except Exception as e:  # noqa: BLE001  # every failure is classified
+            status = _fm_http_status(e)
+            if status is not None and 200 <= status < 300:
+                return "ok"
+            self.__log(
+                f"Reaction data for sensor {sensor_id} not accepted: {e}",
+                level="DEBUG",
+            )
+            if status is not None and 400 <= status < 500 and status not in (401, 429):
+                return "refused"
+            return "failed"
+        return "ok"
+
     def _clear_data_issue(self, sensor_id: int):
         """Mark a sensor's data post as healthy again.
 
@@ -1032,7 +1269,11 @@ class FMClient(AsyncIOEventEmitter):
         the trigger and get_schedule, and on FlexMeasures 0.33+ a wait for the
         scheduling job of up to job_polling_timeout, plus the status lookup
         that may start just before that deadline. Then the retries, with a
-        one-second pause between attempts. With the client's defaults: 4202 s.
+        one-second pause between them, and without a pause once the same
+        attempt again without the reaction opt-in and once with the price
+        sensors instead of the price series. Before all of it, for the
+        generic Dutch contract, one request for the prices. With the
+        client's defaults: 7202 s.
 
         A request younger than this is still being worked on, so a second one
         would only duplicate it; the guard in get_new_schedule only treats a
@@ -1040,8 +1281,11 @@ class FMClient(AsyncIOEventEmitter):
         """
         one_request = self.client.request_retry_timeout
         one_attempt = 3 * one_request + self.client.job_polling_timeout + one_request
-        attempts = self.SCHEDULE_MAX_RETRIES + 1
-        return int(attempts * one_attempt + (attempts - 1))
+        # The first attempt, the retries, the one without the opt-in and the
+        # one with the price sensors.
+        attempts = 1 + self.SCHEDULE_MAX_RETRIES + 2
+        prices = one_request
+        return int(prices + attempts * one_attempt + self.SCHEDULE_MAX_RETRIES)
 
     async def __get_new_schedule_while_busy(
         self, targets: list, current_soc_kwh: float, back_to_max_soc: datetime, now
@@ -1375,8 +1619,16 @@ class FMClient(AsyncIOEventEmitter):
             max_production_power_ranges
         )
 
+        opt_in_fields = reaction_opt_in_fields()
+        if opt_in_fields and _reaction_refused_at is not None:
+            # The hour after a refusal has passed: this request tries again.
+            _set_reaction_refused_at(None)
+            self.__log(
+                "An hour since FlexMeasures refused the reaction opt-in: the "
+                "schedule trigger carries it again."
+            )
         flex_model = {
-            **reaction_opt_in_fields(),
+            **opt_in_fields,
             "power-capacity": f"{c.CHARGER_MAX_CHARGE_POWER} W",
             "soc-at-start": current_soc_kwh,
             "soc-unit": "kWh",
@@ -1404,11 +1656,19 @@ class FMClient(AsyncIOEventEmitter):
             self.__log(
                 "flex_context inflexible sensors: consumption "
                 f"{opt_in_context.get('inflexible-consumption', [])}, production "
-                f"{opt_in_context.get('inflexible-production', [])}."
+                f"{opt_in_context.get('inflexible-production', [])}; site capacity "
+                f"{opt_in_context.get('site-power-capacity')}."
             )
+        price_series = await self._nl_generic_prices(rounded_now)
+        flex_context.update(price_series)
         schedule = {}
         max_retries = self.SCHEDULE_MAX_RETRIES
-        for attempt in range(max_retries + 1):
+        attempt = 0
+        # Whether this request was refused with the opt-in and goes without it.
+        without_opt_in = False
+        # Whether it then went with the price sensors instead of the series.
+        without_series = False
+        while True:
             # Preferably the retry mechanism would be incorporated in the flexmeasures_client.
             # But this seems to make the system much more reliable so it is implemented here
             # until the fm client implements it.
@@ -1422,12 +1682,53 @@ class FMClient(AsyncIOEventEmitter):
                 )
                 break
             except Exception as e:
+                if opt_in_fields and _refused_by_the_server(e):
+                    # Not counted as an attempt: the request without the opt-in
+                    # gets every attempt that today's request had.
+                    self.__log(
+                        "FlexMeasures refused the schedule request with the reaction "
+                        f"opt-in ({e}). Asking again at once without react, operation "
+                        "modes or inflexible sensors.",
+                        level="WARNING",
+                    )
+                    without_opt_in = True
+                    # New dicts, so the refused request stays as it was sent.
+                    flex_model = {
+                        k: v for k, v in flex_model.items() if k not in opt_in_fields
+                    }
+                    flex_context = {
+                        k: v for k, v in flex_context.items() if k not in opt_in_context
+                    }
+                    opt_in_fields = {}
+                    continue
+                if price_series and not opt_in_fields and _refused_by_the_server(e):
+                    # A server older than 1.2.0 gets no opt-in, and there the
+                    # price series are the only new fields. Not remembered:
+                    # each request tries the series again, so a server that
+                    # is upgraded gets them without a restart. Not counted as
+                    # an attempt either, as with the opt-in.
+                    self.__log(
+                        "FlexMeasures refused the schedule request with the price "
+                        f"series ({e}). Asking again at once with the price "
+                        "sensors: markup, VAT and feed-in payment do not count in "
+                        "this schedule.",
+                        level="WARNING",
+                    )
+                    # A new dict, so the refused request stays as it was sent.
+                    flex_context = {
+                        **flex_context,
+                        **{k: c.FM_OPTIMISATION_CONTEXT[k] for k in price_series},
+                    }
+                    price_series = {}
+                    without_series = True
+                    continue
                 if attempt < max_retries:
                     self.__log(
                         f"trigger_and_get_schedule attempt {attempt + 1} failed, retrying. "
                         f"Client exception: {e}.",
                         level="WARNING",
                     )
+                    attempt += 1
                     await self.hass.sleep(1)
                 else:
                     self.__log(
@@ -1435,11 +1736,38 @@ class FMClient(AsyncIOEventEmitter):
                         f"Client exception: {e!r}.",
                         level="WARNING",
                     )
+                    if without_opt_in:
+                        self.__log(
+                            "The request failed without the reaction opt-in too, so "
+                            "the opt-in was not the cause: the next request carries "
+                            "it again."
+                        )
                     self.emit(
                         "no_new_schedule", "timeouts_on_schedule", error_state=True
                     )
                     await self.wait_for_complete()
                     return
+
+        if without_opt_in and without_series:
+            # Taken only without the price series as well: the opt-in may not
+            # have been the cause, so it stays on.
+            self.__log(
+                "The request was accepted only without the price series too, so "
+                "the reaction opt-in may not have been the cause: the next "
+                "request carries it again."
+            )
+        elif without_opt_in:
+            # Only now is the opt-in known to be the cause: the server refused
+            # the request with it and took the same request without it. Any
+            # other refusal, of the state of charge say, fails both ways and
+            # leaves the opt-in on.
+            _set_reaction_refused_at(get_local_now())
+            self.__log(
+                "The request without the reaction opt-in was accepted, so the "
+                "opt-in stays off for an hour; the first request after that "
+                "carries it again.",
+                level="WARNING",
+            )
 
         if schedule == {}:
             self.__log("schedule is empty")
@@ -1482,6 +1810,90 @@ class FMClient(AsyncIOEventEmitter):
         if rules is not None:
             self.__log(f"The schedule carries reaction rules: {rules!r}.")
         return rules
+
+    async def _nl_generic_prices(self, start: datetime) -> dict:
+        """The prices of the generic Dutch contract, as flex-context fields.
+
+        Read from the price sensor at every request, so FlexMeasures plans
+        with the prices it holds now, its forecasts included; see
+        nl_generic_price.py for how markup, VAT and the feed-in payment come
+        in. The price of taking from the grid always goes as a series. The
+        price of feeding in goes as a series while the schedule starts before
+        net metering ends, or when there is a feed-in payment; otherwise it is
+        the bare price, which the sensor already gives.
+
+        When the reading fails, the part of the last good reading that still
+        lies ahead is used. Without that: no fields, and the flex-context
+        keeps the sensors, without markup, VAT and feed-in payment. Empty for
+        every other contract and in emissions mode.
+        """
+        if c.ELECTRICITY_PROVIDER != "nl_generic" or c.OPTIMISATION_MODE != "price":
+            return {}
+        resolution = timedelta(minutes=c.PRICE_RESOLUTION_MINUTES)
+        first_slot = time_floor(start, resolution)
+        sensor_id = c.FM_PRICE_CONSUMPTION_SENSOR_ID
+        data = await self.get_sensor_data(
+            sensor_id=sensor_id,
+            start=first_slot.isoformat(),
+            # One slot more, as the first slot may start before the schedule.
+            duration=isodate.duration_isoformat(self.FM_SCHEDULE_DURATION + resolution),
+            uom=f"c{c.CURRENCY}/kWh",
+            resolution=isodate.duration_isoformat(resolution),
+        )
+        prices = (data or {}).get("values") or []
+        read_now = any(price is not None for price in prices)
+        if read_now:
+            self._last_good_prices = (first_slot, resolution, prices)
+        else:
+            prices = self.__prices_still_ahead(first_slot, resolution)
+        args = {
+            "start": first_slot,
+            "prices": prices,
+            "resolution": resolution,
+            "vat": c.ENERGY_PRICE_VAT,
+            "markup": c.ENERGY_PRICE_MARKUP_PER_KWH,
+        }
+        feed_in_payment = c.ENERGY_PRICE_FEED_IN_PAYMENT_PER_KWH
+        consumption = consumption_price_segments(**args)
+        if not consumption:
+            self.__log(
+                f"No prices from sensor {sensor_id}, nor from an earlier reading: "
+                "the request sends the sensor as the price of taking from the grid "
+                "and of feeding in, without markup, VAT and feed-in payment.",
+                level="WARNING",
+            )
+            return {}
+        fields = {"consumption-price": consumption}
+        feeding_in = "the sensor, bare"
+        # After net metering a feed-in payment of 0 leaves the bare price,
+        # which the sensor already gives; any other needs the series.
+        if first_slot < NET_METERING_END or feed_in_payment:
+            fields["production-price"] = production_price_segments(
+                **args, feed_in_payment=feed_in_payment
+            )
+            feeding_in = (
+                f"a series, from {NET_METERING_END:%Y-%m-%d} bare plus a feed-in "
+                f"payment of {feed_in_payment} ct/kWh"
+            )
+        source = f"sensor {sensor_id}" if read_now else "the last good reading"
+        self.__log(
+            f"Prices from {source}: {len(consumption)} slots, taking from the grid "
+            f"first {consumption[0]['value']}, last {consumption[-1]['value']}; "
+            f"feeding in as {feeding_in}; markup {c.ENERGY_PRICE_MARKUP_PER_KWH} "
+            f"ct/kWh and VAT {c.ENERGY_PRICE_VAT}%.",
+            level="INFO" if read_now else "WARNING",
+        )
+        return fields
+
+    def __prices_still_ahead(self, first_slot: datetime, resolution: timedelta) -> list:
+        """The prices of the last good reading from first_slot on; empty when
+        there is none, or when it is of another resolution."""
+        if self._last_good_prices is None:
+            return []
+        read_from, read_resolution, prices = self._last_good_prices
+        if read_resolution != resolution or first_slot < read_from:
+            return []
+        return prices[int((first_slot - read_from) / resolution) :]
 
     async def set_fm_connection_status(self, connected: bool, error_message: str = ""):
         """Helper to set fm connection status in HA entity"""

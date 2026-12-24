@@ -236,15 +236,23 @@ class FuseGuard:
         # One sensor write at a time: two in flight could reach HA in the
         # wrong order and leave it showing the older one (see _publish).
         self._publish_lock = asyncio.Lock()
+        # Here, not in initialize(): the guard is initialised after
+        # kick_off_settings, which starts the charger. The driver reports
+        # the charger's power only when it changes, the first time during
+        # its first poll; a listener registered later misses it and takes
+        # the charger for household load until the power changes by a watt.
+        self.event_bus.add_event_listener(
+            "charge_power_change", self._on_charge_power_change
+        )
 
     async def initialize(self):
         self._started_at = self._now()
         self.event_bus.add_event_listener("grid_power_sample", self._on_grid_sample)
         self.event_bus.add_event_listener(
-            "charge_power_change", self._on_charge_power_change
+            "grid_settings_changed", self._on_grid_settings_changed
         )
         self.event_bus.add_event_listener(
-            "grid_settings_changed", self._on_grid_settings_changed
+            "charger_phase_changed", self._on_charger_phase_changed
         )
         self._tick_handle = await set_recurring_timer(
             self.hass, self._tick_handle, self._tick, "now", STALE_CHECK_EVERY_S
@@ -410,8 +418,14 @@ class FuseGuard:
                 allowed = bound if direction == CHARGE else -bound
                 result = ClipResult(requested_w, allowed, None)
 
-        self._commanded_w = result.allowed_w
-        self._commanded_at = now
+        if self.is_active():
+            # An inactive guard has nothing to do with the command, which the
+            # driver may even refuse. Counted as the charger's power, it would
+            # hide the household load in the first samples once the guard is
+            # active. The main app sends nothing before its kick-off, which
+            # comes after the grid settings, so this is a safety net.
+            self._commanded_w = result.allowed_w
+            self._commanded_at = now
         if result.is_clipped:
             self._clip_count += 1
             where = f"on L{result.phase}" if result.phase else "without a meter sample"
@@ -470,13 +484,23 @@ class FuseGuard:
             )
         await self._publish()
 
+    async def _on_charger_phase_changed(self, *args, **kwargs):
+        """The charger's phase was saved, detected or chosen. The guard reads
+        it live, so only its sensor is behind: written now rather than at the
+        next tick, so the charger card stops warning straight away."""
+        self._log(
+            f"Charger phase changed to {self.charger_phases()}, fuse guard "
+            f"active: {self.is_active()}."
+        )
+        await self._publish()
+
     async def _tick(self, kwargs=None):
         now = self._now()
         if self._check_stale(now):
             await self._announce("meter stale")
         else:
             # Also writes what changed without an event of its own: a clip
-            # (see clip()) or the charger phase set after the grid settings.
+            # (see clip()).
             # An unchanged sensor is not written again.
             await self._publish()
         await self._maybe_notify_silence(now)

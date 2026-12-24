@@ -10,15 +10,26 @@ ones.
 
 The contract in short: the opt-in is `"react": true` on the device's
 flex-model item (nothing changes in the flex-context); the schedule then
-carries a `reaction` array with one entry per value, `{reference, react,
-band}`. `reference` is the uncontrolled power the plan is balanced against:
-the forecast, or the balance point where the device's modes keep the plan
-from balancing the connection exactly. The controller computes
-`deviation = (meter - device) - reference` and
-`setpoint = p - react * deviation`, held inside the band: beyond the band
-the outer bound, in a dead zone the edge on the side of the plan's mode,
-inside another range the value as is (a mode-change request, which the
-engine's policy decides on). Seita's notes write this as `clip(..., band)`.
+carries a `reaction` array with one entry per value. `reference` is the
+uncontrolled power the plan is balanced against: the forecast, or the
+balance point where the device's modes keep the plan from balancing the
+connection exactly. The controller computes
+`deviation = (meter - device) - reference`.
+
+Since FlexMeasures 1.2.0 every entry is `{reference, curve}`: the `curve`
+is a list of `[deviation, setpoint]` pairs with ascending deviations,
+linear between the points and flat beyond them, a deviation listed twice
+marking a jump between modes. The setpoint is the curve's value at the
+deviation; the band is what the curve reaches. The server still sends
+`react` and `band` for older clients; with a curve they are not read.
+
+An entry without a curve, from an older server, is `{reference, react,
+band}`, and the setpoint is `p - react * deviation`, held inside the band:
+beyond the band the outer bound, in a dead zone the edge on the side of the
+plan's mode, inside another range the value as is (a mode-change request,
+which the engine's policy decides on). Seita's notes write this as
+`clip(..., band)`. Most fixtures below are in this older form; they test
+that route.
 
 Sensor ids and timestamps are illustrative: 65 is the charger's power
 sensor, 67 its state of charge, 58 and 70 the prices, 4712 and 4713 the
@@ -36,6 +47,8 @@ to W.
 | `schedule_band_target.json` | Clouds where sun was planned, with a target this evening: `react` 1, and the lower bound of the band rises towards the deadline, so the charger imports deliberately rather than miss the target. The last slot's band is a single point, and a point band always comes with `react` 0: the planner's pairing, which the parser does not check, since a point band fixes the setpoint whatever the share. |
 | `schedule_reference_zero.json` | No forecast: `reference` 0.0 in every slot; `react` 1 only where the price is at or below zero or the connection binds. |
 | `schedule_band_collapsed.json` | Low state of charge and a target soon: the band leaves no room, and the planner then serves `react` 0 with `[[p, p]]`, as it does whenever a band collapses. |
+| `schedule_with_curve.json` | The rules of `schedule_with_reaction.json` as FlexMeasures 1.2.0 serves them: every rule carries a `curve`, and `react` and `band` derived from it for older clients. The parser reads the curve and not `react` and `band`, and reports how many rules carry one (`curve=yes`, `no`, or `mixed` for a schedule with curves on some rules only). The points are illustrative. |
+| `schedule_curve_only.json` | The same rules with the curve alone, as a server that no longer sends `react` and `band` would serve them. It parses to the same rules as `schedule_with_curve.json`. |
 
 Two slots export (`schedule_with_reaction.json` slot 4, `schedule_reference_zero.json`
 slot 3). They are parser tests; at asymmetric prices the planner does not

@@ -16,6 +16,7 @@ from .main_app import V2Gliberty
 from .data_monitor import DataMonitor
 from .grid_connection.fuse_guard import FuseGuard
 from .recourse.engine import ReactionEngine
+from .recourse.reaction_log import ReactionLogSender
 from .fm_data_sender import FMDataSender
 from .api_server import ApiServer
 from .data_repairer import DataRepairer
@@ -113,6 +114,7 @@ class V2GLibertyApp(Hass):
         start_module = datetime.now()
         reaction_engine = ReactionEngine(self, event_bus=event_bus)
         self._log_init_time("ReactionEngine", start_module)
+        reaction_log_sender = ReactionLogSender(self, event_bus=event_bus)
 
         start_module = datetime.now()
         fm_data_sender = FMDataSender(self)
@@ -176,6 +178,7 @@ class V2GLibertyApp(Hass):
         api_server.data_repairer = data_repairer
         fm_data_sender.data_store = data_store
         fm_data_sender.fm_client_app = fm_client
+        reaction_log_sender.fm_client_app = fm_client
         get_fm_data.data_store = data_store
         amber_price_data_manager.data_store = data_store
         octopus_price_data_manager.data_store = data_store
@@ -253,6 +256,7 @@ class V2GLibertyApp(Hass):
         # reports the charger's power only when it changes, the first time
         # during its first poll, and a listener registered later misses it.
         await reaction_engine.initialize()
+        await reaction_log_sender.initialize()
 
         start_module = datetime.now()
         await v2g_globals.kick_off_settings()
@@ -268,6 +272,7 @@ class V2GLibertyApp(Hass):
             use_vat_and_markup=v2g_globals.use_vat_and_markup,
             energy_price_vat=v2g_globals.energy_price_vat,
             markup_per_kwh=v2g_globals.energy_price_markup_per_kwh,
+            feed_in_payment_per_kwh=v2g_globals.energy_price_feed_in_payment_per_kwh,
         )
         self._log_init_time("get_fm_data.initialize()", start_module)
 

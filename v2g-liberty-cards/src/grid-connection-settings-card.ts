@@ -1,7 +1,6 @@
 import { html, css, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators';
 import { HomeAssistant, LovelaceCardConfig } from 'custom-card-helpers';
-import { HassEvent } from 'home-assistant-js-websocket';
 
 import { renderButton, renderLoadFailedCard, isFuseGuardActive } from './util/render';
 import { styles } from './card.styles';
@@ -20,6 +19,7 @@ import {
 } from './grid-connection-roles';
 import { partial } from './util/translate';
 import * as entityIds from './entity-ids';
+import { ResultSubscriptions } from './util/result-subscriptions';
 
 const tp = partial('settings.grid-connection');
 
@@ -36,7 +36,10 @@ export class GridConnectionSettingsCard extends LitElement {
   @state() private _loadFailed = false;
 
   private _hass!: HomeAssistant;
-  private _unsubscribe: (() => void) | null = null;
+  private _subscriptions = new ResultSubscriptions(
+    ['save_grid_connection_settings.result'],
+    () => this._loadSettings()
+  );
   private _rebootedAt: string | null = null;
 
   setConfig(_config: LovelaceCardConfig) {}
@@ -47,7 +50,7 @@ export class GridConnectionSettingsCard extends LitElement {
     if (!old) {
       this._rebootedAt = hass.states[entityIds.appRebootedAt]?.state ?? null;
       this._loadSettings();
-      this._subscribeToSaveEvents();
+      this._subscriptions.start(hass);
       return;
     }
     // The add-on stamps this at the end of every start-up. Reloading on a
@@ -74,19 +77,20 @@ export class GridConnectionSettingsCard extends LitElement {
     }
   }
 
-  private async _subscribeToSaveEvents() {
-    this._unsubscribe = await this._hass.connection.subscribeEvents<HassEvent>(
-      () => this._loadSettings(),
-      'save_grid_connection_settings.result'
-    );
+  // Home Assistant keeps the card when the user switches views and puts it
+  // back on return without setting hass anew: subscribe again, and reload
+  // what a dialog may have saved meanwhile.
+  connectedCallback() {
+    super.connectedCallback();
+    if (this._hass && !this._subscriptions.active) {
+      this._subscriptions.start(this._hass);
+      this._loadSettings();
+    }
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    if (this._unsubscribe) {
-      this._unsubscribe();
-      this._unsubscribe = null;
-    }
+    this._subscriptions.stop();
   }
 
   private async _loadSettings() {

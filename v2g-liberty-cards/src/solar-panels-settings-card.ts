@@ -2,13 +2,13 @@ import { mdiAlertCircle, mdiPencil, mdiSolarPower } from '@mdi/js';
 import { html, LitElement } from 'lit';
 import { customElement, state } from 'lit/decorators';
 import { HomeAssistant, LovelaceCardConfig } from 'custom-card-helpers';
-import { HassEvent } from 'home-assistant-js-websocket';
 
 import { renderButton, renderLoadFailedCard } from './util/render';
 import { styles } from './card.styles';
 import { callFunction, SETTINGS_LOAD_TIMEOUT_MS } from './util/appdaemon';
 import { showSolarPanelDialog } from './show-dialogs';
 import * as entityIds from './entity-ids';
+import { ResultSubscriptions } from './util/result-subscriptions';
 
 interface SolarPanel {
   id: string;
@@ -34,12 +34,17 @@ export class SolarPanelsSettingsCard extends LitElement {
 
   private _hass: HomeAssistant;
   private _rebootedAt: string | null = null;
-  private _unsubscribeSave: (() => void) | null = null;
-  private _unsubscribeDelete: (() => void) | null = null;
   // Inconsistency_reason depends on grid phases, so also refresh on grid
   // save events — otherwise the alert icon would only appear after a
   // manual page reload.
-  private _unsubscribeGridSave: (() => void) | null = null;
+  private _subscriptions = new ResultSubscriptions(
+    [
+      'save_solar_panel.result',
+      'delete_solar_panel.result',
+      'save_grid_connection_settings.result',
+    ],
+    () => this._loadPanels()
+  );
 
   setConfig(config: LovelaceCardConfig) {}
 
@@ -49,7 +54,7 @@ export class SolarPanelsSettingsCard extends LitElement {
     if (firstSet) {
       this._rebootedAt = hass.states[entityIds.appRebootedAt]?.state ?? null;
       this._loadPanels();
-      this._subscribeToUpdates();
+      this._subscriptions.start(hass);
       return;
     }
     // The add-on stamps this at the end of every start-up. Reloading on a
@@ -62,38 +67,20 @@ export class SolarPanelsSettingsCard extends LitElement {
     }
   }
 
-  private async _subscribeToUpdates() {
-    this._unsubscribeSave =
-      await this._hass.connection.subscribeEvents<HassEvent>(
-        () => this._loadPanels(),
-        'save_solar_panel.result'
-      );
-    this._unsubscribeDelete =
-      await this._hass.connection.subscribeEvents<HassEvent>(
-        () => this._loadPanels(),
-        'delete_solar_panel.result'
-      );
-    this._unsubscribeGridSave =
-      await this._hass.connection.subscribeEvents<HassEvent>(
-        () => this._loadPanels(),
-        'save_grid_connection_settings.result'
-      );
+  // Home Assistant keeps the card when the user switches views and puts it
+  // back on return without setting hass anew: subscribe again, and reload
+  // what a dialog may have saved meanwhile.
+  connectedCallback() {
+    super.connectedCallback();
+    if (this._hass && !this._subscriptions.active) {
+      this._subscriptions.start(this._hass);
+      this._loadPanels();
+    }
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    if (this._unsubscribeSave) {
-      this._unsubscribeSave();
-      this._unsubscribeSave = null;
-    }
-    if (this._unsubscribeDelete) {
-      this._unsubscribeDelete();
-      this._unsubscribeDelete = null;
-    }
-    if (this._unsubscribeGridSave) {
-      this._unsubscribeGridSave();
-      this._unsubscribeGridSave = null;
-    }
+    this._subscriptions.stop();
   }
 
   private async _loadPanels() {
