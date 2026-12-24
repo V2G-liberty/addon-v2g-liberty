@@ -974,7 +974,7 @@ class FMClient(AsyncIOEventEmitter):
         if source is not None:
             kwargs["source"] = source
         if source_type is not None:
-            kwargs["source_type"] = source_type
+            kwargs["source-type"] = source_type
 
         try:
             res = await self.client.get_sensor_data(**kwargs)

@@ -21,5 +21,5 @@ async def test_published_prices_are_asked_for_by_source_type():
     assert latest_dt == datetime(2026, 12, 23)
     request = fm_client_app.client.get_sensor_data.await_args.kwargs
     assert request["sensor_id"] == 14
-    assert request["source_type"] == "market"
+    assert request["source-type"] == "market"
     assert "source" not in request
