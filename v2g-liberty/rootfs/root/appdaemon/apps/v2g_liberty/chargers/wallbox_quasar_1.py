@@ -35,8 +35,8 @@ from .modbus_types import MBR, ModbusConfigEntity
 from .v2g_modbus_client import V2GmodbusClient
 
 
-# The Quasar takes at most 32 A. At 230 V that is about 7400 W, but the mains
-# voltage may be higher and the charger itself counts with 237.5 V (7600 W).
+# The Quasar takes at most 32 A. Set to that, one charger reports 7360 W (230 V)
+# and another 7600 W (237.5 V); the mains voltage may be higher still.
 # 32 A * 250 V leaves room for that.
 MAX_PLAUSIBLE_POWER_W = 8000
 
@@ -197,7 +197,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
 
     # AC Max Charging Power (by phase) (hardware) setting in charger (Read/Write)
     # (int16) unit W, min_value 1380. The documented maximum is 7400, but a Quasar
-    # set to 32 A reports 7600 W, i.e. 32 A at 237.5 V.
+    # set to 32 A reports 7360 or 7600 W, i.e. 32 A at 230 or 237.5 V.
     # Used when set_setpoint_type = power
     MAX_AVAILABLE_POWER_REGISTER: int = 514
     # The Quasar does not accept a setting lower than 6A => 6A*230V = 1380W
