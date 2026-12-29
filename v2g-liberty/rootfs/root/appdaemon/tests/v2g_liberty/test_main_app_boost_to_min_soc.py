@@ -69,7 +69,7 @@ def v2g(monkeypatch):
     app.unknown_car_ev_id = None
     app.timer_handle_set_next_action = None
     app.has_kicked_off = True
-    app.evse_client_app = AsyncMock()
+    app.evse_client_app = AsyncMock(is_released=False)
     app.evse_client_app.is_car_connected = AsyncMock(return_value=True)
     app.evse_client_app.try_get_new_soc_in_process = False
     app.electric_vehicle = MagicMock()
@@ -313,7 +313,7 @@ async def test_zero_first_makes_the_quasar_write_the_boost_again(monkeypatch):
     quasar._clock = lambda: 1000.0
     quasar.is_car_connected = AsyncMock(return_value=True)
     quasar._recovery_probe = MagicMock(is_armed=False)
-    quasar._set_charger_control = AsyncMock()
+    quasar._take_control = AsyncMock()
     quasar._get_and_process_registers = AsyncMock()
     quasar._MCE_CHARGER_STATE.current_value = 4  # paused
     quasar.requested_charge_power = BOOST_W

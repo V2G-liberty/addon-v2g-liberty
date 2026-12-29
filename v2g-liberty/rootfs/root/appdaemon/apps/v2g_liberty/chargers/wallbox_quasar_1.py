@@ -337,6 +337,8 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             self._MCE_ERROR_4,
         ]
         self.poll_timer_handle = None
+        # A write of who has control got no answer, see _settle_control().
+        self._is_control_unsure = False
         # Set by shutdown(): stops a poll that was already in flight from
         # re-arming timers on a driver that is no longer the active one.
         self._is_shut_down = False
@@ -344,6 +346,9 @@ class WallboxQuasar1Client(BidirectionalEVSE):
     ######################################################################
     #                     PUBLIC FUNCTIONAL METHODS                      #
     ######################################################################
+
+    # The Quasar can be handed over to the Wallbox app, see give_control().
+    CAN_GIVE_CONTROL: bool = True
 
     # Firmware version register; non-zero on a Quasar, used as its signature.
     FIRMWARE_VERSION_REGISTER: int = 1
@@ -393,6 +398,8 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         min/max charge power.
         Activating the polling is done in set_active.
         """
+        # Also at every start: clears what an earlier run left in the UI.
+        self._publish_control()
 
         # Remove old client if needed.
         self._mb_client.terminate()
@@ -456,10 +463,10 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         # word: checked again after each await that precedes a write, and the
         # 'start' and the setpoint check it themselves just before they go
         # out. Otherwise they would land behind its stop, and the charger
-        # would be left under "user" control with a 'start' and a setpoint.
+        # would charge in Stop.
         if not self._am_i_active:
             return
-        await self._set_charger_control("take")
+        await self._take_control()
         if not self._am_i_active:
             return
         if charge_power == 0:
@@ -483,9 +490,16 @@ class WallboxQuasar1Client(BidirectionalEVSE):
     async def set_inactive(self):
         """To be called when charge_mode in UI is (switched to) Stop
         Do not cancel polling, the information is still relevant.
+
+        The app keeps control, or takes it: under "user" control the charger
+        starts by itself, at full power, when a car is plugged in. Does nothing
+        while the charger is released, see give_control().
         """
         if not self._mb_client.is_initialised:
             self._log("Client not initialised, aborting", level="WARNING")
+            return
+        if self._is_released:
+            self._log("The charger is released, leaving it alone.")
             return
         self._log("made inactive")
         # Lowered before the awaits: a command still on its way is refused
@@ -498,16 +512,96 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         # writes its setpoint, also when a set_active takes over before the
         # 0 W below goes out.
         self.requested_charge_power = None
+        # For the rare case that a forced SoC reading was cut short.
+        self.try_get_new_soc_in_process = False
+        await self._take_control()
+        if self._am_i_active:
+            return
         await self._set_charger_action("stop", reason="set_inactive")
         if self._am_i_active:
             return
         await self._set_charge_power(charge_power=0, source="set_inactive")
+
+    async def give_control(self) -> str | None:
+        """Hand the charger over to the user (the Wallbox app): stop, 0 W, and
+        control to "user". The charger then starts by itself when a car is
+        plugged in. From here on the app only reads, until take_control() or
+        set_active(). Not stored: a new driver starts in control.
+
+        Returns None when done, otherwise a text on why not. After a failure
+        the driver is inactive and the caller should call set_inactive(), as
+        it is not known what reached the charger.
+        """
+        if self._is_released:
+            return None
+        failed = "The charger does not respond."
+        if not self._mb_client.is_initialised:
+            return failed
+        self._log("giving control to the user")
+        self._am_i_active = False
+        self.requested_charge_power = None
+        self._last_charger_action = "stop"
+        # A charger in error may refuse these two; that must not keep the user
+        # from getting control. Only no answer at all ends it here.
+        for address, value in (
+            (self.SET_ACTION_REGISTER, self.ACTIONS["stop_charging"]),
+            (self.CHARGER_SET_CHARGE_POWER_REGISTER, 0),
+        ):
+            res = await self._modbus_write(address, value, source="give_control")
+            if res is None:
+                return failed
+            if res.isError():
+                self._log(f"Charger refused {value} at {address}.", level="WARNING")
+            if self._am_i_active:
+                return "The charge mode was changed meanwhile."
+        # Raised before the write: a command still on its way must not land
+        # behind it. The charger itself then sets autostart to enabled, the
+        # setpoint to ampere and the idle timeout to 0.
+        self._is_released = True
+        res = await self._modbus_write(
+            self.SET_CHARGER_CONTROL_REGISTER,
+            self.CONTROL_TYPES["user"],
+            source="give_control",
+            is_hand_over=True,
+        )
+        if not self._is_released:
+            # A set_active landed meanwhile and took control back.
+            return "The charge mode was changed meanwhile."
+        self._is_control_unsure = res is None or res.isError()
+        if self._is_control_unsure:
+            self._is_released = False
+            return failed
+        self._publish_control()
+        return None
+
+    async def take_control(self) -> str | None:
+        """Take a released charger back; ends inactive (charge mode Stop).
+        Returns None when done, otherwise a text on why not: the charger then
+        stays released."""
+        if not self._is_released:
+            return None
+        self._log("taking control back")
+        self._is_released = False
+        res = await self._modbus_write(
+            self.SET_CHARGER_CONTROL_REGISTER,
+            self.CONTROL_TYPES["remote"],
+            source="take_control",
+        )
         if self._am_i_active:
-            return
-        await self._set_charger_control("give")
+            # A set_active landed meanwhile; it has the last word.
+            self._publish_control()
+            return None
+        if res is None or res.isError():
+            self._is_released = True
+            self._is_control_unsure = True
+            return "The charger does not respond."
+        self._publish_control()
+        await self.set_inactive()
+        return None
 
     async def set_active(self):
-        """To be called when charge_mode in UI is (switched to) Automatic or Boost"""
+        """To be called when charge_mode in UI is (switched to) Automatic or Boost.
+        Ends a release, see give_control()."""
         if not self._mb_client.is_initialised:
             self._log("Client not initialised, aborting", level="WARNING")
             return
@@ -516,11 +610,14 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         # followed by a write: a set_inactive that lands meanwhile takes
         # over, and the rest of this must not land behind its stop.
         self._am_i_active = True
+        if self._is_released:
+            self._is_released = False
+            self._publish_control()
         # A manual switch back to Automatic is a recovery too.
         await self._recovery_probe.cancel()
         if not self._am_i_active:
             return
-        await self._set_charger_control("take")
+        await self._take_control()
         if not self._am_i_active:
             return
         await self._get_car_soc(do_not_use_cache=True)
@@ -537,6 +634,9 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         """
         self._log("shutting down")
         self._is_shut_down = True
+        if self._is_released:
+            self._is_released = False
+            self._publish_control()
         await cancel_timer_silent(self.hass, self.timer_id_check_modus_exception_state)
         self.timer_id_check_modus_exception_state = None
         await cancel_timer_silent(self.hass, self.timer_id_check_error_state)
@@ -611,74 +711,70 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         except:  # noqa: E722
             return "unknown"
 
-    async def _set_charger_control(self, take_or_give_control: str):
-        """Set charger control: take control from the user or give control back to the user
-        (the EVSE app).
+    async def _take_control(self):
+        """Take control of the charger from the user (the Wallbox app).
 
-        This is a private function. The V2G Liberty module should use the function set_active() and
-        set_inactive().
-
-        With taking control:
-        + the user cannot use the app, it becomes exclusive for the modbus connection.
-        + the charger automatic charge upon connection is disabled.
-
-        With giving user control:
-        + the user can use the app for controlling the charger and
-        + the charger will start charging automatically upon connection.
-
-        Args:
-            take_or_give_control (str): "take" remote control or "give" user control
-
-        Raises:
-            ValueError: if other than "take" or "give" is sent
-
+        With V2G Liberty in control:
+        + the user cannot use the Wallbox app, Modbus has exclusive control.
+        + the charger does not start by itself when a car is plugged in.
+        The charger remembers this, also without the app and after a power cut.
+        The way back to the user is give_control().
         """
-        if not self._am_i_active:
-            self._log("Called while inactive, not blocking.", level="DEBUG")
+        res = await self._modbus_write(
+            address=self.SET_CHARGER_CONTROL_REGISTER,
+            value=self.CONTROL_TYPES["remote"],
+            source="_take_control",
+        )
+        if not self._is_released:
+            self._is_control_unsure = res is None or res.isError()
+        await self._modbus_write(
+            address=self.CHARGER_AUTOSTART_ON_CONNECT_REGISTER,
+            value=self.AUTOSTART_ON_CONNECT_SETTING["disable"],
+            source="_take_control: autostart",
+        )
+        await self._modbus_write(
+            address=self.SET_SETPOINT_TYPE_REGISTER,
+            value=self.SETPOINT_TYPES["power"],
+            source="_take_control: power",
+        )
+        await self._modbus_write(
+            address=self.CHARGER_MODBUS_IDLE_TIMEOUT_REGISTER,
+            value=self.CMIT,
+            source="_take_control: Modbus idle timeout",
+        )
 
-        if take_or_give_control == "take":
-            await self._modbus_write(
-                address=self.SET_CHARGER_CONTROL_REGISTER,
-                value=self.CONTROL_TYPES["remote"],
-                source="_set_charger_control, take_control",
-            )
-            await self._modbus_write(
-                address=self.CHARGER_AUTOSTART_ON_CONNECT_REGISTER,
-                value=self.AUTOSTART_ON_CONNECT_SETTING["disable"],
-                source="_set_charger_control, set_auto_connect",
-            )
-            await self._modbus_write(
-                address=self.SET_SETPOINT_TYPE_REGISTER,
-                value=self.SETPOINT_TYPES["power"],
-                source="_set_charger_control: power",
-            )
-            await self._modbus_write(
-                address=self.CHARGER_MODBUS_IDLE_TIMEOUT_REGISTER,
-                value=self.CMIT,
-                source="_set_charger_control: Modbus idle timeout",
-            )
-
-        elif take_or_give_control == "give":
-            # Setting control to user automatically sets:
-            # + autostart to enable
-            # + set_point to Ampere
-            # + idle timeout to 0 (disabled)
-            await self._set_charge_power(
-                charge_power=0, source="_set_charger_control, give_control"
-            )
-            await self._modbus_write(
-                address=self.SET_CHARGER_CONTROL_REGISTER,
-                value=self.CONTROL_TYPES["user"],
-                source="_set_charger_control, give_control",
-            )
-            # For the rare case that forced get soc is in action when the car gets disconnected.
-            self.try_get_new_soc_in_process = False
-
+    async def _settle_control(self):
+        """Write again who has control, after a write that got no answer: the
+        charger may have carried it out all the same. Without this the app and
+        the charger can disagree, e.g. "released" beside a charger that refuses
+        the Wallbox app. Called from the polls, once the charger answers."""
+        if not self._is_control_unsure or self.modbus_exception_counter != 0:
+            return
+        self._log(f"Settling who has control, {self._is_released=}.")
+        if self._am_i_active:
+            await self._take_control()
+        elif not self._is_released:
+            await self.set_inactive()
         else:
-            raise ValueError(
-                f"Unknown option for take_or_give_control: {take_or_give_control}"
+            # Lowered before the await: a take_control that fails meanwhile
+            # raises it again.
+            self._is_control_unsure = False
+            res = await self._modbus_write(
+                self.SET_CHARGER_CONTROL_REGISTER,
+                self.CONTROL_TYPES["user"],
+                source="_settle_control",
+                is_hand_over=True,
             )
-        return
+            if self._is_released and (res is None or res.isError()):
+                self._is_control_unsure = True
+
+    def _publish_control(self):
+        """Tell the app whether the charger is released, and forget a setpoint
+        that failed under the previous control: it must not be retried."""
+        self._failed_setpoint = None
+        self.event_bus.emit_event(
+            "charger_control_change", is_released=self._is_released
+        )
 
     ######################################################################
     #                    PRIVATE CALLBACK FUNCTIONS                      #
@@ -832,6 +928,10 @@ class WallboxQuasar1Client(BidirectionalEVSE):
 
         ecs = self._MCE_CAR_SOC
         soc_value = ecs.current_value
+        if self._is_released:
+            # Reading it now could mean charging briefly. Polling picks it up
+            # once the charger charges by itself or from the Wallbox app.
+            return "unavailable" if soc_value is None else soc_value
         should_be_renewed = False
         if soc_value is None:
             # This can occur if it is queried for the first time and no polling has taken place
@@ -880,7 +980,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
                 # elsewhere and to stop other processes.
                 self.try_get_new_soc_in_process = True
                 await self._cancel_polling(reason="try get new soc")
-                await self._set_charger_control("take")
+                await self._take_control()
                 await self._set_charge_power(
                     charge_power=1, skip_min_soc_check=True, source="get_car_soc"
                 )
@@ -1091,6 +1191,10 @@ class WallboxQuasar1Client(BidirectionalEVSE):
               The failed setpoint this call writes again, see the base class.
         """
         self._log(f"called from {source}, power {charge_power}.", level="DEBUG")
+        if self._is_released:
+            # Not left to _modbus_write: that would count as a failed setpoint.
+            self._log("The charger is released, not setting a power.", level="DEBUG")
+            return
         if not self._am_i_active:
             self._log("Called while inactive, not blocking.", level="DEBUG")
 
@@ -1240,6 +1344,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         # modbus addresses in between them do not exist in the EVSE.
         await self._get_and_process_registers([self._MCE_CHARGER_STATE])
         await self._get_and_process_registers([self._MCE_CHARGER_LOCKED])
+        await self._settle_control()
         self.event_bus.emit_event("evse_polled", stop=False)
 
     async def _base_polling(self, kwargs):
@@ -1260,6 +1365,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         await self._get_and_process_registers(self.CHARGER_POLLING_ENTITIES)
         await self._get_and_process_registers([self._MCE_CHARGER_LOCKED])
         await self._time_settling_on_poll()
+        await self._settle_control()
         await self._retry_failed_setpoint()
         self.event_bus.emit_event("evse_polled", stop=False)
 
@@ -1350,6 +1456,10 @@ class WallboxQuasar1Client(BidirectionalEVSE):
                         break
 
                 self._log("timed out, no relevant value was retrieved.")
+                if self._is_released:
+                    # Released during a forced SoC reading: the charger no
+                    # longer charges for it, which is not a fault.
+                    return None
                 # This does not always trigger a connection exception, but we can assume the
                 # connection is down. This normally would result in ModbusExceptions earlier
                 # and these would normally trigger _handle_un_recoverable_error already.
@@ -1366,7 +1476,9 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         await asyncio.sleep(self.WAIT_AFTER_MODBUS_READ_IN_MS / 1000)
         return result
 
-    async def _modbus_write(self, address: int, value: int, source: str) -> bool:
+    async def _modbus_write(
+        self, address: int, value: int, source: str, is_hand_over: bool = False
+    ) -> bool:
         """Generic modbus write function.
            Writing to the modbus server should exclusively be done through this function
 
@@ -1374,9 +1486,12 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             address (int): the register / address to write to
             value (int): the value to write
             source (str): only for debugging
+            is_hand_over (bool): the write that gives control to the user; the
+                only one that goes out while the charger is released, and only
+                then
 
         Returns:
-            bool: True if write was successful
+            The raw response, None if the write did not go out
         """
 
         if not self._am_i_active:
@@ -1396,6 +1511,14 @@ class WallboxQuasar1Client(BidirectionalEVSE):
                 await self._mb_client.connect()
             except ModbusException as me:
                 self._log(f"Could not connect, exception: {me}.", level="WARNING")
+
+        # Checked last, after every await: released means read only.
+        if self._is_released != is_hand_over:
+            self._log(
+                f"{self._is_released=}, not writing {value} to {address} ({source}).",
+                level="DEBUG",
+            )
+            return None
 
         result = None
         try:
@@ -1738,6 +1861,10 @@ class WallboxQuasar1Client(BidirectionalEVSE):
                 self._MCE_CHARGER_STATE.current_value,
                 force_emit=True,
             )
+        if not self._am_i_active:
+            # A Stop during the outage did not reach the charger: without this
+            # it could still be under "user" control, and start by itself.
+            await self.set_inactive()
         # Polling resumes whatever the charge mode is; the main app's mode
         # change (if it restores Automatic) brings set_active() after this.
         await self._set_poll_strategy()

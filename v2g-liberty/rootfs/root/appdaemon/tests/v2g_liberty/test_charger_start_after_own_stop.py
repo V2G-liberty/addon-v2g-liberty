@@ -173,7 +173,7 @@ async def test_quasar_a_boost_right_after_the_soc_reading_is_started():
     quasar.is_car_connected = AsyncMock(return_value=True)
     for name in (
         "_cancel_polling",
-        "_set_charger_control",
+        "_take_control",
         "_set_charge_power",
         "_update_evse_entity",
         "_set_poll_strategy",

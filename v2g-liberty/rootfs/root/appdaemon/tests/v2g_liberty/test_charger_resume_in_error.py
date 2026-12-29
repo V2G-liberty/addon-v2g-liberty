@@ -39,7 +39,7 @@ def charger(request):
     evse._mb_client.is_initialised = True
     evse._recovery_probe = MagicMock()
     evse._recovery_probe.cancel = AsyncMock()
-    evse._set_charger_control = AsyncMock()
+    evse._take_control = AsyncMock()
     evse._get_car_soc = AsyncMock()
     evse._get_and_process_registers = AsyncMock()
     evse._set_poll_strategy = AsyncMock()

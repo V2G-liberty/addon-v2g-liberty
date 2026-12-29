@@ -2206,6 +2206,18 @@ class V2GLibertyGlobals:
             )
             return
 
+        if self.evse_client_app.is_released:
+            # The detection commands the charger, so it would take control.
+            self.hass.fire_event(
+                "detect_charger_phase.result",
+                success=False,
+                error=(
+                    "The charger is controlled by the Wallbox app. "
+                    "Take over first, then try again."
+                ),
+            )
+            return
+
         detector = ChargerPhaseDetector(
             hass=self.hass,
             evse_client=self.evse_client_app,

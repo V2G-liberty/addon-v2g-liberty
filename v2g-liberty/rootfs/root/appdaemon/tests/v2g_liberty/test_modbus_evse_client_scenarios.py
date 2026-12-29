@@ -1076,7 +1076,7 @@ async def test_manual_recovery_cancels_the_probe(driver):
     await e._handle_un_recoverable_error(reason="test", source="test")
     assert e._recovery_probe.is_armed
 
-    e._set_charger_control = AsyncMock()
+    e._take_control = AsyncMock()
     await e.set_active()
 
     assert not e._recovery_probe.is_armed

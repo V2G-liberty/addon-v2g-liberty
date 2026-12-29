@@ -62,6 +62,14 @@ class EventBus(AsyncIOEventEmitter):
             - `old_charger_state` (int): The old (previous) state of the charger, can 'unavailable'.
             - `new_charger_state_str` (str): text version to show in directly, can be 'unavailable'.
 
+    - `charger_control_change`:
+        - **Description**: Whether the user has given control of the charger to its own
+          app ("released"). V2G Liberty then only reads from the charger. Emitted on
+          every change, and when the charger is initialised.
+        - **Emitted by** the charger driver (wallbox_quasar_1; never evtec_bidipro)
+        - **Arguments**:
+            - `is_released` (bool): True while the charger's own app has control.
+
     - `discharge_refused`:
         - **Description**: The charger accepted the connection and the car is plugged in,
           but it refuses to discharge right now. Emitted on every refusal and again with
