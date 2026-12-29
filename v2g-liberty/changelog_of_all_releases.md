@@ -3,6 +3,12 @@
 A separate [changelog for only the current release](CHANGELOG.md) is available to keep things readable.
 That file also contains possible changes that the next release might include.
 
+## 0.9.3 (unreleased)
+
+### Fixed
+
+- 🪲 BUG: A Wallbox Quasar set to 32 A was refused at every start
+
 ## 0.9.2 (unreleased)
 
 ### Added

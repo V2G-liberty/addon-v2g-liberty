@@ -28,6 +28,12 @@
 
 # What's changed?
 
+## 0.9.3 (unreleased)
+
+### Fixed
+
+- 🪲 BUG: A Wallbox Quasar set to 32 A was refused at every start
+
 ## 0.9.2 (unreleased)
 
 ### Added
