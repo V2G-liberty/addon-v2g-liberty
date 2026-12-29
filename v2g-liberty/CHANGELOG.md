@@ -33,6 +33,7 @@
 ### Fixed
 
 - 🪲 BUG: A Wallbox Quasar that reports 7600 W (set to 32 A) was refused at every start (#615)
+- 🪲 BUG: Settings: Stop gave an error; it is now in a menu with Reset, Restart is gone (#619)
 
 ## 0.9.2 (unreleased)
 

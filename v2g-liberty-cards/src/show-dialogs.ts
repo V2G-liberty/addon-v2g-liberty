@@ -20,6 +20,8 @@ import {
 } from './edit-solar-panel-dialog';
 import { tagName as showSettingsErrorAlertDialogTag } from './settings-error-alert-dialog';
 import { tagName as resetDatabaseDialogTag } from './reset-database-dialog';
+import { tagName as factoryResetDialogTag } from './factory-reset-dialog';
+import { tagName as stopAppDialogTag } from './stop-app-dialog';
 
 
 import { t, partial } from './util/translate';
@@ -31,6 +33,24 @@ const tp = partial('settings.dialogs');
 export const showResetDatabaseDialog = (element: HTMLElement): void => {
   fireEvent(element, 'show-dialog', {
     dialogTag: resetDatabaseDialogTag,
+    dialogImport: () => Promise.resolve(),
+    dialogParams: {},
+  });
+};
+
+// --- Settings page menu ---
+
+export const showStopAppDialog = (element: HTMLElement): void => {
+  fireEvent(element, 'show-dialog', {
+    dialogTag: stopAppDialogTag,
+    dialogImport: () => Promise.resolve(),
+    dialogParams: {},
+  });
+};
+
+export const showFactoryResetDialog = (element: HTMLElement): void => {
+  fireEvent(element, 'show-dialog', {
+    dialogTag: factoryResetDialogTag,
     dialogImport: () => Promise.resolve(),
     dialogParams: {},
   });

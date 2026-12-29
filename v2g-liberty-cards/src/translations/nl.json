@@ -1,4 +1,5 @@
 {
+  "menu": "Menu",
   "settings": {
     "grid-connection": {
       "title": "Netaansluiting",
@@ -165,6 +166,24 @@
       "validation_error": "Probleem met de invoer (niet gespecificeerd)",
       "retry": "Opnieuw",
       "load-failed": "Kon V2G Liberty niet bereiken, dus deze instellingen zijn niet geladen. Er is niets gewijzigd."
+    },
+    "header": {
+      "title": "Instellingen",
+      "stop": "V2G Liberty stoppen",
+      "factory-reset": "Terug naar fabrieksinstellingen"
+    },
+    "stop-dialog": {
+      "header": "V2G Liberty stoppen",
+      "how": "V2G Liberty stop je in Home Assistant: ga naar\n**Instellingen → Apps → V2G Liberty** en kies **Stoppen**.",
+      "quasar-title": "Ga je V2G Liberty verwijderen?",
+      "quasar": "Kies eerst \"Geef de Wallbox-app controle\" op de kaart Lader. Anders start de lader niet automatisch en kun je hem niet met de Wallbox-app bedienen."
+    },
+    "factory-reset-dialog": {
+      "header": "Terug naar fabrieksinstellingen",
+      "warning": "Dit wist alle instellingen van V2G Liberty. Je kunt dit niet ongedaan maken.",
+      "restart": "Daarna start Home Assistant opnieuw op. Dat kan een paar minuten duren.",
+      "confirm": "Resetten",
+      "error": "V2G Liberty reageert niet, dus er is niets gewist. Controleer of V2G Liberty draait en probeer het opnieuw."
     },
     "car": {
       "header": "Auto",

@@ -549,9 +549,8 @@ class V2GLibertyGlobals:
         self.hass.listen_event(self.__delete_solar_panel, "delete_solar_panel")
 
         self.hass.listen_event(
-            self.__reset_to_factory_defaults, "RESET_TO_FACTORY_DEFAULTS"
+            self.__reset_to_factory_defaults, "reset_to_factory_defaults"
         )
-        self.hass.listen_event(self.restart_v2g_liberty, "RESTART_HA")
         self.hass.listen_event(self.__reset_database, "reset_database")
 
         # Self-heal grid FM provisioning when FlexMeasures becomes reachable
@@ -2353,7 +2352,10 @@ class V2GLibertyGlobals:
         """Reset to factory defaults by emptying the settings file"""
         self.__log("called")
         self.v2g_settings.reset()
-        await self.restart_v2g_liberty()
+        # Before the restart: the dialog waits for this, and without it reports
+        # that nothing was reset.
+        self.hass.fire_event("reset_to_factory_defaults.result")
+        await self.__restart_home_assistant()
 
     async def __reset_database(self, event=None, data=None, kwargs=None):
         """Reset database and/or re-import. Called from data page menu.
@@ -2384,7 +2386,7 @@ class V2GLibertyGlobals:
         self.hass.fire_event("reset_database.result", success=True)
         self.__log(f"Reset ({mode}) complete, historical import started")
 
-    async def restart_v2g_liberty(self, event=None, data=None, kwargs=None):
+    async def __restart_home_assistant(self):
         self.__log("called")
         await self.hass.call_service("homeassistant/restart")
         # This also results in the V2G Liberty python modules to be reloaded (not a restart of appdaemon).

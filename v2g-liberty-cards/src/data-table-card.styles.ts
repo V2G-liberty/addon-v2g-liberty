@@ -32,60 +32,8 @@ export const dataTableStyles = css`
 
     /* ─- Page header ──────────────────────────────── */
 
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin: 12px 0 24px 0;
-    }
-
-    .page-title {
-      margin: 0 0 0 24px;
-      font-size: var(--ha-card-header-font-size, 1.5rem);
-      font-weight: 500;
-      line-height: 1.2;
-      color: var(--ha-card-header-color, var(--primary-text-color));
-    }
-
     .page-title .date-range {
       color: var(--di-teal-100);
-    }
-
-    /* ─- Overflow menu ─────────────────────────────── */
-
-    .overflow-menu {
-      position: relative;
-      margin-right: 8px;
-    }
-
-    .overflow-dropdown {
-      position: absolute;
-      right: 0;
-      top: 100%;
-      z-index: 100;
-      min-width: 180px;
-      background: var(--card-background-color, #fff);
-      border-radius: 8px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-      list-style: none;
-      margin: 0;
-      padding: 4px 0;
-    }
-
-    .overflow-item {
-      display: block;
-      width: 100%;
-      padding: 8px 16px;
-      border: none;
-      background: none;
-      text-align: left;
-      cursor: pointer;
-      font-size: 14px;
-      font-family: inherit;
-      color: var(--primary-text-color);
-    }
-    .overflow-item:hover {
-      background: var(--secondary-background-color);
     }
 
     /* ─- Page layout ──────────────────────────────── */

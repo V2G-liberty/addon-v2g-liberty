@@ -1,6 +1,8 @@
 import { html, LitElement, nothing, TemplateResult } from 'lit';
 import { customElement, state } from 'lit/decorators';
 import { dataTableStyles } from './data-table-card.styles';
+import './overflow-menu';
+import { pageHeaderStyles } from './page-header.styles';
 import { HomeAssistant, LovelaceCardConfig } from 'custom-card-helpers';
 
 import { callFunction } from './util/appdaemon';
@@ -41,7 +43,6 @@ export class DataTableCard extends LitElement {
   @state() private _granMenuOpen = false;
   @state() private _firstAvailable: string | null = null;
   @state() private _openTip: string | null = null;
-  @state() private _overflowMenuOpen = false;
 
   private _resizeObserver?: ResizeObserver;
   private _docClickHandler?: (e: MouseEvent) => void;
@@ -104,10 +105,6 @@ export class DataTableCard extends LitElement {
       if (this._granMenuOpen) {
         const menu = this.shadowRoot?.querySelector('.gran-menu');
         if (menu && !path.includes(menu)) this._granMenuOpen = false;
-      }
-      if (this._overflowMenuOpen) {
-        const overflow = this.shadowRoot?.querySelector('.overflow-menu');
-        if (overflow && !path.includes(overflow)) this._overflowMenuOpen = false;
       }
     };
     document.addEventListener('click', this._docClickHandler);
@@ -676,15 +673,6 @@ export class DataTableCard extends LitElement {
     `;
   }
 
-  private _toggleOverflowMenu() {
-    this._overflowMenuOpen = !this._overflowMenuOpen;
-  }
-
-  private _onResetDatabase() {
-    this._overflowMenuOpen = false;
-    showResetDatabaseDialog(this);
-  }
-
   private _renderEstimatedNote(hasRepaired: boolean): TemplateResult | typeof nothing {
     if (!hasRepaired) return nothing;
     return html`
@@ -1243,21 +1231,14 @@ export class DataTableCard extends LitElement {
     return html`
       <div class="page-header">
         <h1 class="page-title">${this._getPageTitle()}</h1>
-        <div class="overflow-menu">
-          <ha-icon-button
-            .path=${'M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z'}
-            @click=${this._toggleOverflowMenu}
-          ></ha-icon-button>
-          ${this._overflowMenuOpen ? html`
-            <ul class="overflow-dropdown">
-              <li>
-                <button class="overflow-item" @click=${this._onResetDatabase}>
-                  ${tp('overflow-reset-database')}
-                </button>
-              </li>
-            </ul>
-          ` : nothing}
-        </div>
+        <v2g-liberty-overflow-menu
+          .items=${[
+            {
+              label: tp('overflow-reset-database'),
+              action: () => showResetDatabaseDialog(this),
+            },
+          ]}
+        ></v2g-liberty-overflow-menu>
       </div>
       <div class="page-layout">
         ${this._renderTotals()}
@@ -1353,7 +1334,7 @@ export class DataTableCard extends LitElement {
     `;
   }
 
-  static styles = dataTableStyles;
+  static styles = [pageHeaderStyles, dataTableStyles];
 }
 
 declare global {
