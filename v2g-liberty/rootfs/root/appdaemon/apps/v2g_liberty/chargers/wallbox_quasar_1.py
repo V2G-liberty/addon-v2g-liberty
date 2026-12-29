@@ -197,7 +197,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
 
     # AC Max Charging Power (by phase) (hardware) setting in charger (Read/Write)
     # (int16) unit W, min_value 1380. The documented maximum is 7400, but a Quasar
-    # set to 32 A reports 7600 (237.5 V per ampere).
+    # set to 32 A reports 7600 W, i.e. 32 A at 237.5 V.
     # Used when set_setpoint_type = power
     MAX_AVAILABLE_POWER_REGISTER: int = 514
     # The Quasar does not accept a setting lower than 6A => 6A*230V = 1380W

@@ -7,7 +7,7 @@ That file also contains possible changes that the next release might include.
 
 ### Fixed
 
-- 🪲 BUG: A Wallbox Quasar set to 32 A was refused at every start
+- 🪲 BUG: A Wallbox Quasar set to 32 A was refused at every start (#615)
 
 ## 0.9.2 (unreleased)
 

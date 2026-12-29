@@ -103,8 +103,8 @@ charger-mocks/
 | Register | Address | Purpose | Range |
 |----------|---------|---------|-------|
 | 81 | 0x0051 | Control mode | 0=User, 1=Remote |
-| 260 | 0x0104 | Requested power | -7400 to 7400 W |
-| 526 | 0x020E | Actual power | -7400 to 7400 W |
+| 260 | 0x0104 | Requested power | -7600 to 7600 W |
+| 526 | 0x020E | Actual power | -7600 to 7600 W |
 | 537 | 0x0219 | Charger state | 0-11 (see states.py) |
 | 538 | 0x021A | State of Charge | 0-100 % |
 
@@ -186,7 +186,7 @@ python cli.py -H 192.168.1.100 -p 5020 -v  # verbose
 **Control:**
 - `connect` / `disconnect` - Simulate car connection
 - `soc <0-100>` - Set state of charge
-- `charge <watts>` - Set power (-7400 to 7400)
+- `charge <watts>` - Set power (-7600 to 7600)
 - `set_max_power <watts>` - Set max available power
 - `follow` - Match actual to requested power (auto-runs)
 
