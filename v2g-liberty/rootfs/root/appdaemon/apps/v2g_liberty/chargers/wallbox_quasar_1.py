@@ -35,6 +35,12 @@ from .modbus_types import MBR, ModbusConfigEntity
 from .v2g_modbus_client import V2GmodbusClient
 
 
+# The Quasar takes at most 32 A. Set to that, one charger reports 7360 W (230 V)
+# and another 7600 W (237.5 V); the mains voltage may be higher still.
+# 32 A * 250 V leaves room for that.
+MAX_PLAUSIBLE_POWER_W = 8000
+
+
 class WallboxQuasar1Client(BidirectionalEVSE):
     """Class to communicate with the Wallbox Quasar 1 EVSE via modbus.
     It does this mainly by polling the EVSE for states and values in an
@@ -73,8 +79,8 @@ class WallboxQuasar1Client(BidirectionalEVSE):
 
     _MCE_ACTUAL_POWER = ModbusConfigEntity(
         modbus_register=MBR(address=526, data_type="int16"),
-        minimum_value=-7400,
-        maximum_value=7400,
+        minimum_value=-MAX_PLAUSIBLE_POWER_W,
+        maximum_value=MAX_PLAUSIBLE_POWER_W,
         current_value=None,
         change_handler="_handle_charge_power_change",
     )
@@ -190,13 +196,15 @@ class WallboxQuasar1Client(BidirectionalEVSE):
     # charger register CHARGER_SET_CHARGE_POWER_REGISTER. Used for deviation comparison.
 
     # AC Max Charging Power (by phase) (hardware) setting in charger (Read/Write)
-    # (int16) unit W, min_value 1380, max_value 7400
+    # (int16) unit W, min_value 1380. The documented maximum is 7400, but a Quasar
+    # set to 32 A reports 7360 or 7600 W, i.e. 32 A at 230 or 237.5 V.
     # Used when set_setpoint_type = power
     MAX_AVAILABLE_POWER_REGISTER: int = 514
     # The Quasar does not accept a setting lower than 6A => 6A*230V = 1380W
     CHARGE_POWER_LOWER_LIMIT: int = 1380
-    # The Quasar does not accept a setting lower than 32A => 32A*230V = 7400W
-    CHARGE_POWER_UPPER_LIMIT: int = 7400
+    # Only separates a real reading from a misread register; the charger itself
+    # reports the maximum that applies.
+    CHARGE_POWER_UPPER_LIMIT: int = MAX_PLAUSIBLE_POWER_W
 
     # 0: Goes to this status when the charge plug is disconnected from the car
     # 1: Connected and charging; goes to this status when action = start

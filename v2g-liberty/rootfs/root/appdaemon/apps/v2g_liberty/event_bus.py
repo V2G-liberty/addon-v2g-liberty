@@ -52,7 +52,7 @@ class EventBus(AsyncIOEventEmitter):
         - **Description**: Monitors changes in the chargers actual (real) charge power.
         - **Emitted by** the charger driver (wallbox_quasar_1)
         - **Arguments**:
-            - `new_power` (int): The new power value (-7400 - 7400) in Watt, can be 'unavailable'.
+            - `new_power` (int): The new power value (-8000 - 8000) in Watt, can be 'unavailable'.
 
     - `charger_state_change`:
         - **Description**: Monitors changes in the chargers state (charging, idle, error etc.).

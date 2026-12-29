@@ -24,10 +24,10 @@ MAX_AVAILABLE_POWER_REGISTER = 0x0202  # 514 - Maximum available power (W)
 MAX_UNSIGNED_SHORT = 65536  # 2^16 - Used for encoding negative values in Modbus
 
 # Power Limits
-MIN_POWER_WATTS = -7400  # Maximum discharge power (V2G)
-MAX_POWER_WATTS = 7400   # Maximum charge power
+MIN_POWER_WATTS = -7600  # Maximum discharge power (V2G)
+MAX_POWER_WATTS = 7600   # Maximum charge power
 MIN_MAX_POWER = 1        # Minimum value for max available power
-MAX_MAX_POWER = 7400     # Maximum value for max available power
+MAX_MAX_POWER = 7600     # Maximum value for max available power
 
 # SoC Limits
 MIN_SOC_PERCENT = 0

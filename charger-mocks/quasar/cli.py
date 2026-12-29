@@ -177,7 +177,7 @@ class QuasarMockCLI(cmd.Cmd):
         self._show_status()
 
     def do_set_max_power(self, power):
-        """Set_max_power <watts>: Set maximum available power (1-7400 W)"""
+        """Set_max_power <watts>: Set maximum available power (1-7600 W)"""
         try:
             power = int(float(power))
             if power < MIN_MAX_POWER:
@@ -235,7 +235,7 @@ class QuasarMockCLI(cmd.Cmd):
         self._show_status()
 
     def do_charge(self, power):
-        """Charge <watts>: Set charging power (-7400 to 7400 W). Negative = discharging (V2G)"""
+        """Charge <watts>: Set charging power (-7600 to 7600 W). Negative = discharging (V2G)"""
         try:
             power = int(float(power))
             if power < MIN_POWER_WATTS or power > MAX_POWER_WATTS:

@@ -31,6 +31,7 @@ views:
               **Scenario** — what the mock simulates:
               - `normal`: follows V2G's setpoint (charge/discharge), SoC ramps.
               - `reduced_max_power`: hardware max limited to 3700 W.
+              - `max_power_32a`: charger set to 32 A, reports 7600 W.
               - `wrong_fingerprint`: reports a wrong charger identity.
               - `error_state`: charger error (state 7); held > 60 s → un-recoverable.
               - `internal_error`: a non-zero internal error register.

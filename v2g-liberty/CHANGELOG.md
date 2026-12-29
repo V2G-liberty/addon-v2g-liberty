@@ -28,6 +28,12 @@
 
 # What's changed?
 
+## 0.9.3 (unreleased)
+
+### Fixed
+
+- 🪲 BUG: A Wallbox Quasar that reports 7600 W (set to 32 A) was refused at every start (#615)
+
 ## 0.9.2 (unreleased)
 
 ### Added

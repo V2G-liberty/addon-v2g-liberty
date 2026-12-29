@@ -486,6 +486,55 @@ async def test_force_get_register_timeout_returns_none_and_escalates(driver):
     assert rec.find("soc_change")[-1]["new_soc"] == "unavailable"
 
 
+# --- maximum power reported by the charger ---------------------------------
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_power", [1380, 4750, 7400, 7600])
+async def test_initialise_charger_accepts_the_reported_max_power(driver, max_power):
+    """A Quasar set to 32 A may report 7600 W, more than 32 A * 230 V. Refusing it
+    left the charger uninitialised at every start."""
+    e, rec = driver
+    e.v2g_main_app = AsyncMock()
+    e.MAX_CHARGER_ERROR_STATE_DURATION_IN_SECONDS = 0  # a refusal times out at once
+    e._mb_client.terminate = MagicMock()
+    e._mb_client.initialise = AsyncMock(return_value=True)
+    e.client.store[e.MAX_AVAILABLE_POWER_REGISTER] = max_power
+
+    assert await e.initialise_charger() == (True, max_power)
+
+    e.v2g_main_app.handle_none_responsive_charger.assert_not_awaited()
+    assert _comm_states(rec)[-1] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_power", [0, 1379, 8001, 65535])
+async def test_initialise_charger_refuses_an_implausible_max_power(driver, max_power):
+    """A misread register must not become the maximum charge power."""
+    e, _ = driver
+    e.v2g_main_app = AsyncMock()
+    e.MAX_CHARGER_ERROR_STATE_DURATION_IN_SECONDS = 0
+    e._mb_client.terminate = MagicMock()
+    e._mb_client.initialise = AsyncMock(return_value=True)
+    e.client.store[e.MAX_AVAILABLE_POWER_REGISTER] = max_power
+
+    assert await e.initialise_charger() == (True, None)
+
+    e.v2g_main_app.handle_none_responsive_charger.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("power", [7600, -7600])
+async def test_actual_power_at_32_ampere_is_not_ignored(driver, power):
+    """The measured power may exceed 7400 W too, in both directions."""
+    e, rec = driver
+    e._MCE_ACTUAL_POWER.current_value = 0
+    e.client.store[REG_ACTUAL_POWER] = int16_to_uint16(power)
+
+    await _process(e, [e._MCE_ACTUAL_POWER])
+
+    assert e._MCE_ACTUAL_POWER.current_value == power
+    assert rec.find("charge_power_change")[-1] == {"new_power": power}
+
+
 # --- comms-loss / recovery / bad-config ------------------------------------
 @pytest.mark.asyncio
 async def test_first_modbus_exception_arms_grace_timer(driver):

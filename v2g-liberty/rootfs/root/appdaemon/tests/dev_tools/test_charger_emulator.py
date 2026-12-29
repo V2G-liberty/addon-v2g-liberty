@@ -267,6 +267,18 @@ async def test_scenario_reduced_max_power_caps_delivery():
     assert actual <= 3700
 
 
+@pytest.mark.asyncio
+async def test_scenario_max_power_32a_reports_and_delivers_more():
+    fake = FakeModbusClient({REG_SETPOINT: 7600, REG_ACTION: 1})
+    e = make_emulator(fake, power_jitter_w=0)
+    await e._apply_scenario("max_power_32a")
+    assert fake.store[REG_MAX_POWER] == 7600
+    for _ in range(60):
+        await e._tick()
+    # Just below the setpoint, as always, but above what `normal` can deliver.
+    assert MAX < _decoded(fake.store, REG_ACTUAL_POWER) <= 7600
+
+
 # --- resume SoC (async) ----------------------------------------------------
 @pytest.mark.asyncio
 async def test_resume_soc_from_mock_adopts_valid_value():
