@@ -499,13 +499,6 @@ input_text:
     max: 1
 
 script:
-  reset_to_factory_defaults:
-    alias: ResetToFactoryDefaults
-    sequence:
-      - event: RESET_TO_FACTORY_DEFAULTS
-        event_data: {}
-    mode: single
-
   disconnectnow:
     alias: DisconnectNow
     sequence:

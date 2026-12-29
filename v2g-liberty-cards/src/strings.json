@@ -365,7 +365,7 @@
       "warning": "This deletes all settings of V2G Liberty. This cannot be undone.",
       "restart": "Home Assistant then restarts. This may take a few minutes.",
       "confirm": "Reset",
-      "error": "The reset could not be started. Please try again."
+      "error": "V2G Liberty does not respond, so nothing was reset. Check that V2G Liberty is running and try again."
     },
     "administrator": {
       "header": "Administrator",

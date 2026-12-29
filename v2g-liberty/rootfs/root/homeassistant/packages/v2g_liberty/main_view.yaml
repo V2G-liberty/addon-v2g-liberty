@@ -400,7 +400,7 @@
       card_mod:
         style: |
           :host(:hover)::before {
-            content: "Pause scheduled charging and give control to the charger. \A Want to stop V2G Liberty completely? Use the link on the settings tab in the top bar.";
+            content: "Pause scheduled charging and give control to the charger. \A Want to stop V2G Liberty completely? Use the menu on the Settings page.";
             text-align: left;
             white-space: pre-wrap;
             font-size: 80%;

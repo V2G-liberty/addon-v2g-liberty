@@ -183,7 +183,7 @@
       "warning": "Dit wist alle instellingen van V2G Liberty. Je kunt dit niet ongedaan maken.",
       "restart": "Daarna start Home Assistant opnieuw op. Dat kan een paar minuten duren.",
       "confirm": "Resetten",
-      "error": "Het resetten kon niet worden gestart. Probeer het opnieuw."
+      "error": "V2G Liberty reageert niet, dus er is niets gewist. Controleer of V2G Liberty draait en probeer het opnieuw."
     },
     "car": {
       "header": "Auto",

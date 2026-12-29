@@ -71,7 +71,10 @@ export class OverflowMenu extends LitElement {
   };
 
   private _onKeydown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') this._open = false;
+    if (event.key !== 'Escape' || !this._open) return;
+    this._open = false;
+    // The focused item is about to disappear; do not lose the focus with it.
+    this.renderRoot.querySelector<HTMLElement>('ha-icon-button')?.focus();
   };
 
   private _select(item: OverflowMenuItem) {
