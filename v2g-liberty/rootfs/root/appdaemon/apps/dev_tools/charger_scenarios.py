@@ -155,6 +155,17 @@ SCENARIOS: dict[str, ChargerScenario] = {
             "hw_max_discharge_power_w": 3700,
         },
     ),
+    "max_power_32a": ChargerScenario(
+        name="max_power_32a",
+        description=(
+            "Mirror of a charger set to 32 A, which reports more than its rated "
+            "7400 W (register 514 = 7600 W)."
+        ),
+        profile_overrides={
+            "hw_max_charge_power_w": 7600,
+            "hw_max_discharge_power_w": 7600,
+        },
+    ),
     "error_state": ChargerScenario(
         name="error_state",
         description="Frozen error: state 7, power 0. Held > 60 s triggers un-recoverable handling.",
