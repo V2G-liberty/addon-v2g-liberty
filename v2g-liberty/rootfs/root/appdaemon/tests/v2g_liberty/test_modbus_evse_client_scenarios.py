@@ -490,7 +490,7 @@ async def test_force_get_register_timeout_returns_none_and_escalates(driver):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("max_power", [1380, 4750, 7400, 7600])
 async def test_initialise_charger_accepts_the_reported_max_power(driver, max_power):
-    """A Quasar set to 32 A reports 7600 W, more than 32 A * 230 V. Refusing it
+    """A Quasar set to 32 A may report 7600 W, more than 32 A * 230 V. Refusing it
     left the charger uninitialised at every start."""
     e, rec = driver
     e.v2g_main_app = AsyncMock()
