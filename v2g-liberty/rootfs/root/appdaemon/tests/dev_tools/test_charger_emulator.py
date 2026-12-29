@@ -279,6 +279,17 @@ async def test_scenario_max_power_32a_reports_and_delivers_more():
     assert MAX < _decoded(fake.store, REG_ACTUAL_POWER) <= 7600
 
 
+@pytest.mark.asyncio
+async def test_scenario_not_charging_ignores_a_charge_command():
+    fake = FakeModbusClient({REG_SETPOINT: 5600, REG_ACTION: 1})
+    e = make_emulator(fake)
+    await e._apply_scenario("not_charging")
+    await e._tick()
+    assert fake.store[REG_STATE] == STATE_PAUSED
+    assert fake.store[REG_ACTUAL_POWER] == 0
+    assert fake.store[REG_ERROR_1] == 0
+
+
 # --- resume SoC (async) ----------------------------------------------------
 @pytest.mark.asyncio
 async def test_resume_soc_from_mock_adopts_valid_value():

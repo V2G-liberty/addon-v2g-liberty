@@ -29,6 +29,7 @@ input_select:
       - wrong_fingerprint
       - reduced_max_power
       - max_power_32a
+      - not_charging
       - error_state
       - internal_error
   # EVtec BiDiPro emulator (read by charger_emulator_evtec).

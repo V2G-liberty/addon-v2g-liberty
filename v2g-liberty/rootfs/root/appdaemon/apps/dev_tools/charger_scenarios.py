@@ -166,6 +166,15 @@ SCENARIOS: dict[str, ChargerScenario] = {
             "hw_max_discharge_power_w": 7600,
         },
     ),
+    "not_charging": ChargerScenario(
+        name="not_charging",
+        description=(
+            "Frozen, no error: car connected, state 4 (paused), power 0. Takes "
+            "commands but does not charge, as for the boost to the minimum SoC "
+            "that does not get going."
+        ),
+        mirror=False,
+    ),
     "error_state": ChargerScenario(
         name="error_state",
         description="Frozen error: state 7, power 0. Held > 60 s triggers un-recoverable handling.",
