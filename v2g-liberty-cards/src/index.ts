@@ -9,6 +9,7 @@ import './charger-settings-card';
 import './electricity-contract-settings-card';
 import './optimisation-settings-card';
 import './settings-error-alert-card';
+import './settings-header-card';
 import './schedule-settings-card';
 import './grid-connection-settings-card';
 import './solar-panels-settings-card';

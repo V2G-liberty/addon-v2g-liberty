@@ -551,7 +551,6 @@ class V2GLibertyGlobals:
         self.hass.listen_event(
             self.__reset_to_factory_defaults, "RESET_TO_FACTORY_DEFAULTS"
         )
-        self.hass.listen_event(self.restart_v2g_liberty, "RESTART_HA")
         self.hass.listen_event(self.__reset_database, "reset_database")
 
         # Self-heal grid FM provisioning when FlexMeasures becomes reachable
@@ -2384,7 +2383,7 @@ class V2GLibertyGlobals:
         self.hass.fire_event("reset_database.result", success=True)
         self.__log(f"Reset ({mode}) complete, historical import started")
 
-    async def restart_v2g_liberty(self, event=None, data=None, kwargs=None):
+    async def restart_v2g_liberty(self):
         self.__log("called")
         await self.hass.call_service("homeassistant/restart")
         # This also results in the V2G Liberty python modules to be reloaded (not a restart of appdaemon).

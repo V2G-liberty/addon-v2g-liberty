@@ -1,4 +1,5 @@
 {
+  "menu": "Menu",
   "input_boolean": {
     "fm_show_option_to_change_url": "Use an other than the default server",
     "use_reduced_max_charge_power": "Reduce the max. (dis)charge power"
@@ -347,6 +348,24 @@
       "validation_error": "Problem with input (not specified)",
       "retry": "Retry",
       "load-failed": "Could not reach V2G Liberty, so these settings could not be loaded. They have not been changed."
+    },
+    "header": {
+      "title": "Settings",
+      "stop": "Stop V2G Liberty",
+      "factory-reset": "Reset to factory defaults"
+    },
+    "stop-dialog": {
+      "header": "Stop V2G Liberty",
+      "how": "You stop V2G Liberty in Home Assistant: go to\n**Settings → Apps → V2G Liberty** and choose **Stop**.",
+      "quasar-title": "Are you uninstalling V2G Liberty?",
+      "quasar": "First choose \"Give control to the Wallbox app\" on the Charger card. Otherwise the charger does not start automatically and you cannot control it with the Wallbox app."
+    },
+    "factory-reset-dialog": {
+      "header": "Reset to factory defaults",
+      "warning": "This deletes all settings of V2G Liberty. This cannot be undone.",
+      "restart": "Home Assistant then restarts. This may take a few minutes.",
+      "confirm": "Reset",
+      "error": "The reset could not be started. Please try again."
     },
     "administrator": {
       "header": "Administrator",
