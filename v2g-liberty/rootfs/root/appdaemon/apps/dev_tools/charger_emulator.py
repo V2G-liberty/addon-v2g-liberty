@@ -16,6 +16,9 @@ Control surface (create-once HA entities, change via Developer Tools > States):
 - ``input_boolean.emulator_car_connected`` — connect/disconnect the car.
 - ``input_number.emulator_soc`` — jump the SoC.
 
+Shown, not set: ``sensor.emulator_charger_control`` — who has control of the
+charger according to register 81, so independent of what V2G Liberty says.
+
 The charger-independent machinery (tick loop, ramp, SoC, control entities) is
 in ``charger_emulator_base``; this module maps it onto the Quasar registers.
 
@@ -37,6 +40,7 @@ from dev_tools.charger_scenarios import (
     QUASAR_1,
     REG_ACTION,
     REG_ACTUAL_POWER,
+    REG_CONTROL,
     REG_ERROR_1,
     REG_ERROR_2,
     REG_ERROR_3,
@@ -90,6 +94,10 @@ _STATE_NAMES = {
 }
 
 
+# Register 81: who controls the charger.
+_CONTROL_NAMES = {0: "Wallbox app", 1: "V2G Liberty"}
+
+
 class ChargerEmulator(BaseChargerEmulator):
     """AppDaemon dev app that drives the static Quasar mock dynamically."""
 
@@ -99,6 +107,39 @@ class ChargerEmulator(BaseChargerEmulator):
     PROFILE_ARGS = _PROFILE_ARGS
     DEFAULT_HOST = "quasar-mock"
     LOG_TAG = "Charger emulator"
+
+    _CONTROL_ENTITY = "sensor.emulator_charger_control"
+    # Who has control, as last read; None before the first reading.
+    _control: str | None = None
+
+    async def _tick_locked(self):
+        # First, and in every scenario: control also changes hands without a
+        # car, or while the registers are frozen.
+        if await self._ensure_connected():
+            await self._sync_control()
+        await super()._tick_locked()
+
+    async def _sync_control(self):
+        """Show who has control. Only read: V2G Liberty writes it."""
+        raw = await self._read(REG_CONTROL)
+        if raw is None:
+            return
+        control = _CONTROL_NAMES.get(raw, f"unknown ({raw})")
+        if control == self._control:
+            return
+        self._control = control
+        self.log(f"{self.LOG_TAG} control -> {control}")
+        self.set_state(
+            self._CONTROL_ENTITY,
+            state=control,
+            attributes={
+                "friendly_name": "Charger emulator: control",
+                "icon": "mdi:account-key",
+            },
+        )
+
+    def _status_details(self) -> str:
+        return f" control={self._control}"
 
     # --- Charger-specific hooks --------------------------------------------
     def _battery_capacity_wh(self) -> float:

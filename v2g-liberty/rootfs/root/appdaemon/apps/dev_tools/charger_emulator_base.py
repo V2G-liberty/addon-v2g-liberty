@@ -166,6 +166,10 @@ class BaseChargerEmulator(hass.Hass):
         """Name of a phase in the status log (charger-specific wording)."""
         return phase
 
+    def _status_details(self) -> str:
+        """Charger-specific addition to the status line in the log."""
+        return ""
+
     # --- Control surface ----------------------------------------------------
     async def _init_control_entities(self):
         """Adopt the scenario/connect HA input entities if present (dev package),
@@ -327,7 +331,7 @@ class BaseChargerEmulator(hass.Hass):
             self._last_logged_state = phase
             self.log(
                 f"status: state={self._phase_name(phase)} setpoint={setpoint}W "
-                f"actual={actual}W soc={round(self._soc)}%"
+                f"actual={actual}W soc={round(self._soc)}%{self._status_details()}"
             )
 
     # --- Physics ----------------------------------------------------------

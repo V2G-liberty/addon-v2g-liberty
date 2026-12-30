@@ -140,6 +140,8 @@ Acts as a **second Modbus client** to the mock and, every tick, mirrors V2G's se
 
 It only ever writes the report registers and never touches V2G's command registers `{81, 82, 83, 88, 257, 260}`, so it cannot fight V2G on the shared mock datastore. Per-tick status is logged to a dedicated log, `charger_emulator.log`.
 
+`sensor.emulator_charger_control` shows who has control according to register 81: `V2G Liberty` or `Wallbox app`. It is also in the status line of the log (`control=…`). The emulator only follows the register: unlike a real Quasar it does not turn autostart (82) on, and does not start charging by itself, when the Wallbox app gets control.
+
 ### Configuration
 
 Edit `dev_tools/apps.yaml` (`charger_emulator`):
