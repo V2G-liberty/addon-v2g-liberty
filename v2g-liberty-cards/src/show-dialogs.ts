@@ -22,6 +22,10 @@ import { tagName as showSettingsErrorAlertDialogTag } from './settings-error-ale
 import { tagName as resetDatabaseDialogTag } from './reset-database-dialog';
 import { tagName as factoryResetDialogTag } from './factory-reset-dialog';
 import { tagName as stopAppDialogTag } from './stop-app-dialog';
+import {
+  giveControlTagName,
+  takeControlTagName,
+} from './charger-control-dialogs';
 
 
 import { t, partial } from './util/translate';
@@ -145,6 +149,24 @@ export const showSolarPanelDialog = (
 export const showChargerSettingsDialog = (element: HTMLElement): void => {
   fireEvent(element, 'show-dialog', {
     dialogTag: editChargerSettingsDialogTag,
+    dialogImport: () => Promise.resolve(),
+    dialogParams: {},
+  });
+};
+
+// --- Control of the charger: V2G Liberty or the Wallbox app ---
+
+export const showGiveControlDialog = (element: HTMLElement): void => {
+  fireEvent(element, 'show-dialog', {
+    dialogTag: giveControlTagName,
+    dialogImport: () => Promise.resolve(),
+    dialogParams: {},
+  });
+};
+
+export const showTakeControlDialog = (element: HTMLElement): void => {
+  fireEvent(element, 'show-dialog', {
+    dialogTag: takeControlTagName,
     dialogImport: () => Promise.resolve(),
     dialogParams: {},
   });

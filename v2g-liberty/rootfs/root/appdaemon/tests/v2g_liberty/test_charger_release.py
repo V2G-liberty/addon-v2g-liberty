@@ -152,7 +152,7 @@ async def test_giving_control_stops_first(quasar):
 @pytest.mark.parametrize("dead_at", [ACTION, SETPOINT, CONTROL])
 async def test_a_charger_that_does_not_answer_is_not_released(quasar, dead_at):
     quasar.client.dead_at = dead_at
-    assert "does not respond" in await quasar.give_control()
+    assert await quasar.give_control() == quasar.NO_RESPONSE
     assert quasar.is_released is False
     assert _announced(quasar) == []
     # Nothing goes out behind the write that failed.
@@ -313,7 +313,7 @@ async def test_taking_over_ends_in_pause(released):
 @pytest.mark.asyncio
 async def test_a_take_over_that_fails_leaves_it_released(released):
     released.client.dead_at = CONTROL
-    assert "does not respond" in await released.take_control()
+    assert await released.take_control() == released.NO_RESPONSE
     assert released.is_released is True
     assert _announced(released) == []
 
@@ -475,6 +475,27 @@ async def test_a_take_over_during_the_settling_has_the_last_word(released):
     assert released.client.store[ACTION] == STOP
 
 
+# ── Who had control at the start ────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer, had_control", [([USER], True), ([REMOTE], False), ([], False)]
+)
+async def test_the_start_reads_who_had_control(quasar, answer, had_control):
+    """Without writing: the reading must come before the app takes control."""
+    quasar._mb_client.initialise = AsyncMock(return_value=True)
+    quasar._mb_client.terminate = MagicMock()
+    quasar._force_get_register = AsyncMock(return_value=7400)
+    quasar.client.read_holding_registers = AsyncMock(
+        return_value=SimpleNamespace(registers=answer)
+    )
+    assert await quasar.initialise_charger() == (True, 7400)
+    assert quasar.client.read_holding_registers.await_args.kwargs["address"] == CONTROL
+    assert quasar.user_had_control_at_start is had_control
+    assert quasar.client.writes == []
+
+
 # ── The main app ────────────────────────────────────────────────────────
 
 
@@ -497,6 +518,14 @@ def app():
     return main_app
 
 
+def _busy(app) -> list:
+    return [
+        call.kwargs["is_busy"]
+        for call in app.event_bus.emit_event.call_args_list
+        if call.args == ("charger_handover_busy_change",)
+    ]
+
+
 def _give(app):
     return app._V2Gliberty__give_charger_control("event", {}, {})
 
@@ -517,14 +546,14 @@ async def test_giving_control_ends_in_pause(app):
 
 @pytest.mark.asyncio
 async def test_a_failed_handover_takes_control_back_in_pause(app):
-    app.evse_client_app.give_control.return_value = "The charger does not respond."
+    app.evse_client_app.give_control.return_value = "no_response"
     await _give(app)
 
     app.hass.turn_on.assert_awaited_once_with("input_boolean.chargemodeoff")
     app.hass.fire_event.assert_called_once_with(
         "give_charger_control.result",
         success=False,
-        error="The charger does not respond.",
+        error="no_response",
     )
     app.evse_client_app.set_inactive.assert_awaited_once()
 
@@ -556,10 +585,11 @@ async def test_a_refusal_changes_nothing(app, why):
     app.evse_client_app.give_control.assert_not_awaited()
     app.hass.turn_on.assert_not_awaited()
     assert app.hass.fire_event.call_args.kwargs["success"] is False
+    assert _busy(app) == []
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", [None, "The charger does not respond."])
+@pytest.mark.parametrize("error", [None, "no_response"])
 async def test_taking_over_answers_the_ui(app, error):
     app.evse_client_app.is_released = True
     app.evse_client_app.take_control.return_value = error
@@ -582,6 +612,56 @@ def test_the_notification_stands_for_as_long_as_the_release(app):
     handle = app._V2Gliberty__handle_charger_control_change
     handle(is_released=True)
     memo_id = app.notifier.post_sticky_memo.call_args.kwargs["memo_id"]
-    app.notifier.dismiss_sticky_memo.assert_not_called()
+    assert memo_id == app.CHARGER_RELEASED_MEMO_ID
+    app.notifier.dismiss_sticky_memo.reset_mock()
     handle(is_released=False)
     app.notifier.dismiss_sticky_memo.assert_called_once_with(memo_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_ui_knows_that_a_handover_is_busy(app, fails):
+    """Also after an error: the charge modes must not stay blocked."""
+    app.evse_client_app.is_released = True
+    for method, handler in (
+        (app.evse_client_app.give_control, "_V2Gliberty__give_charger_control"),
+        (app.evse_client_app.take_control, "_V2Gliberty__take_charger_control"),
+    ):
+        app.event_bus.emit_event.reset_mock()
+        if fails:
+            method.side_effect = RuntimeError("unexpected")
+            with pytest.raises(RuntimeError):
+                await getattr(app, handler)("event", {}, {})
+        else:
+            await getattr(app, handler)("event", {}, {})
+        assert _busy(app) == [True, False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode, source, had_control, is_told",
+    [
+        ("Stop", "initialise", True, True),
+        ("Stop", "initialise", False, False),
+        ("Stop", None, True, False),  # a settings save
+        ("Automatic", "initialise", True, False),
+    ],
+)
+async def test_a_start_in_pause_tells_that_control_was_taken(
+    app, mode, source, had_control, is_told
+):
+    app.hass.get_state = AsyncMock(return_value=mode)
+    app.evse_client_app.set_active = AsyncMock()
+    app.evse_client_app.user_had_control_at_start = had_control
+    app.in_boost_to_reach_min_soc = False
+    app.set_next_action = AsyncMock()
+    with patch("apps.v2g_liberty.main_app.get_local_now"):
+        await app.kick_off_v2g_liberty(v2g_args=source)
+    assert app.notifier.post_sticky_memo.called is is_told
+
+
+def test_giving_control_again_removes_the_notice_of_the_start(app):
+    app._V2Gliberty__handle_charger_control_change(is_released=True)
+    app.notifier.dismiss_sticky_memo.assert_called_once_with(
+        app.CONTROL_TAKEN_BACK_MEMO_ID
+    )

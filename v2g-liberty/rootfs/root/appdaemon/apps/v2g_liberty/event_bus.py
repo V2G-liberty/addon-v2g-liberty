@@ -70,6 +70,13 @@ class EventBus(AsyncIOEventEmitter):
         - **Arguments**:
             - `is_released` (bool): True while the charger's own app has control.
 
+    - `charger_handover_busy_change`:
+        - **Description**: Whether control of the charger is changing hands, which can
+          take up to a minute. The UI blocks the charge modes meanwhile.
+        - **Emitted by** main_app, also at every start (False)
+        - **Arguments**:
+            - `is_busy` (bool): True from the request until the charger has answered.
+
     - `discharge_refused`:
         - **Description**: The charger accepted the connection and the car is plugged in,
           but it refuses to discharge right now. Emitted on every refusal and again with

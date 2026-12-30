@@ -56,7 +56,8 @@ export function renderButton(
   label: string = null,
   isDisabled: boolean = false,
   testId: string = null,
-  isBackButton: boolean = false
+  isBackButton: boolean = false,
+  isDanger: boolean = false
 ) {
   if (label === null) {
     if (isPrimaryAction) {
@@ -77,7 +78,11 @@ export function renderButton(
   // 'outlined' with 'neutral' is the muted pairing that was intended all
   // along; 'plain' (no border at all) is the next step down if wanted.
   const appearance = isPrimaryAction ? 'filled' : 'outlined';
-  const variant = isPrimaryAction ? 'brand' : 'neutral';
+  const variant = isDanger
+    ? 'danger'
+    : isPrimaryAction
+      ? 'brand'
+      : 'neutral';
   const chevronIcon = isBackButton
     ? html`<ha-icon icon="mdi:chevron-left" slot="start"></ha-icon>`
     : nothing;

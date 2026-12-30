@@ -5,6 +5,10 @@ That file also contains possible changes that the next release might include.
 
 ## 0.9.3 (unreleased)
 
+### Added
+
+- 🚀 FEAT: Give control of the Quasar to the Wallbox app, and take it back
+
 ### Fixed
 
 - 🪲 BUG: A Wallbox Quasar that reports 7600 W (set to 32 A) was refused at every start (#615)
