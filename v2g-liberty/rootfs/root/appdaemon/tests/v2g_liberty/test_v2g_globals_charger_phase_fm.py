@@ -45,7 +45,8 @@ def globals_instance(monkeypatch):
     instance.v2g_settings = settings
     instance.fm_client_app = MagicMock()
     instance.fm_client_app.set_asset_attributes = AsyncMock()
-    instance.evse_client_app = MagicMock()  # handed to the (patched) detector
+    # Handed to the (patched) detector.
+    instance.evse_client_app = MagicMock(is_released=False)
     instance.event_bus = MagicMock()
     return instance
 
@@ -204,3 +205,17 @@ class TestAtStartUp:
         await globals_instance._V2GLibertyGlobals__provision_grid_assets_best_effort()
 
         assert _written(globals_instance) == []
+
+
+@pytest.mark.asyncio
+async def test_no_detection_while_the_charger_is_released(globals_instance):
+    """It commands the charger, so it would take control back unasked."""
+    globals_instance.evse_client_app.is_released = True
+    with patch(_DETECTOR) as detector_class:
+        await globals_instance._V2GLibertyGlobals__detect_charger_phase("event", {}, {})
+
+    detector_class.assert_not_called()
+    call = globals_instance.hass.fire_event.call_args
+    assert call.args == ("detect_charger_phase.result",)
+    assert call.kwargs["success"] is False
+    assert "Take over" in call.kwargs["error"]

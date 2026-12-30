@@ -13,6 +13,7 @@ from .notifier_util import Notifier
 from .event_bus import EventBus
 from .v2g_globals import time_round, he, get_local_now, parse_to_int
 from . import constants as c
+from .grid_connection.charger_phase_detector import ChargerPhaseDetector
 from .log_wrapper import get_class_method_logger
 from .timer_utils import (
     TIMER_PENDING,
@@ -218,6 +219,18 @@ class V2Gliberty:
 
         # This is a disconnect request from the user through the UI.
         await self.hass.listen_event(self.__disconnect_charger, "DISCONNECT_CHARGER")
+
+        # The user gives control to the charger's own app, or takes it back.
+        self.charger_control_lock = asyncio.Lock()
+        await self.hass.listen_event(
+            self.__give_charger_control, "give_charger_control"
+        )
+        await self.hass.listen_event(
+            self.__take_charger_control, "take_charger_control"
+        )
+        self.event_bus.add_event_listener(
+            "charger_control_change", self.__handle_charger_control_change
+        )
 
         self.event_bus.add_event_listener(
             "is_car_connected", self._update_car_connected
@@ -677,7 +690,7 @@ class V2Gliberty:
                 )
 
         elif charge_mode == "Stop":
-            # Stopping charger and giving control is done in the callback method update_charge_mode
+            # Stopping the charger is done in the callback method update_charge_mode
             pass
 
         else:
@@ -1542,9 +1555,7 @@ class V2Gliberty:
         # Automatic handler after it, and left the driver inactive under
         # Automatic.
         if old_state != "Stop" and new_state == "Stop":
-            self.__log(
-                "Stop charging (if in action) and give control based on charge_mode = Stop"
-            )
+            self.__log("Stop charging (if in action) based on charge_mode = Stop")
             self.in_boost_to_reach_min_soc = False
             # Nothing outstanding for the fuse guard to re-apply on Stop.
             self.requested_power_w = None
@@ -1659,6 +1670,9 @@ class V2Gliberty:
         Reacts to button in UI that fires DISCONNECT_CHARGER event.
         """
         self.__log("charger disconnect requested")
+        if self.evse_client_app.is_released:
+            self.__log("The charger is released to its own app, not stopping it.")
+            return
         await self.__reset_no_new_schedule()
 
         # When disconnection during boost_to_reach_min_soc this needsa to be reset to allow
@@ -1670,12 +1684,77 @@ class V2Gliberty:
         self.last_sent_power_w = None
 
         await self.evse_client_app.stop_charging()
-        # Control is not given to user, this is only relevant if charge_mode is "Off" (stop).
         await self.notifier.notify_user(
             message="Charger is disconnected",
             tag="charger_disconnected",
             send_to_all=True,
             ttl=5 * 60,
+        )
+
+    CHARGER_RELEASED_MEMO_ID = "charger_released"
+
+    async def __give_charger_control(self, event, data, kwargs):
+        """Give control to the charger's own app, by request from the UI. Ends
+        in Pause, also when it fails: the charger has been stopped by then.
+        Unless the user chose another charge mode meanwhile: that stands."""
+        async with self.charger_control_lock:
+            evse = self.evse_client_app
+            refusal = None
+            if not evse.CAN_GIVE_CONTROL:
+                refusal = "This charger has no app to give control to."
+            elif ChargerPhaseDetector.is_running():
+                refusal = "The phase detection is running. Try again when it is done."
+            elif evse.try_get_new_soc_in_process:
+                refusal = "The car's charge level is being read. Try again in a minute."
+            if refusal is not None:
+                self.__log(f"Not giving control: {refusal}")
+                self.hass.fire_event(
+                    "give_charger_control.result", success=False, error=refusal
+                )
+                return
+
+            # Or a charger that recovers from a problem would go back to
+            # Automatic, and take control back unasked.
+            self.charge_mode_before_charger_problem = None
+            error = await evse.give_control()
+            self.__log(f"Gave control to the charger's own app, {error=}.")
+            is_mode_changed = error == evse.CHARGE_MODE_CHANGED
+            if not is_mode_changed:
+                await self.__set_charge_mode_in_ui("Stop")
+            self.hass.fire_event(
+                "give_charger_control.result", success=error is None, error=error
+            )
+            if error is not None and not is_mode_changed:
+                # After the answer: a charger that does not respond makes this
+                # slow. In Pause already, no mode change would do it.
+                await evse.set_inactive()
+
+    async def __take_charger_control(self, event, data, kwargs):
+        """Take control back from the charger's own app; stays in Pause."""
+        async with self.charger_control_lock:
+            evse = self.evse_client_app
+            error = await evse.take_control() if evse.is_released else None
+            self.__log(f"Took control of the charger, {error=}.")
+            self.hass.fire_event(
+                "take_charger_control.result", success=error is None, error=error
+            )
+
+    def __handle_charger_control_change(self, is_released: bool):
+        """A notification in HA for as long as the charger is released."""
+        if not is_released:
+            self.notifier.dismiss_sticky_memo(self.CHARGER_RELEASED_MEMO_ID)
+            return
+        self.notifier.post_sticky_memo(
+            title="The charger is controlled by the Wallbox app",
+            message=(
+                "V2G Liberty is paused and does not control the charger. The "
+                "charger starts by itself when a car is plugged in, and V2G "
+                "Liberty does not keep it within the capacity of your grid "
+                "connection.\n\n"
+                "To use V2G Liberty again, choose *Take over* on the Charger "
+                "card on its Settings page."
+            ),
+            memo_id=self.CHARGER_RELEASED_MEMO_ID,
         )
 
     ######################################################################

@@ -35,7 +35,7 @@ def ha_ui_manager(hass, event_bus):
 async def test_initialization(ha_ui_manager, event_bus):
     assert ha_ui_manager.hass is not None
     assert ha_ui_manager.event_bus is not None
-    assert event_bus.add_event_listener.call_count == 9
+    assert event_bus.add_event_listener.call_count == 10
 
 
 @pytest.mark.asyncio
@@ -145,3 +145,12 @@ async def test_update_today_energy_sensors_with_zeros(ha_ui_manager, hass):
     assert calls[1][1]["state"] == 0.0
     assert calls[2][1]["state"] == 0.0
     assert calls[3][1]["state"] == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_released, state", [(True, "on"), (False, "off")])
+async def test_handle_charger_control_change(ha_ui_manager, hass, is_released, state):
+    await ha_ui_manager._handle_charger_control_change(is_released=is_released)
+    hass.set_state.assert_awaited_with(
+        "binary_sensor.charger_released", state=state, attributes={}
+    )

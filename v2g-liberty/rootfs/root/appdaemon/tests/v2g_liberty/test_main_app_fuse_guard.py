@@ -21,7 +21,7 @@ def v2g():
     notifier = MagicMock()
     notifier.notify_user = AsyncMock()
     app = V2Gliberty(hass=hass, event_bus=MagicMock(), notifier=notifier)
-    app.evse_client_app = AsyncMock()
+    app.evse_client_app = AsyncMock(is_released=False)
     app.requested_power_w = None
     app.last_sent_power_w = None
     app.in_boost_to_reach_min_soc = False

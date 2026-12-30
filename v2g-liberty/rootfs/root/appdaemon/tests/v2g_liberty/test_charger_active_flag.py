@@ -10,8 +10,7 @@ the stop could land behind it. Both flags now change before the first await.
 
 The flag alone is not enough: the rest of a call that was overtaken still
 reached the charger, after the commands of the call that overtook it. A stop
-overtaken by a set_active then left the charger at 0 W (and the Quasar back
-in the user's control) under an app that believed it was driving it. Each
+overtaken by a set_active then left the charger at 0 W under an app that believed it was driving it. Each
 call now checks after an await whether it still holds, before it writes
 again. These tests follow the writes, not only the flag.
 
@@ -21,6 +20,7 @@ the app disagree; it is a WARNING now.
 """
 
 import asyncio
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -54,7 +54,7 @@ def charger(request):
     evse._mb_client.is_initialised = True
     evse._recovery_probe = MagicMock()
     evse._recovery_probe.cancel = AsyncMock()
-    evse._set_charger_control = _recorder(evse, "control", "take_or_give_control")
+    evse._take_control = partial(_recorder(evse, "control", ""), "take")
     evse._set_charger_action = _recorder(evse, "action", "action")
     evse._set_charge_power = _recorder(evse, "power", "charge_power")
     # Reading the SoC writes too: a short charge session.
@@ -69,7 +69,7 @@ def charger(request):
 
 
 def _quasar_only(charger, *writes) -> list:
-    """Writes that only the Quasar makes: it takes and gives control."""
+    """Writes that only the Quasar makes: it takes control."""
     return list(writes) if isinstance(charger, WallboxQuasar1Client) else []
 
 
@@ -97,11 +97,11 @@ async def test_a_set_active_during_the_stop_has_the_last_word(charger, held_at):
     await stopping
 
     assert charger._am_i_active is True
-    # Nothing of the stop lands behind the schedule: no 0 W after the 3900 W,
-    # and the Quasar stays in the app's control.
+    # Nothing of the stop lands behind the schedule: no 0 W after the 3900 W.
     stop_so_far = ["action:stop", "power:0"][: 1 + (held_at == "power:0")]
     take = _quasar_only(charger, "control:take")
     assert charger.writes == [
+        *take,
         *stop_so_far,
         *take,
         "soc:True",
@@ -128,12 +128,11 @@ async def test_a_set_inactive_during_set_active_has_the_last_word(charger):
     await activating
 
     assert charger._am_i_active is False
-    # Nothing of set_active lands behind the stop: no SoC reading and, for
-    # the Quasar, no taking control back from the user.
+    # Nothing of set_active lands behind the stop: no SoC reading.
     assert charger.writes == [
+        *_quasar_only(charger, "control:take"),
         "action:stop",
         "power:0",
-        *_quasar_only(charger, "control:give"),
     ]
 
 
@@ -147,12 +146,14 @@ async def test_a_set_inactive_while_the_quasar_takes_control_has_the_last_word(
     activating = asyncio.ensure_future(charger.set_active())
     await _settle()
 
-    await charger.set_inactive()
+    stopping = asyncio.ensure_future(charger.set_inactive())
+    await _settle()
     release.set()
-    await activating
+    await asyncio.gather(activating, stopping)
 
     assert charger._am_i_active is False
-    assert charger.writes == ["control:take", "action:stop", "power:0", "control:give"]
+    # Both take control; only the stop goes on after it.
+    assert charger.writes == ["control:take", "control:take", "action:stop", "power:0"]
 
 
 @pytest.mark.asyncio
@@ -205,9 +206,9 @@ async def test_a_command_past_the_check_does_not_land_behind_a_stop(charger):
 
     assert charger._am_i_active is False
     assert charger.writes == [
+        *_quasar_only(charger, "control:take"),
         "action:stop",
         "power:0",
-        *_quasar_only(charger, "control:give"),
     ]
 
 

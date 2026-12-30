@@ -46,6 +46,14 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     # read it without hasattr.
     IDENTIFIES_CAR: bool = False
 
+    # Whether the driver can hand the charger over to the maker's own app, with
+    # give_control() and take_control(). Only the Quasar has that handover.
+    CAN_GIVE_CONTROL: bool = False
+
+    # The answer of give_control() when the user chose another charge mode
+    # while control was being given: that choice stands.
+    CHARGE_MODE_CHANGED: str = "The charge mode was changed meanwhile."
+
     # The number of phases the charger uses, when the driver knows it. The
     # phase detection refuses a result with another number: a symmetric
     # swing of three-phase solar during the test can make a single-phase
@@ -67,6 +75,12 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
         """Whether the app drives the charger: set_active, not set_inactive
         (charge mode Stop), was called last."""
         return bool(self._am_i_active)
+
+    @property
+    def is_released(self) -> bool:
+        """Whether the user has given control to the charger's own app: the
+        app then only reads. The charge mode is Stop meanwhile."""
+        return self._is_released
 
     @property
     def min_charge_power_w(self) -> int:
@@ -122,6 +136,7 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     hass = None  # the AppDaemon handle; each driver sets its own
     event_bus: EventBus = None
     _am_i_active: bool = None  # whether the app is driving the charger
+    _is_released: bool = False
     # None after a stop (Quasar and EVtec), until the next setpoint lands: the
     # first command after it is then written, never skipped as already set.
     requested_charge_power: int | None = 0

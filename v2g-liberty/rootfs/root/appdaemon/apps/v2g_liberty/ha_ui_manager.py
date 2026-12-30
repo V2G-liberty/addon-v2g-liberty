@@ -46,6 +46,9 @@ class HAUIManager:
             "charger_state_change", self._handle_charger_state_change
         )
         self.event_bus.add_event_listener(
+            "charger_control_change", self._handle_charger_control_change
+        )
+        self.event_bus.add_event_listener(
             "charge_power_change", self._handle_charge_power_change
         )
         self.event_bus.add_event_listener(
@@ -137,6 +140,12 @@ class HAUIManager:
         )
         await self.__update_ha_entity(
             entity_id="sensor.charger_state_text", new_value=new_charger_state_str
+        )
+
+    async def _handle_charger_control_change(self, is_released: bool):
+        """Show whether the user has given control to the charger's own app."""
+        await self.__update_ha_entity(
+            entity_id="binary_sensor.charger_released", new_value=is_released
         )
 
     async def _update_today_energy_sensors(

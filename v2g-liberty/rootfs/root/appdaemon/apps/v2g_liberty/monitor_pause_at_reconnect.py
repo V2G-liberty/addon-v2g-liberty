@@ -18,7 +18,7 @@ class MonitorPauseAtReconnect:
     If the user does not respond to the notification within
     ``AUTO_SWITCH_TIMEOUT_SECONDS`` the charge mode is switched to Automatic
     automatically. Without this a forgotten Pause would leave the reconnected
-    car under the charger's own control, which (auto)starts charging on connect.
+    car uncharged.
     """
 
     hass: Hass = None
@@ -33,6 +33,9 @@ class MonitorPauseAtReconnect:
     # An unregistered car is standing at the charger (see main_app). Its Stop
     # is a safety measure of the app, not a forgotten Pause of the user.
     _is_unknown_car: bool = False
+    # The user gave control to the charger's own app. Switching to Automatic
+    # would take it back unasked.
+    _is_released: bool = False
     # One-shot: the main app is lifting a Stop it forced itself and the connect
     # that follows must not draw a prompt. See skip_next_reconnect_prompt.
     _skip_next_reconnect_prompt: bool = False
@@ -66,7 +69,23 @@ class MonitorPauseAtReconnect:
         self.event_bus.add_event_listener(
             "unknown_car_connected_state", self._handle_unknown_car_state
         )
+        self.event_bus.add_event_listener(
+            "charger_control_change", self._handle_charger_control_change
+        )
         self.__log("Registered charge_mode listener.")
+
+    async def _handle_charger_control_change(self, is_released: bool):
+        """Giving control from Pause does not change the charge mode, so the
+        charge-mode listener does not cancel a fallback that is running."""
+        self._is_released = is_released
+        if is_released:
+            await self._withdraw_prompt("Charger released")
+
+    async def _withdraw_prompt(self, reason: str):
+        await cancel_timer_silent(self.hass, self._auto_switch_timer_handle)
+        self._auto_switch_timer_handle = ""
+        self.notifier.clear_notification(tag=self.NOTIFICATION_TAG)
+        self.__log(f"{reason}: reconnect prompt and fallback withdrawn.")
 
     async def _handle_unknown_car_state(self, is_unknown_car: bool):
         """An unregistered car must never trigger the reconnect prompt, and the
@@ -79,12 +98,8 @@ class MonitorPauseAtReconnect:
         cancel the fallback either.
         """
         self._is_unknown_car = is_unknown_car
-        if not is_unknown_car:
-            return
-        await cancel_timer_silent(self.hass, self._auto_switch_timer_handle)
-        self._auto_switch_timer_handle = ""
-        self.notifier.clear_notification(tag=self.NOTIFICATION_TAG)
-        self.__log("Unknown car standing: reconnect prompt and fallback withdrawn.")
+        if is_unknown_car:
+            await self._withdraw_prompt("Unknown car standing")
 
     def skip_next_reconnect_prompt(self):
         """Do not prompt on the next connect: the main app is restoring the
@@ -139,6 +154,9 @@ class MonitorPauseAtReconnect:
         is ignored here.
         """
         self._auto_switch_timer_handle = ""
+        if self._is_released:
+            # Released while the prompt was being sent, before the timer ran.
+            return
         self.__log(
             "No response to reconnect prompt within timeout: "
             "switching charge_mode to 'Automatic'."
@@ -158,6 +176,9 @@ class MonitorPauseAtReconnect:
 
         if self._is_unknown_car:
             # The Stop is the app's own safety measure; do not offer to lift it.
+            return
+
+        if self._is_released:
             return
 
         if self._skip_next_reconnect_prompt:
@@ -200,7 +221,7 @@ class MonitorPauseAtReconnect:
 
         # If the user does not respond within the timeout, switch to Automatic
         # automatically so a forgotten Pause does not leave the reconnected car
-        # under the charger's own (autostart) control.
+        # uncharged.
         self._auto_switch_timer_handle = await set_oneshot_timer(
             self.hass,
             self._auto_switch_timer_handle,

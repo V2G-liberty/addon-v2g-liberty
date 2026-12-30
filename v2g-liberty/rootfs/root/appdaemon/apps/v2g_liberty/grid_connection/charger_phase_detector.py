@@ -113,6 +113,11 @@ class ChargerPhaseDetector:
     _cancelled_id: str | None = None
 
     @classmethod
+    def is_running(cls) -> bool:
+        """Whether a detection is running, and so commanding the charger."""
+        return cls._is_running
+
+    @classmethod
     def request_cancel(cls, run_id: str | None = None) -> bool:
         """Ask detection ``run_id`` to stop, also one that has not started
         yet: a cancel sent right after the start can overtake it. Without an

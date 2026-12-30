@@ -365,3 +365,40 @@ async def test_without_the_skip_nothing_changes(monitor, mock_hass, mock_notifie
     await monitor._handle_connected_state_change(True)
 
     mock_notifier.notify_user.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_giving_control_withdraws_the_prompt_and_the_fallback(
+    monitor, mock_hass, mock_notifier
+):
+    """Given from Pause the charge mode does not change, so nothing else
+    cancels the fallback; it would take control back unasked."""
+    mock_hass.get_state.return_value = "Stop"
+    mock_hass.timer_running.return_value = True
+    mock_hass.run_in.return_value = "fallback"
+    await monitor._handle_connected_state_change(True)
+
+    await monitor._handle_charger_control_change(is_released=True)
+
+    mock_hass.cancel_timer.assert_awaited_once()
+    mock_notifier.clear_notification.assert_called_once_with(
+        tag=monitor.NOTIFICATION_TAG
+    )
+    # Also when the timer was armed just after the release.
+    await monitor._auto_switch_to_automatic()
+    mock_hass.turn_on.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_no_prompt_while_released_and_again_after_taking_over(
+    monitor, mock_hass, mock_notifier
+):
+    mock_hass.get_state.return_value = "Stop"
+    await monitor._handle_charger_control_change(is_released=True)
+    await monitor._handle_connected_state_change(True)
+    mock_notifier.notify_user.assert_not_called()
+    mock_hass.run_in.assert_not_awaited()
+
+    await monitor._handle_charger_control_change(is_released=False)
+    await monitor._handle_connected_state_change(True)
+    mock_notifier.notify_user.assert_called_once()
