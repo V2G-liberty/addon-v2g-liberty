@@ -7,7 +7,7 @@ That file also contains possible changes that the next release might include.
 
 ### Added
 
-- 🚀 FEAT: Give control of the Quasar to the Wallbox app, and take it back
+- 🚀 FEAT: Give control of the Quasar to the Wallbox app, and take it back (#622)
 
 ### Fixed
 
@@ -15,7 +15,7 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: Settings: Stop gave an error; it is now in a menu with Reset, Restart is gone (#619)
 - 🪲 BUG: The Quasar no longer charges by itself when a car is plugged in during Pause (#620)
 - 🪲 BUG: Pause while the car's SoC was being read gave a false charger error (#620)
-- 🪲 BUG: A restart during Pause with the car plugged in no longer switches to Automatic
+- 🪲 BUG: A restart during Pause with the car plugged in no longer switches to Automatic (#622)
 
 ## 0.9.2 (unreleased)
 
