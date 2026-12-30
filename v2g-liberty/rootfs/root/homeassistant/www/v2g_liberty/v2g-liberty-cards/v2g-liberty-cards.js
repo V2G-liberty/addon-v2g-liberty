@@ -2214,9 +2214,19 @@ function $563fcf7ce7e6c5aa$export$4682af2d9ee91415(n) {
 const $1288c864b62d557b$export$9153b1a7e25d0caa = 10000;
 function $1288c864b62d557b$export$d883fbf232f0d35a(hass, eventName, args = {}, timeoutInMillsec = 60000) {
     return new Promise(async (resolve, reject)=>{
-        const unsubscribe = await hass.connection.subscribeEvents(onResult, `${eventName}.result`);
-        hass.callApi('POST', `events/${eventName}`, args);
-        const timeoutId = setTimeout(onTimeout, timeoutInMillsec);
+        let unsubscribe = ()=>{};
+        let timeoutId;
+        try {
+            unsubscribe = await hass.connection.subscribeEvents(onResult, `${eventName}.result`);
+            timeoutId = setTimeout(onTimeout, timeoutInMillsec);
+            await hass.callApi('POST', `events/${eventName}`, args);
+        } catch (error) {
+            // Refused, for one because Home Assistant allows this to administrators
+            // only. Without this the caller would wait for ever.
+            clearTimeout(timeoutId);
+            unsubscribe();
+            reject(error);
+        }
         function onResult(event) {
             clearTimeout(timeoutId);
             unsubscribe();
@@ -3050,6 +3060,9 @@ class $c5d85a824175067e$export$b6e3440b5366703f extends (0, $ab210b2da7b39b9d$ex
         return this.hass?.connected ?? true;
     }
     async _ping() {
+        // Home Assistant lets only administrators ping the add-on. For anyone else
+        // a refused ping would look like an add-on that is down.
+        if (this.hass?.user?.is_admin === false) return;
         // While Home Assistant itself is away, a failing ping says nothing about the
         // add-on: it travels over the very connection that is down. Do not even try,
         // and leave an already-shown toast alone -- if the add-on really was
@@ -18555,8 +18568,7 @@ const $a392103b1b2be901$var$NOMINAL_VOLTAGE = 230;
         this._isWaiting = true;
         let error;
         try {
-            const result = await (0, $1288c864b62d557b$export$d883fbf232f0d35a)(this.hass, `${this._action}_charger_control`, {}, $a392103b1b2be901$var$HANDOVER_TIMEOUT_MS);
-            error = result.success ? null : result.error;
+            error = await this._request();
         } catch  {
             error = 'timeout';
         }
@@ -18603,6 +18615,10 @@ class $a392103b1b2be901$export$e475805dbae7901d extends $a392103b1b2be901$var$Ch
     async showDialog() {
         await super.showDialog();
         await this._check();
+    }
+    async _request() {
+        const result = await (0, $1288c864b62d557b$export$d883fbf232f0d35a)(this.hass, 'give_charger_control', {}, $a392103b1b2be901$var$HANDOVER_TIMEOUT_MS);
+        return result.success ? null : result.error;
     }
     async _check() {
         this._isChecking = true;
@@ -18684,6 +18700,32 @@ $a392103b1b2be901$export$e475805dbae7901d = (0, $24c52f343453d62d$export$29e00df
     (0, $14742f68afc766d6$export$da64fc29f17f9d0e)($a392103b1b2be901$export$815fcf3173248576)
 ], $a392103b1b2be901$export$e475805dbae7901d);
 class $a392103b1b2be901$export$cd9ec445662d683c extends $a392103b1b2be901$var$ChargerControlDialog {
+    // Through a script and entities, not callFunction: the charge modes are
+    // covered until control is taken back, so everyone who can use those must be
+    // able to do this. callFunction works for administrators only.
+    _request() {
+        const before = this._busyChangedAt;
+        return new Promise((resolve, reject)=>{
+            this._onHandoverDone = ()=>{
+                if ((0, $0088b059669d02b2$export$6d537516c7f4a950)(this.hass) || this._busyChangedAt === before) return;
+                this._onHandoverDone = null;
+                clearTimeout(timeoutId);
+                resolve((0, $0088b059669d02b2$export$f9ddc5f638c40836)(this.hass) ? 'no_response' : null);
+            };
+            const timeoutId = setTimeout(()=>resolve('timeout'), $a392103b1b2be901$var$HANDOVER_TIMEOUT_MS);
+            this.hass.callService('script', 'take_charger_control').catch((error)=>{
+                clearTimeout(timeoutId);
+                reject(error);
+            });
+        });
+    }
+    get _busyChangedAt() {
+        return this.hass.states[$755a87c9ee93218f$export$d4e4cfabc355b584]?.last_changed;
+    }
+    updated() {
+        super.updated();
+        this._onHandoverDone?.();
+    }
     _renderContent() {
         return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
       <p>${$a392103b1b2be901$var$tp('notice')}.<br />${$a392103b1b2be901$var$tp('take.why')}</p>
@@ -18694,7 +18736,7 @@ class $a392103b1b2be901$export$cd9ec445662d683c extends $a392103b1b2be901$var$Ch
         return (0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this.hass, ()=>this._changeControl(), true, $a392103b1b2be901$var$tp('take.button'), false, 'take-control');
     }
     constructor(...args){
-        super(...args), this._action = 'take';
+        super(...args), this._action = 'take', this._onHandoverDone = null;
     }
 }
 $a392103b1b2be901$export$cd9ec445662d683c = (0, $24c52f343453d62d$export$29e00dfd3077644b)([

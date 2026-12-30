@@ -589,17 +589,6 @@ async def test_a_refusal_changes_nothing(app, why):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", [None, "no_response"])
-async def test_taking_over_answers_the_ui(app, error):
-    app.evse_client_app.is_released = True
-    app.evse_client_app.take_control.return_value = error
-    await app._V2Gliberty__take_charger_control("event", {}, {})
-    app.hass.fire_event.assert_called_once_with(
-        "take_charger_control.result", success=error is None, error=error
-    )
-
-
-@pytest.mark.asyncio
 async def test_unplug_does_nothing_while_released(app):
     app.evse_client_app.is_released = True
     app.notifier.notify_user = AsyncMock()
@@ -665,3 +654,23 @@ def test_giving_control_again_removes_the_notice_of_the_start(app):
     app.notifier.dismiss_sticky_memo.assert_called_once_with(
         app.CONTROL_TAKEN_BACK_MEMO_ID
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "old, new, is_removed",
+    [("Stop", "Automatic", True), ("Automatic", "Stop", False)],
+)
+async def test_the_notice_of_the_start_ends_with_pause(app, old, new, is_removed):
+    """It says that V2G Liberty is in Pause."""
+    app.evse_client_app.set_active = AsyncMock()
+    app.set_next_action = AsyncMock()
+    app.set_records_in_chart = AsyncMock()
+    app._V2Gliberty__cancel_charging_timers = AsyncMock()
+    app._V2Gliberty__reset_no_new_schedule = AsyncMock()
+    app.hass.get_state = AsyncMock(return_value=new)
+    await app._V2Gliberty__handle_charge_mode_change(
+        "input_select.charge_mode", "all", {"state": old}, {"state": new}, {}
+    )
+    removed = [c.args or c.kwargs for c in app.notifier.dismiss_sticky_memo.mock_calls]
+    assert ((app.CONTROL_TAKEN_BACK_MEMO_ID,) in removed) is is_removed

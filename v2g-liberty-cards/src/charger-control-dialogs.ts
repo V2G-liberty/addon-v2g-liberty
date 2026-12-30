@@ -49,6 +49,9 @@ abstract class ChargerControlDialog extends DialogBase {
 
   protected abstract readonly _action: 'give' | 'take';
 
+  /** Returns null when done, otherwise the code for why not. */
+  protected abstract _request(): Promise<string | null>;
+
   protected abstract _renderContent(): unknown;
 
   protected abstract _renderAction(): unknown;
@@ -73,13 +76,7 @@ abstract class ChargerControlDialog extends DialogBase {
     this._isWaiting = true;
     let error: string | null;
     try {
-      const result = await callFunction(
-        this.hass,
-        `${this._action}_charger_control`,
-        {},
-        HANDOVER_TIMEOUT_MS
-      );
-      error = result.success ? null : result.error;
+      error = await this._request();
     } catch {
       error = 'timeout';
     }
@@ -135,6 +132,16 @@ export class GiveChargerControlDialog extends ChargerControlDialog {
   public async showDialog(): Promise<void> {
     await super.showDialog();
     await this._check();
+  }
+
+  protected async _request() {
+    const result = await callFunction(
+      this.hass,
+      'give_charger_control',
+      {},
+      HANDOVER_TIMEOUT_MS
+    );
+    return result.success ? null : result.error;
   }
 
   private async _check() {
@@ -236,6 +243,37 @@ export class GiveChargerControlDialog extends ChargerControlDialog {
 @customElement(takeControlTagName)
 export class TakeChargerControlDialog extends ChargerControlDialog {
   protected readonly _action = 'take';
+
+  private _onHandoverDone: (() => void) | null = null;
+
+  // Through a script and entities, not callFunction: the charge modes are
+  // covered until control is taken back, so everyone who can use those must be
+  // able to do this. callFunction works for administrators only.
+  protected _request() {
+    const before = this._busyChangedAt;
+    return new Promise<string | null>((resolve, reject) => {
+      this._onHandoverDone = () => {
+        if (isHandoverBusy(this.hass) || this._busyChangedAt === before) return;
+        this._onHandoverDone = null;
+        clearTimeout(timeoutId);
+        resolve(isReleased(this.hass) ? 'no_response' : null);
+      };
+      const timeoutId = setTimeout(() => resolve('timeout'), HANDOVER_TIMEOUT_MS);
+      this.hass.callService('script', 'take_charger_control').catch(error => {
+        clearTimeout(timeoutId);
+        reject(error);
+      });
+    });
+  }
+
+  private get _busyChangedAt(): string | undefined {
+    return this.hass.states[entityIds.chargerHandoverBusy]?.last_changed;
+  }
+
+  protected updated() {
+    super.updated();
+    this._onHandoverDone?.();
+  }
 
   protected _renderContent() {
     return html`

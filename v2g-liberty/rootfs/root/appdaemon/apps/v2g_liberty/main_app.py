@@ -1575,6 +1575,8 @@ class V2Gliberty:
             self.charger_problem_is_handled = False
             self.charge_mode_before_charger_problem = None
             await self.evse_client_app.set_active()
+            # It says that V2G Liberty is in Pause.
+            self.notifier.dismiss_sticky_memo(self.CONTROL_TAKEN_BACK_MEMO_ID)
 
         await self.__clear_all_soc_chart_lines()
 
@@ -1745,7 +1747,8 @@ class V2Gliberty:
                 await evse.set_inactive()
 
     async def __take_charger_control(self, event, data, kwargs):
-        """Take control back from the charger's own app; stays in Pause."""
+        """Take control back from the charger's own app; stays in Pause. The UI
+        sees in the entities how it went: released still, or no longer."""
         async with self.charger_control_lock:
             evse = self.evse_client_app
             self.__set_handover_busy(True)
@@ -1754,9 +1757,6 @@ class V2Gliberty:
             finally:
                 self.__set_handover_busy(False)
             self.__log(f"Took control of the charger, {error=}.")
-            self.hass.fire_event(
-                "take_charger_control.result", success=error is None, error=error
-            )
 
     def __handle_charger_control_change(self, is_released: bool):
         """A notification in HA for as long as the charger is released."""
