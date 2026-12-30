@@ -60,5 +60,19 @@
       "problemMatcher": [],
       "isBackground": true
     },
+    {
+      "label": "Follow log",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "-c",
+        "tail -n 100 -F logs/v2g_liberty_main.log | sed -u -E -e 's/^([^ ]+ [^ ]+) (INFO|DEBUG) ([^:]+):/\\x1b[90m\\1\\x1b[0m \\x1b[32m\\2\\x1b[0m \\x1b[36m\\3\\x1b[0m:/' -e 's/^[^ ]+ [^ ]+ WARNING .*/\\x1b[33m&\\x1b[0m/' -e 's/^[^ ]+ [^ ]+ (ERROR|CRITICAL) .*/\\x1b[1;31m&\\x1b[0m/'"
+      ],
+      "description": "Follows the main log with a colour per log level. Also keeps following after 'Clean logging' has removed the file.",
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "panel": "dedicated", "reveal": "always" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
   ]
 }
