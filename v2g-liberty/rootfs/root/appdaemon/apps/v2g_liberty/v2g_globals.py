@@ -36,6 +36,7 @@ from .timer_utils import (
     set_recurring_timer,
 )
 from .util.conversion_util import parse_to_int  # noqa: F401  re-exported for main_app
+from .util.dashboard_util import replace_price_sensors
 from .util.log_masking import (
     MASK,
     SECRET_SETTINGS,
@@ -935,6 +936,7 @@ class V2GLibertyGlobals:
         )
         self.hass.fire_event("save_electricity_contract_settings.result")
 
+        previous_prices = self.__price_sensor_ids()
         await self.__initialise_electricity_contract_settings()
         await self.v2g_main_app.kick_off_v2g_liberty()
         await self.fm_data_retrieve_client.initialize(
@@ -944,7 +946,45 @@ class V2GLibertyGlobals:
             markup_per_kwh=self.energy_price_markup_per_kwh,
             feed_in_payment_per_kwh=self.energy_price_feed_in_payment_per_kwh,
         )
+        # Last, so that a slow FlexMeasures does not hold up the new schedule.
+        await self.__show_new_prices_on_dashboard(previous_prices)
         self.__log("Completed saving electricity contract settings")
+
+    @staticmethod
+    def __price_sensor_ids() -> tuple[int, int]:
+        """The price sensors schedules use now: (consumption, production)."""
+        return c.FM_PRICE_CONSUMPTION_SENSOR_ID, c.FM_PRICE_PRODUCTION_SENSOR_ID
+
+    async def __show_new_prices_on_dashboard(self, previous_prices: tuple[int, int]):
+        """Show the prices schedules now use on the charger's FlexMeasures page,
+        in place of the previous supplier's.
+
+        Best-effort: the dashboard is only for looking at, so a failure is
+        logged and never gets in the way of the settings or the schedules."""
+        prices = self.__price_sensor_ids()
+        if prices == previous_prices:
+            return
+        client = self.fm_client_app.client
+        asset_id = self.fm_client_app._charger_asset_id
+        if client is None or asset_id is None:
+            self.__log(
+                "FlexMeasures is not connected, the dashboard keeps the old prices.",
+                level="WARNING",
+            )
+            return
+        try:
+            asset = await client.get_asset(asset_id, parse_json_fields=True)
+            current = asset.get("sensors_to_show")
+            updated = replace_price_sensors(current, previous_prices, prices)
+            if updated == current:
+                return
+            await client.update_asset(asset_id, {"sensors_to_show": updated})
+        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            self.__log(
+                f"Could not show the new prices on the dashboard: {e}", level="WARNING"
+            )
+            return
+        self.__log(f"Dashboard of asset {asset_id} now shows price sensors {prices}.")
 
     @staticmethod
     def __validate_price_component(setting: dict, raw, label: str):
