@@ -17,6 +17,7 @@ external callers need no edits.
 """
 
 import asyncio
+import time
 from dataclasses import replace
 
 from pymodbus.exceptions import ModbusException
@@ -266,6 +267,11 @@ class WallboxQuasar1Client(BidirectionalEVSE):
     timer_id_check_modus_exception_state: str = None
     timer_id_check_error_state: str = None
     MAX_CHARGER_ERROR_STATE_DURATION_IN_SECONDS: int = 60
+    # The first attempt to settle who has control goes out at the next poll,
+    # further ones this far apart: each can be six writes, and a charger that
+    # refuses them does so every time. Kept short, as the charger may start by
+    # itself until it is settled.
+    SETTLE_CONTROL_INTERVAL_SECONDS: int = 15
     # After an un-recoverable error the recovery probe re-checks the charger
     # this often; a probe blocks for at most the Modbus timeout (10 s).
     RECOVERY_PROBE_INTERVAL_SECONDS: int = 60
@@ -337,8 +343,10 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             self._MCE_ERROR_4,
         ]
         self.poll_timer_handle = None
-        # A write of who has control got no answer, see _settle_control().
+        # A write of who has control, or of autostart, got no answer or was
+        # refused, see _settle_control().
         self._is_control_unsure = False
+        self._settle_control_not_before = 0.0  # time.monotonic()
         # Set by shutdown(): stops a poll that was already in flight from
         # re-arming timers on a driver that is no longer the active one.
         self._is_shut_down = False
@@ -530,7 +538,8 @@ class WallboxQuasar1Client(BidirectionalEVSE):
 
         Returns None when done, otherwise a text on why not. After a failure
         the driver is inactive and the caller should call set_inactive(), as
-        it is not known what reached the charger.
+        it is not known what reached the charger. Not after
+        CHARGE_MODE_CHANGED: the driver is active then.
         """
         if self._is_released:
             return None
@@ -548,12 +557,12 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             (self.CHARGER_SET_CHARGE_POWER_REGISTER, 0),
         ):
             res = await self._modbus_write(address, value, source="give_control")
+            if self._am_i_active:
+                return self.CHARGE_MODE_CHANGED
             if res is None:
                 return failed
             if res.isError():
                 self._log(f"Charger refused {value} at {address}.", level="WARNING")
-            if self._am_i_active:
-                return "The charge mode was changed meanwhile."
         # Raised before the write: a command still on its way must not land
         # behind it. The charger itself then sets autostart to enabled, the
         # setpoint to ampere and the idle timeout to 0.
@@ -566,7 +575,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         )
         if not self._is_released:
             # A set_active landed meanwhile and took control back.
-            return "The charge mode was changed meanwhile."
+            return self.CHARGE_MODE_CHANGED
         self._is_control_unsure = res is None or res.isError()
         if self._is_control_unsure:
             self._is_released = False
@@ -720,18 +729,22 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         The charger remembers this, also without the app and after a power cut.
         The way back to the user is give_control().
         """
-        res = await self._modbus_write(
+        control = await self._modbus_write(
             address=self.SET_CHARGER_CONTROL_REGISTER,
             value=self.CONTROL_TYPES["remote"],
             source="_take_control",
         )
-        if not self._is_released:
-            self._is_control_unsure = res is None or res.isError()
-        await self._modbus_write(
+        autostart = await self._modbus_write(
             address=self.CHARGER_AUTOSTART_ON_CONNECT_REGISTER,
             value=self.AUTOSTART_ON_CONNECT_SETTING["disable"],
             source="_take_control: autostart",
         )
+        if not self._is_released:
+            # Autostart counts too: left on, a car plugged in during Pause
+            # still charges by itself.
+            self._is_control_unsure = any(
+                res is None or res.isError() for res in (control, autostart)
+            )
         await self._modbus_write(
             address=self.SET_SETPOINT_TYPE_REGISTER,
             value=self.SETPOINT_TYPES["power"],
@@ -744,12 +757,17 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         )
 
     async def _settle_control(self):
-        """Write again who has control, after a write that got no answer: the
-        charger may have carried it out all the same. Without this the app and
-        the charger can disagree, e.g. "released" beside a charger that refuses
-        the Wallbox app. Called from the polls, once the charger answers."""
+        """Write again who has control, after a write that got no answer or was
+        refused. Without an answer the charger may have carried it out all the
+        same, so the app and the charger can disagree, e.g. "released" beside a
+        charger that refuses the Wallbox app. Called from the polls, once the
+        charger answers."""
         if not self._is_control_unsure or self.modbus_exception_counter != 0:
             return
+        now = time.monotonic()
+        if now < self._settle_control_not_before:
+            return
+        self._settle_control_not_before = now + self.SETTLE_CONTROL_INTERVAL_SECONDS
         self._log(f"Settling who has control, {self._is_released=}.")
         if self._am_i_active:
             await self._take_control()
@@ -1391,6 +1409,9 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         If the value is not in the wider acceptable range at timeout we assume
         the modbus server has crashed, and we call _handle_un_recoverable_error.
 
+        Pause or a release during the reading ends it without a value: the
+        charger no longer charges for it, so 0 is all it would still read.
+
         :param address: The address to read from
         :param min_value_at_forced_get: min acceptable value
         :param max_value_at_forced_get: max acceptable value
@@ -1400,6 +1421,8 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         """
         if not self._am_i_active:
             self._log("Called while inactive, not blocking.", level="DEBUG")
+
+        was_active = self._am_i_active
 
         # Times in seconds
         total_time = 0
@@ -1433,6 +1456,9 @@ class WallboxQuasar1Client(BidirectionalEVSE):
                         break
                 except TypeError:
                     pass
+            if self._is_released or (was_active and not self._am_i_active):
+                self._log("Cut short by Pause or a release, no value retrieved.")
+                return None
             total_time += delay_between_reads
 
             # We need to stop at some point
@@ -1456,10 +1482,6 @@ class WallboxQuasar1Client(BidirectionalEVSE):
                         break
 
                 self._log("timed out, no relevant value was retrieved.")
-                if self._is_released:
-                    # Released during a forced SoC reading: the charger no
-                    # longer charges for it, which is not a fault.
-                    return None
                 # This does not always trigger a connection exception, but we can assume the
                 # connection is down. This normally would result in ModbusExceptions earlier
                 # and these would normally trigger _handle_un_recoverable_error already.

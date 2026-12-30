@@ -1695,7 +1695,8 @@ class V2Gliberty:
 
     async def __give_charger_control(self, event, data, kwargs):
         """Give control to the charger's own app, by request from the UI. Ends
-        in Pause, also when it fails: the charger has been stopped by then."""
+        in Pause, also when it fails: the charger has been stopped by then.
+        Unless the user chose another charge mode meanwhile: that stands."""
         async with self.charger_control_lock:
             evse = self.evse_client_app
             refusal = None
@@ -1717,11 +1718,13 @@ class V2Gliberty:
             self.charge_mode_before_charger_problem = None
             error = await evse.give_control()
             self.__log(f"Gave control to the charger's own app, {error=}.")
-            await self.__set_charge_mode_in_ui("Stop")
+            is_mode_changed = error == evse.CHARGE_MODE_CHANGED
+            if not is_mode_changed:
+                await self.__set_charge_mode_in_ui("Stop")
             self.hass.fire_event(
                 "give_charger_control.result", success=error is None, error=error
             )
-            if error is not None:
+            if error is not None and not is_mode_changed:
                 # After the answer: a charger that does not respond makes this
                 # slow. In Pause already, no mode change would do it.
                 await evse.set_inactive()

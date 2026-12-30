@@ -86,6 +86,7 @@ def quasar(monkeypatch):
     evse.v2g_main_app = AsyncMock()
     evse.modbus_exception_counter = 0
     evse.WAIT_AFTER_MODBUS_READ_IN_MS = 0
+    evse.SETTLE_CONTROL_INTERVAL_SECONDS = 0
     evse.get_car_remaining_range = AsyncMock(return_value=100)
     evse.client = FakeQuasar()
     evse._mb_client._mbc = evse.client
@@ -203,8 +204,18 @@ async def test_a_set_active_during_the_handover_has_the_last_word(quasar, at):
             quasar._is_released = False
 
     quasar.client.on_write = activate_meanwhile
-    assert "changed meanwhile" in await quasar.give_control()
+    assert await quasar.give_control() == quasar.CHARGE_MODE_CHANGED
     assert quasar.is_released is False
+
+
+@pytest.mark.asyncio
+async def test_a_set_active_counts_also_when_the_charger_does_not_answer(quasar):
+    async def no_answer(address, value, device_id=1):
+        quasar._am_i_active = True
+        raise ModbusException("no answer")
+
+    quasar.client.write_register = no_answer
+    assert await quasar.give_control() == quasar.CHARGE_MODE_CHANGED
 
 
 # ── Released: read only ─────────────────────────────────────────────────
@@ -254,6 +265,35 @@ async def test_a_soc_reading_cut_short_by_the_release_is_no_charger_problem(rele
     released._handle_un_recoverable_error = AsyncMock()
     assert await released._force_get_register(REG_SOC, 2, 97) is None
     released._handle_un_recoverable_error.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_soc_reading_cut_short_by_pause_is_no_charger_problem(quasar):
+    """The charger stops charging, so it reports 0 % from there on."""
+    quasar._handle_un_recoverable_error = AsyncMock()
+    reading = asyncio.create_task(quasar._get_car_soc(do_not_use_cache=True))
+    while (ACTION, START) not in quasar.client.writes:
+        await asyncio.sleep(0)
+    await quasar.set_inactive()
+
+    # Well within the 60 s after which a reading without a value is a fault.
+    assert await asyncio.wait_for(reading, timeout=5) == "unavailable"
+    quasar._handle_un_recoverable_error.assert_not_awaited()
+    assert quasar.client.store[ACTION] == STOP
+    assert quasar.client.store[SETPOINT] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_active", [True, False])
+async def test_a_soc_reading_that_fails_by_itself_is_a_charger_problem(
+    quasar, is_active
+):
+    """Also in Pause: plugging in a car starts a reading there too."""
+    quasar._am_i_active = is_active
+    quasar.MAX_CHARGER_ERROR_STATE_DURATION_IN_SECONDS = 0.25
+    quasar._handle_un_recoverable_error = AsyncMock()
+    assert await quasar._force_get_register(REG_SOC, 2, 97) is None
+    quasar._handle_un_recoverable_error.assert_awaited_once()
 
 
 # ── Taking control back ─────────────────────────────────────────────────
@@ -351,6 +391,49 @@ async def test_a_pause_that_did_not_arrive_is_repeated(quasar):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("poll", ["_minimal_polling", "_base_polling"])
+@pytest.mark.parametrize("why", ["no answer", "refused"])
+async def test_autostart_that_stayed_on_is_turned_off(quasar, why, poll):
+    """The charger took control but not "autostart off": a car plugged in
+    during Pause would still charge by itself."""
+    if why == "refused":
+        quasar.client.refused = {AUTOSTART}
+    else:
+        quasar.client.dead_at = AUTOSTART
+    await quasar.set_inactive()
+    assert quasar.client.store[CONTROL] == REMOTE
+    assert quasar.client.store[AUTOSTART] == 1
+
+    quasar.client.refused = set()
+    _answers_again(quasar)
+    await getattr(quasar, poll)({})
+    assert quasar.client.store[AUTOSTART] == 0
+    quasar.client.writes.clear()
+    await getattr(quasar, poll)({})
+    assert quasar.client.writes == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("register", [CONTROL, AUTOSTART])
+async def test_a_charger_that_keeps_refusing_is_not_flooded(quasar, register):
+    quasar.SETTLE_CONTROL_INTERVAL_SECONDS = 15
+    quasar.client.refused = {register}
+    await quasar.set_inactive()
+
+    def attempts():
+        return [address for address, _ in quasar.client.writes].count(register)
+
+    quasar.client.writes.clear()
+    with patch(
+        "apps.v2g_liberty.chargers.wallbox_quasar_1.time.monotonic"
+    ) as monotonic:
+        for now, expected in ((100, 1), (105, 1), (114, 1), (115, 2), (120, 2)):
+            monotonic.return_value = now
+            await quasar._base_polling({})
+            assert attempts() == expected, now
+
+
+@pytest.mark.asyncio
 async def test_it_is_not_settled_before_the_charger_answers(released):
     released.client.dead_at = CONTROL
     await released.take_control()
@@ -403,6 +486,7 @@ def app():
     main_app.charger_control_lock = asyncio.Lock()
     main_app.evse_client_app = MagicMock(
         CAN_GIVE_CONTROL=True,
+        CHARGE_MODE_CHANGED=WallboxQuasar1Client.CHARGE_MODE_CHANGED,
         is_released=False,
         try_get_new_soc_in_process=False,
         give_control=AsyncMock(return_value=None),
@@ -443,6 +527,19 @@ async def test_a_failed_handover_takes_control_back_in_pause(app):
         error="The charger does not respond.",
     )
     app.evse_client_app.set_inactive.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_charge_mode_chosen_during_the_handover_stands(app):
+    error = app.evse_client_app.CHARGE_MODE_CHANGED
+    app.evse_client_app.give_control.return_value = error
+    await _give(app)
+
+    app.hass.turn_on.assert_not_awaited()
+    app.evse_client_app.set_inactive.assert_not_awaited()
+    app.hass.fire_event.assert_called_once_with(
+        "give_charger_control.result", success=False, error=error
+    )
 
 
 @pytest.mark.asyncio
