@@ -1692,7 +1692,7 @@ class V2Gliberty:
 
         await self.evse_client_app.stop_charging()
         await self.notifier.notify_user(
-            message="Charger is disconnected",
+            message="You can unplug the car now",
             tag="charger_disconnected",
             send_to_all=True,
             ttl=5 * 60,
