@@ -506,6 +506,14 @@ script:
         event_data: {}
     mode: single
 
+  # A script, so that users who are not an administrator can do this too.
+  take_charger_control:
+    alias: Take control of the charger back from the Wallbox app
+    sequence:
+      - event: take_charger_control
+        event_data: {}
+    mode: single
+
 automation:
   - id: "1633010017995"
     alias: Chargemode to Automatic

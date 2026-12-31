@@ -2,7 +2,7 @@ import { css, html, nothing } from 'lit';
 import { customElement } from 'lit/decorators';
 
 import { DialogBase } from './dialog-base';
-import * as entityIds from './entity-ids';
+import { isQuasar, isReleased } from './util/charger-control';
 import { isNewHaDialogAPI, renderDialogHeader } from './util/render';
 import { partial } from './util/translate';
 
@@ -19,13 +19,10 @@ export class StopAppDialog extends DialogBase {
     }
   `;
 
-  // Only the Quasar stays under remote control after the app has stopped.
-  private get _hasQuasar(): boolean {
-    const { states } = this.hass;
-    return (
-      states[entityIds.chargerSettingsInitialised]?.state === 'on' &&
-      states[entityIds.chargerType]?.state === 'wallbox-quasar-1'
-    );
+  // Only the Quasar stays under remote control after the app has stopped, and
+  // only if the Wallbox app does not have control already.
+  private get _staysLocked(): boolean {
+    return isQuasar(this.hass) && !isReleased(this.hass);
   }
 
   protected render() {
@@ -42,7 +39,7 @@ export class StopAppDialog extends DialogBase {
         .headerTitle=${isNew ? header : null}
       >
         <ha-markdown breaks .content=${tp('how')}></ha-markdown>
-        ${this._hasQuasar
+        ${this._staysLocked
           ? html`
               <ha-alert alert-type="warning" .title=${tp('quasar-title')}>
                 ${tp('quasar')}

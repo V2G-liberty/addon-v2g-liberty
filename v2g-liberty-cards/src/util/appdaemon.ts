@@ -17,12 +17,22 @@ export function callFunction(
   timeoutInMillsec: number = 60 * 1000
 ): Promise<{ [key: string]: any }> {
   return new Promise(async (resolve, reject) => {
-    const unsubscribe = await hass.connection.subscribeEvents<HassEvent>(
-      onResult,
-      `${eventName}.result`
-    );
-    hass.callApi('POST', `events/${eventName}`, args);
-    const timeoutId = setTimeout(onTimeout, timeoutInMillsec);
+    let unsubscribe = () => {};
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    try {
+      unsubscribe = await hass.connection.subscribeEvents<HassEvent>(
+        onResult,
+        `${eventName}.result`
+      );
+      timeoutId = setTimeout(onTimeout, timeoutInMillsec);
+      await hass.callApi('POST', `events/${eventName}`, args);
+    } catch (error) {
+      // Refused, for one because Home Assistant allows this to administrators
+      // only. Without this the caller would wait for ever.
+      clearTimeout(timeoutId);
+      unsubscribe();
+      reject(error);
+    }
 
     function onResult(event: HassEvent): void {
       clearTimeout(timeoutId);

@@ -2,6 +2,7 @@
   "compilerOptions": {
     "isolatedModules": true,
     "target": "es2017",
+    "lib": ["es2020", "dom", "dom.iterable"],
     "moduleResolution": "node",
     "resolveJsonModule": true,
     "experimentalDecorators": true,

@@ -94,6 +94,10 @@ export class PingCard extends LitElement {
   }
 
   async _ping() {
+    // Home Assistant lets only administrators ping the add-on. For anyone else
+    // a refused ping would look like an add-on that is down.
+    if (this.hass?.user?.is_admin === false) return;
+
     // While Home Assistant itself is away, a failing ping says nothing about the
     // add-on: it travels over the very connection that is down. Do not even try,
     // and leave an already-shown toast alone -- if the add-on really was

@@ -49,6 +49,9 @@ class HAUIManager:
             "charger_control_change", self._handle_charger_control_change
         )
         self.event_bus.add_event_listener(
+            "charger_handover_busy_change", self._handle_charger_handover_busy_change
+        )
+        self.event_bus.add_event_listener(
             "charge_power_change", self._handle_charge_power_change
         )
         self.event_bus.add_event_listener(
@@ -146,6 +149,14 @@ class HAUIManager:
         """Show whether the user has given control to the charger's own app."""
         await self.__update_ha_entity(
             entity_id="binary_sensor.charger_released", new_value=is_released
+        )
+
+    async def _handle_charger_handover_busy_change(self, is_busy: bool):
+        """Show that control of the charger is changing hands. An entity of its
+        own: as an attribute of the one above, two updates at the same time
+        could overwrite each other."""
+        await self.__update_ha_entity(
+            entity_id="binary_sensor.charger_handover_busy", new_value=is_busy
         )
 
     async def _update_today_energy_sensors(

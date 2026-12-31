@@ -505,6 +505,45 @@
           "failed": "Detection failed. You can select the phase manually.",
           "timeout": "Detection timed out. You can select the phase manually."
         }
+      },
+      "control": {
+        "notice": "The charger is controlled by the Wallbox app",
+        "released": "The charger can start charging by itself when a car is plugged in. Schedules, reservations and the protection of your grid connection do not work.",
+        "busy": "Control of the charger is changing hands. This can take up to a minute.",
+        "give": {
+          "header": "Give control to the Wallbox app",
+          "button": "Give control to the Wallbox app",
+          "anyway": "Give control anyway",
+          "checking": "Checking the maximum power of the charger…",
+          "overload-title": "This charger can overload your grid connection",
+          "overload": "The charger is set to %{max} W. Your grid connection allows %{capacityW} W (%{capacityA} A) per phase. A lower limit in the Wallbox app is only temporary. For a permanent limit, consult an installer.",
+          "last-known": "The charger did not answer just now: this is its last known maximum.",
+          "within-last-known": "The charger did not answer just now. Its last known maximum, %{max} W, is within the capacity of your grid connection.",
+          "not-compared": "V2G Liberty could not check whether the charger can overload your grid connection. Check that the charger is not set higher than your main fuse allows.",
+          "what": "V2G Liberty stops charging and gives control to the Wallbox app. V2G Liberty then only reads the charger.",
+          "starts-title": "The charger can start charging by itself",
+          "starts": "Depending on the settings in the Wallbox app, it starts as soon as a car is plugged in.",
+          "starts-unprotected": "V2G Liberty does not protect your grid connection against overload.",
+          "starts-not-applied": "The schedules, reservations and minimum charge level of V2G Liberty do not apply.",
+          "until": "V2G Liberty takes control again when you ask for it here, when another charge mode is chosen, and every time it restarts.",
+          "error": {
+            "no_response": "The charger does not respond. V2G Liberty keeps control and is in Pause. Check that the charger is switched on and connected to the network, then try again.",
+            "timeout": "No answer yet. V2G Liberty may still be working on it: wait a moment before you try again.",
+            "charge_mode_changed": "Another charge mode was chosen meanwhile, so V2G Liberty keeps control.",
+            "phase_detection_running": "The phase detection is running. Try again when it is done.",
+            "no_handover": "This charger has no app to give control to."
+          }
+        },
+        "take": {
+          "header": "Take over from the Wallbox app",
+          "button": "Take over",
+          "why": "That is why the charge modes, Unplug, schedules, reservations and the protection of your grid connection do not work.",
+          "after": "After this, V2G Liberty is in Pause. Then choose the charge mode you want.",
+          "error": {
+            "no_response": "The charger does not respond. The Wallbox app still has control. Check that the charger is switched on and connected to the network, then try again.",
+            "timeout": "No answer yet. V2G Liberty may still be working on it: wait a moment before you try again."
+          }
+        }
       }
     },
     "dialogs": {
@@ -627,5 +666,13 @@
         "check-values": "The name and the values below belong to the car that is registered now. Check them for the new car before you save."
       }
     }
+  },
+  "charge-mode-card": {
+    "auto": "Auto",
+    "charge": "Charge",
+    "discharge": "Discharge",
+    "pause": "Pause",
+    "unplug": "Unplug",
+    "pause-tooltip": "No charging or discharging until you choose another mode. Want to use the Wallbox app for charging? Hand over control in the charger settings."
   }
 }

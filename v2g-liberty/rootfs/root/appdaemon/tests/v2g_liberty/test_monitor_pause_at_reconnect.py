@@ -29,6 +29,16 @@ def mock_notifier():
 
 @pytest.fixture
 def monitor(mock_hass, mock_event_bus, mock_notifier):
+    """Running for a while: the driver has reported the connection before."""
+    monitor = MonitorPauseAtReconnect(mock_hass, mock_event_bus, mock_notifier)
+    monitor._is_connection_known = True
+    return monitor
+
+
+@pytest.fixture
+def started_monitor(mock_hass, mock_event_bus, mock_notifier):
+    """Just started: nothing reported yet."""
+    mock_hass.get_state.return_value = "Stop"
     return MonitorPauseAtReconnect(mock_hass, mock_event_bus, mock_notifier)
 
 
@@ -402,3 +412,30 @@ async def test_no_prompt_while_released_and_again_after_taking_over(
     await monitor._handle_charger_control_change(is_released=False)
     await monitor._handle_connected_state_change(True)
     mock_notifier.notify_user.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_no_prompt_for_a_car_that_is_connected_at_the_start(
+    started_monitor, mock_hass, mock_notifier
+):
+    """A restart in Pause is not a reconnect: no prompt, and no switch to
+    Automatic ten minutes later."""
+    await started_monitor._handle_connected_state_change(True)
+    mock_notifier.notify_user.assert_not_called()
+    mock_hass.run_in.assert_not_awaited()
+
+    # Unplugged and plugged in again it is one.
+    await started_monitor._handle_connected_state_change(False)
+    await started_monitor._handle_connected_state_change(True)
+    mock_notifier.notify_user.assert_called_once()
+    mock_hass.run_in.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_prompt_for_the_first_car_after_a_start_without_one(
+    started_monitor, mock_hass, mock_notifier
+):
+    await started_monitor._handle_connected_state_change(False)
+    await started_monitor._handle_connected_state_change(True)
+    mock_notifier.notify_user.assert_called_once()
+    mock_hass.run_in.assert_awaited_once()

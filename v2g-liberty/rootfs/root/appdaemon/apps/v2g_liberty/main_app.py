@@ -231,6 +231,8 @@ class V2Gliberty:
         self.event_bus.add_event_listener(
             "charger_control_change", self.__handle_charger_control_change
         )
+        # A restart during a handover must not leave the charge modes blocked.
+        self.__set_handover_busy(False)
 
         self.event_bus.add_event_listener(
             "is_car_connected", self._update_car_connected
@@ -289,6 +291,11 @@ class V2Gliberty:
             if charge_mode == "Stop":
                 self.__log("Charge_mode == 'Stop' -> Setting EVSE client to in_active!")
                 await self.evse_client_app.set_inactive()
+                if (
+                    v2g_args == "initialise"
+                    and self.evse_client_app.user_had_control_at_start
+                ):
+                    self.__notify_control_taken_back()
             else:
                 self.__log("Charge_mode != 'Stop' -> Setting EVSE client to active!")
                 await self.evse_client_app.set_active()
@@ -1568,6 +1575,8 @@ class V2Gliberty:
             self.charger_problem_is_handled = False
             self.charge_mode_before_charger_problem = None
             await self.evse_client_app.set_active()
+            # It says that V2G Liberty is in Pause.
+            self.notifier.dismiss_sticky_memo(self.CONTROL_TAKEN_BACK_MEMO_ID)
 
         await self.__clear_all_soc_chart_lines()
 
@@ -1685,42 +1694,68 @@ class V2Gliberty:
 
         await self.evse_client_app.stop_charging()
         await self.notifier.notify_user(
-            message="Charger is disconnected",
+            message="The car can be unplugged now",
             tag="charger_disconnected",
             send_to_all=True,
             ttl=5 * 60,
         )
 
     CHARGER_RELEASED_MEMO_ID = "charger_released"
+    CONTROL_TAKEN_BACK_MEMO_ID = "charger_control_taken_back"
+    # A forced SoC reading takes up to a minute, plus the writes around it. With
+    # the handover itself this must fit in the timeout of the dialog (180 s).
+    SOC_READING_MAX_WAIT_IN_SECONDS = 90
+
+    def __set_handover_busy(self, is_busy: bool):
+        self.event_bus.emit_event("charger_handover_busy_change", is_busy=is_busy)
+
+    async def __wait_for_soc_reading(self):
+        """Let a forced SoC reading finish: it starts and stops the charger,
+        which must not end up in the middle of a handover. The driver is looked
+        up every time, as saving the charger settings replaces it."""
+        if not self.evse_client_app.try_get_new_soc_in_process:
+            return
+        self.__log("Waiting for the SoC reading to finish.")
+        self.__set_handover_busy(True)
+        for _ in range(self.SOC_READING_MAX_WAIT_IN_SECONDS):
+            await asyncio.sleep(1)
+            if not self.evse_client_app.try_get_new_soc_in_process:
+                return
 
     async def __give_charger_control(self, event, data, kwargs):
         """Give control to the charger's own app, by request from the UI. Ends
         in Pause, also when it fails: the charger has been stopped by then.
         Unless the user chose another charge mode meanwhile: that stands."""
         async with self.charger_control_lock:
+            await self.__wait_for_soc_reading()
             evse = self.evse_client_app
             refusal = None
             if not evse.CAN_GIVE_CONTROL:
-                refusal = "This charger has no app to give control to."
+                refusal = "no_handover"
             elif ChargerPhaseDetector.is_running():
-                refusal = "The phase detection is running. Try again when it is done."
+                refusal = "phase_detection_running"
             elif evse.try_get_new_soc_in_process:
-                refusal = "The car's charge level is being read. Try again in a minute."
+                refusal = "timeout"
             if refusal is not None:
                 self.__log(f"Not giving control: {refusal}")
+                self.__set_handover_busy(False)
                 self.hass.fire_event(
                     "give_charger_control.result", success=False, error=refusal
                 )
                 return
 
-            # Or a charger that recovers from a problem would go back to
-            # Automatic, and take control back unasked.
-            self.charge_mode_before_charger_problem = None
-            error = await evse.give_control()
-            self.__log(f"Gave control to the charger's own app, {error=}.")
-            is_mode_changed = error == evse.CHARGE_MODE_CHANGED
-            if not is_mode_changed:
-                await self.__set_charge_mode_in_ui("Stop")
+            self.__set_handover_busy(True)
+            try:
+                # Or a charger that recovers from a problem would go back to
+                # Automatic, and take control back unasked.
+                self.charge_mode_before_charger_problem = None
+                error = await evse.give_control()
+                self.__log(f"Gave control to the charger's own app, {error=}.")
+                is_mode_changed = error == evse.CHARGE_MODE_CHANGED
+                if not is_mode_changed:
+                    await self.__set_charge_mode_in_ui("Stop")
+            finally:
+                self.__set_handover_busy(False)
             self.hass.fire_event(
                 "give_charger_control.result", success=error is None, error=error
             )
@@ -1730,31 +1765,47 @@ class V2Gliberty:
                 await evse.set_inactive()
 
     async def __take_charger_control(self, event, data, kwargs):
-        """Take control back from the charger's own app; stays in Pause."""
+        """Take control back from the charger's own app; stays in Pause. The UI
+        sees in the entities how it went: released still, or no longer."""
         async with self.charger_control_lock:
             evse = self.evse_client_app
-            error = await evse.take_control() if evse.is_released else None
+            self.__set_handover_busy(True)
+            try:
+                error = await evse.take_control() if evse.is_released else None
+            finally:
+                self.__set_handover_busy(False)
             self.__log(f"Took control of the charger, {error=}.")
-            self.hass.fire_event(
-                "take_charger_control.result", success=error is None, error=error
-            )
 
     def __handle_charger_control_change(self, is_released: bool):
         """A notification in HA for as long as the charger is released."""
         if not is_released:
             self.notifier.dismiss_sticky_memo(self.CHARGER_RELEASED_MEMO_ID)
             return
+        self.notifier.dismiss_sticky_memo(self.CONTROL_TAKEN_BACK_MEMO_ID)
         self.notifier.post_sticky_memo(
             title="The charger is controlled by the Wallbox app",
             message=(
-                "V2G Liberty is paused and does not control the charger. The "
-                "charger starts by itself when a car is plugged in, and V2G "
-                "Liberty does not keep it within the capacity of your grid "
-                "connection.\n\n"
-                "To use V2G Liberty again, choose *Take over* on the Charger "
-                "card on its Settings page."
+                "The charger can start charging by itself when a car is plugged "
+                "in. Schedules, reservations and the protection of your grid "
+                "connection do not work.\n\n"
+                "Open V2G Liberty and choose *Take over* to change this. This "
+                "notification then disappears."
             ),
             memo_id=self.CHARGER_RELEASED_MEMO_ID,
+        )
+
+    def __notify_control_taken_back(self):
+        """The app takes control at every start. Someone who was using the
+        Wallbox app would only notice that it is refused."""
+        self.notifier.post_sticky_memo(
+            title="V2G Liberty has taken control of the charger",
+            message=(
+                "The Wallbox app had control, but V2G Liberty takes it back at "
+                "every start. V2G Liberty is in Pause.\n\n"
+                "To use the Wallbox app, choose *Give control to the Wallbox "
+                "app* on the Charger card on the Settings page."
+            ),
+            memo_id=self.CONTROL_TAKEN_BACK_MEMO_ID,
         )
 
     ######################################################################

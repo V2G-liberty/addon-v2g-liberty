@@ -16,6 +16,7 @@ from dev_tools.charger_scenarios import (
     QUASAR_1,
     REG_ACTION,
     REG_ACTUAL_POWER,
+    REG_CONTROL,
     REG_ERROR_1,
     REG_FIRMWARE,
     REG_MAX_POWER,
@@ -63,6 +64,8 @@ class FakeModbusClient:
 def make_emulator(fake, **over):
     e = object.__new__(ChargerEmulator)
     e.log = lambda *a, **k: None
+    e.shown = []  # (entity, state) as shown in HA
+    e.set_state = lambda entity, state=None, **k: e.shown.append((entity, state))
     e._client = fake
     e._host = "test"
     e._port = 5020
@@ -329,3 +332,25 @@ async def test_frozen_scenario_seeds_a_connected_car():
     await e._apply_scenario("error_state")
     assert fake.store[REG_SOC] == 42
     assert fake.store[REG_STATE] == STATE_ERROR  # scenario override wins
+
+
+# --- who has control ---------------------------------------------------------
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["normal", "error_state"])
+@pytest.mark.parametrize("car_connected", [True, False])
+async def test_shows_who_has_control(scenario, car_connected):
+    fake = FakeModbusClient({REG_CONTROL: 1})
+    e = make_emulator(fake, scenario=scenario, car_connected=car_connected)
+
+    def shown():
+        return [s for entity, s in e.shown if entity == e._CONTROL_ENTITY]
+
+    await e._tick()
+    await e._tick()
+    assert shown() == ["V2G Liberty"]  # once per change
+
+    fake.store[REG_CONTROL] = 0
+    await e._tick()
+    assert shown() == ["V2G Liberty", "Wallbox app"]
+    assert e._status_details() == " control=Wallbox app"
+    assert fake.store[REG_CONTROL] == 0  # read only
