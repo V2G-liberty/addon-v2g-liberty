@@ -50,9 +50,16 @@ class UnidirectionalEVSE(AsyncIOEventEmitter, ABC):
     # give_control() and take_control(). Only the Quasar has that handover.
     CAN_GIVE_CONTROL: bool = False
 
-    # The answer of give_control() when the user chose another charge mode
-    # while control was being given: that choice stands.
-    CHARGE_MODE_CHANGED: str = "The charge mode was changed meanwhile."
+    # Why give_control() or take_control() did not work. Codes: the UI has the
+    # texts, in the user's language.
+    NO_RESPONSE: str = "no_response"
+    # The user chose another charge mode while control was being given: that
+    # choice stands.
+    CHARGE_MODE_CHANGED: str = "charge_mode_changed"
+
+    # Whether the charger's own app had control when this driver connected.
+    # The app takes control at every start, so the user has to hear of it.
+    user_had_control_at_start: bool = False
 
     # The number of phases the charger uses, when the driver knows it. The
     # phase detection refuses a result with another number: a symmetric

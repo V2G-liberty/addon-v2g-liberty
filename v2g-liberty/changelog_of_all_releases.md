@@ -5,12 +5,17 @@ That file also contains possible changes that the next release might include.
 
 ## 0.9.3 (unreleased)
 
+### Added
+
+- 🚀 FEAT: Give control of the Quasar to the Wallbox app, and take it back (#622)
+
 ### Fixed
 
 - 🪲 BUG: A Wallbox Quasar that reports 7600 W (set to 32 A) was refused at every start (#615)
 - 🪲 BUG: Settings: Stop gave an error; it is now in a menu with Reset, Restart is gone (#619)
 - 🪲 BUG: The Quasar no longer charges by itself when a car is plugged in during Pause (#620)
 - 🪲 BUG: Pause while the car's SoC was being read gave a false charger error (#620)
+- 🪲 BUG: A restart during Pause with the car plugged in no longer switches to Automatic (#622)
 
 ## 0.9.2 (unreleased)
 

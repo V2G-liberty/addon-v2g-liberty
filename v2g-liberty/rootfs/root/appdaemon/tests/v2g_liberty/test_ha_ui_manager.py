@@ -35,7 +35,7 @@ def ha_ui_manager(hass, event_bus):
 async def test_initialization(ha_ui_manager, event_bus):
     assert ha_ui_manager.hass is not None
     assert ha_ui_manager.event_bus is not None
-    assert event_bus.add_event_listener.call_count == 10
+    assert event_bus.add_event_listener.call_count == 11
 
 
 @pytest.mark.asyncio
@@ -153,4 +153,13 @@ async def test_handle_charger_control_change(ha_ui_manager, hass, is_released, s
     await ha_ui_manager._handle_charger_control_change(is_released=is_released)
     hass.set_state.assert_awaited_with(
         "binary_sensor.charger_released", state=state, attributes={}
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_busy, state", [(True, "on"), (False, "off")])
+async def test_handle_charger_handover_busy_change(ha_ui_manager, hass, is_busy, state):
+    await ha_ui_manager._handle_charger_handover_busy_change(is_busy=is_busy)
+    hass.set_state.assert_awaited_with(
+        "binary_sensor.charger_handover_busy", state=state, attributes={}
     )

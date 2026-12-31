@@ -47,6 +47,17 @@ export const chargerMaxChargingPower =
 export const chargerMaxDischargingPower =
   'input_number.charger_max_discharging_power';
 export const chargerType = 'input_text.charger_type';
+// On while the user has given control to the charger's own app.
+export const chargerReleased = 'binary_sensor.charger_released';
+// On while control of the charger is changing hands, up to about a minute.
+export const chargerHandoverBusy = 'binary_sensor.charger_handover_busy';
+
+// Charge mode: four toggles that behave as radio buttons, by automations in
+// the package.
+export const chargeModeAutomatic = 'input_boolean.chargemodeautomatic';
+export const chargeModeCharge = 'input_boolean.chargemodemaxboostnow';
+export const chargeModeDischarge = 'input_boolean.chargemodemaxdischarge';
+export const chargeModePause = 'input_boolean.chargemodeoff';
 
 // Grid connection
 // Written by the fuse guard: the charge limit in W, with the discharge limit,

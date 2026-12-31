@@ -19,6 +19,9 @@ class MonitorPauseAtReconnect:
     ``AUTO_SWITCH_TIMEOUT_SECONDS`` the charge mode is switched to Automatic
     automatically. Without this a forgotten Pause would leave the reconnected
     car uncharged.
+
+    A car that is already connected when the app starts was not reconnected, so
+    it gets no prompt.
     """
 
     hass: Hass = None
@@ -39,6 +42,9 @@ class MonitorPauseAtReconnect:
     # One-shot: the main app is lifting a Stop it forced itself and the connect
     # that follows must not draw a prompt. See skip_next_reconnect_prompt.
     _skip_next_reconnect_prompt: bool = False
+    # The driver reports the connection at every start as if it just changed, so
+    # the first report only tells how things stand.
+    _is_connection_known: bool = False
 
     def __init__(self, hass: Hass, event_bus: EventBus, notifier: Notifier):
         self.hass = hass
@@ -166,6 +172,9 @@ class MonitorPauseAtReconnect:
         await self.hass.turn_on("input_boolean.chargemodeautomatic")
 
     async def _handle_connected_state_change(self, is_car_connected: bool):
+        is_first_report = not self._is_connection_known
+        self._is_connection_known = True
+
         if not is_car_connected:
             # Car was disconnected, no need to notify now. Drop any pending
             # auto-switch fallback from an earlier reconnect.
@@ -184,6 +193,10 @@ class MonitorPauseAtReconnect:
         if self._skip_next_reconnect_prompt:
             self._skip_next_reconnect_prompt = False
             self.__log("Reconnect prompt skipped: the app is restoring the mode.")
+            return
+
+        if is_first_report:
+            self.__log("Reconnect prompt skipped: connected since before the start.")
             return
 
         charge_mode = await self.hass.get_state("input_select.charge_mode", None)

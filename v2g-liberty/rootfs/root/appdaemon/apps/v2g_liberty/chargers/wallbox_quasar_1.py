@@ -421,6 +421,14 @@ class WallboxQuasar1Client(BidirectionalEVSE):
 
         self.modbus_exception_counter = 0
 
+        if not self._is_released:
+            # Before anything here takes control: complete_init() may.
+            control = await self._modbus_read(
+                address=self.SET_CHARGER_CONTROL_REGISTER, source="initialise_charger"
+            )
+            self.user_had_control_at_start = control == [self.CONTROL_TYPES["user"]]
+            self._log(f"Who had control: {control=}, {self.CONTROL_TYPES=}.")
+
         max_available_power_by_charger = await self._force_get_register(
             address=self.MAX_AVAILABLE_POWER_REGISTER,
             min_value_at_forced_get=self.CHARGE_POWER_LOWER_LIMIT,
@@ -536,16 +544,15 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         plugged in. From here on the app only reads, until take_control() or
         set_active(). Not stored: a new driver starts in control.
 
-        Returns None when done, otherwise a text on why not. After a failure
+        Returns None when done, otherwise a code for why not. After a failure
         the driver is inactive and the caller should call set_inactive(), as
         it is not known what reached the charger. Not after
         CHARGE_MODE_CHANGED: the driver is active then.
         """
         if self._is_released:
             return None
-        failed = "The charger does not respond."
         if not self._mb_client.is_initialised:
-            return failed
+            return self.NO_RESPONSE
         self._log("giving control to the user")
         self._am_i_active = False
         self.requested_charge_power = None
@@ -560,7 +567,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
             if self._am_i_active:
                 return self.CHARGE_MODE_CHANGED
             if res is None:
-                return failed
+                return self.NO_RESPONSE
             if res.isError():
                 self._log(f"Charger refused {value} at {address}.", level="WARNING")
         # Raised before the write: a command still on its way must not land
@@ -579,13 +586,13 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         self._is_control_unsure = res is None or res.isError()
         if self._is_control_unsure:
             self._is_released = False
-            return failed
+            return self.NO_RESPONSE
         self._publish_control()
         return None
 
     async def take_control(self) -> str | None:
         """Take a released charger back; ends inactive (charge mode Stop).
-        Returns None when done, otherwise a text on why not: the charger then
+        Returns None when done, otherwise a code for why not: the charger then
         stays released."""
         if not self._is_released:
             return None
@@ -603,7 +610,7 @@ class WallboxQuasar1Client(BidirectionalEVSE):
         if res is None or res.isError():
             self._is_released = True
             self._is_control_unsure = True
-            return "The charger does not respond."
+            return self.NO_RESPONSE
         self._publish_control()
         await self.set_inactive()
         return None

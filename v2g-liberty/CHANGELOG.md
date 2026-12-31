@@ -25,10 +25,17 @@
    Check the host name or IP address under *Charger*: it should now be the address of the charger
    itself. Then set up your grid connection (step 3). Until you do, there is no limit at all, not
    even the load balancer's.
+6. **Use the Wallbox app during Pause? Give it control first.**<br>
+   V2G Liberty now keeps control of the Wallbox Quasar in Pause, so the Wallbox app is refused.
+   In V2G Liberty's settings, under *Charger*, choose *Give control to the Wallbox app*.
 
 # What's changed?
 
 ## 0.9.3 (unreleased)
+
+### Added
+
+- 🚀 FEAT: Give control of the Quasar to the Wallbox app, and take it back (#622)
 
 ### Fixed
 
@@ -36,6 +43,7 @@
 - 🪲 BUG: Settings: Stop gave an error; it is now in a menu with Reset, Restart is gone (#619)
 - 🪲 BUG: The Quasar no longer charges by itself when a car is plugged in during Pause (#620)
 - 🪲 BUG: Pause while the car's SoC was being read gave a false charger error (#620)
+- 🪲 BUG: A restart during Pause with the car plugged in no longer switches to Automatic (#622)
 
 ## 0.9.2 (unreleased)
 

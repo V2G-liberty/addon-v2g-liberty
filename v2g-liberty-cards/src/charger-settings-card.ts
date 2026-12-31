@@ -8,8 +8,13 @@ import { partial, setLanguage } from './util/translate';
 import { elapsedTimeSince } from './util/time';
 import { callFunction } from './util/appdaemon';
 import { styles } from './card.styles';
-import { showChargerSettingsDialog } from './show-dialogs';
+import {
+  showChargerSettingsDialog,
+  showGiveControlDialog,
+  showTakeControlDialog,
+} from './show-dialogs';
 import * as entityIds from './entity-ids';
+import { isHandoverBusy, isQuasar, isReleased } from './util/charger-control';
 import { ResultSubscriptions } from './util/result-subscriptions';
 
 const tp = partial('settings.charger');
@@ -32,6 +37,8 @@ export class ChargerSettingsCard extends LitElement {
   @state() private _chargerMaxChargingPower: HassEntity;
   @state() private _chargerMaxDischargingPower: HassEntity;
   @state() private _fuseGuardLimit: HassEntity;
+  @state() private _isReleased = false;
+  @state() private _isHandoverBusy = false;
 
   // Charger phase (from JSON settings, not HA entity)
   @state() private _connectedToPhase: number | number[] | null = null;
@@ -72,6 +79,8 @@ export class ChargerSettingsCard extends LitElement {
     this._chargerMaxDischargingPower =
       hass.states[entityIds.chargerMaxDischargingPower];
     this._fuseGuardLimit = hass.states[entityIds.fuseGuardLimit];
+    this._isReleased = isReleased(hass);
+    this._isHandoverBusy = isHandoverBusy(hass);
   }
 
   render() {
@@ -111,7 +120,8 @@ export class ChargerSettingsCard extends LitElement {
         ${renderEntityRow(this._chargerPort)}
         ${this._renderMaxChargeConfiguration()}
         ${this._renderChargerPhase()}
-        ${this._renderGridLimit()}
+        ${this._isReleased ? nothing : this._renderGridLimit()}
+        ${this._renderControl()}
       </div>
       <div class="card-actions">
         ${renderButton(
@@ -120,7 +130,40 @@ export class ChargerSettingsCard extends LitElement {
           true,
           this._hass.localize('ui.common.edit')
         )}
+        ${isQuasar(this._hass) && !this._isReleased
+          ? renderButton(
+              this._hass,
+              () => showGiveControlDialog(this),
+              false,
+              tp('control.give.button'),
+              this._isHandoverBusy,
+              'give-control'
+            )
+          : nothing}
       </div>
+    `;
+  }
+
+  // Who controls the charger, when that is not V2G Liberty.
+  private _renderControl() {
+    if (this._isHandoverBusy) {
+      return html`<ha-alert alert-type="info">${tp('control.busy')}</ha-alert>`;
+    }
+    if (!this._isReleased) return nothing;
+    return html`
+      <ha-alert alert-type="warning" .title=${tp('control.notice')}>
+        ${tp('control.released')}
+        <div class="take-over">
+          ${renderButton(
+            this._hass,
+            () => showTakeControlDialog(this),
+            true,
+            tp('control.take.button'),
+            false,
+            'take-over'
+          )}
+        </div>
+      </ha-alert>
     `;
   }
 
@@ -253,6 +296,16 @@ export class ChargerSettingsCard extends LitElement {
     css`
         .name {
           font-weight: bold;
+        }
+        .card-actions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        .take-over {
+          display: flex;
+          justify-content: flex-end;
+          padding-top: 8px;
         }
       `
   ];
