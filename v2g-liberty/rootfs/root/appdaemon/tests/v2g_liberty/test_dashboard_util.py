@@ -27,6 +27,25 @@ GENERIC = (14, 14)
         ([14, 30], GENERIC, TIBBER, [[58, 70], 30]),
         ([{"sensor": 14}], GENERIC, TIBBER, [{"sensors": [58, 70]}]),
         ([[58, 70], 30], TIBBER, GENERIC, [[14], 30]),
+        # Two graphs that would become the same one, and back
+        ([58, 70, 5], TIBBER, GENERIC, [14, 5]),
+        ([14, 5], GENERIC, TIBBER, [[58, 70], 5]),
+        (
+            [{"title": "Prices", "plots": [{"sensor": 58}, {"sensor": 70}]}],
+            TIBBER,
+            GENERIC,
+            [{"title": "Prices", "plots": [{"sensor": 14}]}],
+        ),
+        # Not left out: it shows more than prices
+        ([58, [70, 5]], TIBBER, GENERIC, [14, [14, 5]]),
+        (
+            [58, {"plots": [{"sensor": 70}, {"asset": 1, "flex-model": "soc-max"}]}],
+            TIBBER,
+            GENERIC,
+            [14, {"plots": [{"sensor": 14}, {"asset": 1, "flex-model": "soc-max"}]}],
+        ),
+        # Not left out: the user had this repeat already
+        ([[58, 70], 58], TIBBER, ZONNEPLAN, [[1244, 1245], 1244]),
         # Suppliers that share a sensor
         ([[437, 1261]], (437, 1261), (437, 438), [[437, 438]]),
         # A graph that compares suppliers shows none of them twice
