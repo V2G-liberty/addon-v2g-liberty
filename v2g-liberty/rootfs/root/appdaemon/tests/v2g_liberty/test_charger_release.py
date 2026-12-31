@@ -573,7 +573,8 @@ async def test_a_charge_mode_chosen_during_the_handover_stands(app):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("why", ["no handover", "phase detection", "soc reading"])
-async def test_a_refusal_changes_nothing(app, why):
+async def test_a_refusal_changes_nothing(app, monkeypatch, why):
+    monkeypatch.setattr(app, "SOC_READING_MAX_WAIT_IN_SECONDS", 0)
     app.evse_client_app.CAN_GIVE_CONTROL = why != "no handover"
     app.evse_client_app.try_get_new_soc_in_process = why == "soc reading"
     with patch(
@@ -585,7 +586,42 @@ async def test_a_refusal_changes_nothing(app, why):
     app.evse_client_app.give_control.assert_not_awaited()
     app.hass.turn_on.assert_not_awaited()
     assert app.hass.fire_event.call_args.kwargs["success"] is False
-    assert _busy(app) == []
+    assert _busy(app)[-1] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_replaced", [False, True])
+async def test_giving_control_waits_for_a_soc_reading(app, monkeypatch, is_replaced):
+    """The reading starts and stops the charger, so it has to finish first. A
+    save of the settings replaces the driver meanwhile: the new one counts."""
+    old = app.evse_client_app
+    old.try_get_new_soc_in_process = True
+    new = MagicMock(
+        CAN_GIVE_CONTROL=True,
+        try_get_new_soc_in_process=False,
+        give_control=AsyncMock(return_value=None),
+    )
+    sleeps = []
+
+    async def sleep(seconds):
+        old.give_control.assert_not_awaited()
+        assert _busy(app) == [True]
+        sleeps.append(seconds)
+        if len(sleeps) == 3:
+            if is_replaced:
+                app.evse_client_app = new
+            else:
+                old.try_get_new_soc_in_process = False
+
+    monkeypatch.setattr("apps.v2g_liberty.main_app.asyncio.sleep", sleep)
+    await _give(app)
+
+    assert len(sleeps) == 3
+    app.evse_client_app.give_control.assert_awaited_once()
+    app.hass.fire_event.assert_called_once_with(
+        "give_charger_control.result", success=True, error=None
+    )
+    assert _busy(app)[-1] is False
 
 
 @pytest.mark.asyncio

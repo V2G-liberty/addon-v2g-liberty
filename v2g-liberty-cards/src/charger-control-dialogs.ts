@@ -22,8 +22,11 @@ export const takeControlTagName = 'take-charger-control-dialog';
 
 const tp = partial('settings.charger.control');
 
-// The charger answers slowly: 35 to 55 seconds were measured.
-const HANDOVER_TIMEOUT_MS = 120 * 1000;
+// The charger can answer slowly: 35 to 55 seconds were measured. Before that,
+// the app lets a reading of the car's charge level finish: up to 90 seconds.
+const HANDOVER_TIMEOUT_MS = 180 * 1000;
+// Nothing is wrong: trying again later is enough.
+const TEMPORARY_ERRORS = ['timeout', 'phase_detection_running'];
 const NOMINAL_VOLTAGE = 230;
 
 /** What giving and taking control of the charger have in common. */
@@ -91,7 +94,8 @@ abstract class ChargerControlDialog extends DialogBase {
     const text =
       tp(`${this._action}.error.${this._error}`) ??
       tp(`${this._action}.error.no_response`);
-    return html`<ha-alert alert-type="error">${text}</ha-alert>`;
+    const type = TEMPORARY_ERRORS.includes(this._error) ? 'warning' : 'error';
+    return html`<ha-alert alert-type=${type}>${text}</ha-alert>`;
   }
 
   protected render() {
@@ -220,7 +224,9 @@ export class GiveChargerControlDialog extends ChargerControlDialog {
       ${this._renderCapacityCheck()}
       <p>${tp('give.what')}</p>
       <ha-alert alert-type="warning" .title=${tp('give.starts-title')}>
-        ${tp('give.starts')}
+        ${tp('give.starts')}<br />
+        ${tp('give.starts-unprotected')}<br />
+        ${tp('give.starts-not-applied')}
       </ha-alert>
       <p class="secondary">${tp('give.until')}</p>
     `;

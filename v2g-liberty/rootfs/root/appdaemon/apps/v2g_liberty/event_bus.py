@@ -72,7 +72,8 @@ class EventBus(AsyncIOEventEmitter):
 
     - `charger_handover_busy_change`:
         - **Description**: Whether control of the charger is changing hands, which can
-          take up to a minute. The UI blocks the charge modes meanwhile.
+          take up to a minute, and longer when a SoC reading has to finish first.
+          The UI blocks the charge modes meanwhile.
         - **Emitted by** main_app, also at every start (False)
         - **Arguments**:
             - `is_busy` (bool): True from the request until the charger has answered.

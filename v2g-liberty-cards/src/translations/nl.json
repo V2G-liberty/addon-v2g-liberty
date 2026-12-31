@@ -379,7 +379,7 @@
       },
       "control": {
         "notice": "De lader wordt bestuurd door de Wallbox-app",
-        "released": "De lader start vanzelf zodra er een auto wordt aangesloten. Schema's, reserveringen en de bescherming van je netaansluiting werken niet.",
+        "released": "De lader kan vanzelf gaan laden als er een auto wordt aangesloten. Schema's, reserveringen en de bescherming van je netaansluiting werken niet.",
         "busy": "De controle over de lader wordt overgedragen. Dit kan een minuut duren.",
         "give": {
           "header": "Geef de Wallbox-app controle",
@@ -387,20 +387,21 @@
           "anyway": "Toch controle geven",
           "checking": "Het maximale vermogen van de lader wordt gecontroleerd…",
           "overload-title": "Deze lader kan je netaansluiting overbelasten",
-          "overload": "De lader staat op %{max} W. Je netaansluiting kan %{capacityW} W (%{capacityA} A) per fase aan. Je kunt de maximale stroom in de Wallbox-app zelf eenvoudig verlagen naar %{capacityA} A, maar niet tijdens het laden.",
+          "overload": "De lader staat op %{max} W. Je netaansluiting kan %{capacityW} W (%{capacityA} A) per fase aan. Een lagere limiet in de Wallbox-app is maar tijdelijk. Wil je een blijvende limiet, overleg dan met een installateur.",
           "last-known": "De lader gaf zojuist geen antwoord: dit is het laatst bekende maximum.",
           "within-last-known": "De lader gaf zojuist geen antwoord. Het laatst bekende maximum, %{max} W, past binnen de capaciteit van je netaansluiting.",
-          "not-compared": "V2G Liberty kon niet nagaan of de lader je netaansluiting kan overbelasten. Controleer de maximale stroom in de Wallbox-app: die mag niet hoger zijn dan je hoofdzekering toelaat.",
+          "not-compared": "V2G Liberty kon niet nagaan of de lader je netaansluiting kan overbelasten. Controleer of de lader niet hoger staat dan je hoofdzekering toelaat.",
           "what": "V2G Liberty stopt met laden en geeft de controle aan de Wallbox-app. Daarna leest V2G Liberty de lader alleen nog uit.",
-          "starts-title": "De lader start vanzelf",
-          "starts": "Dat gebeurt zodra er een auto wordt aangesloten. Schema's, reserveringen en het minimale laadniveau gelden dan niet, en V2G Liberty beschermt je netaansluiting niet tegen overbelasting.",
+          "starts-title": "De lader kan vanzelf gaan laden",
+          "starts": "Afhankelijk van de instellingen in de Wallbox-app start hij zodra er een auto wordt aangesloten.",
+          "starts-unprotected": "V2G Liberty beschermt je netaansluiting niet tegen overbelasting.",
+          "starts-not-applied": "De schema's, reserveringen en het minimale laadniveau van V2G Liberty gelden niet.",
           "until": "V2G Liberty neemt de controle weer over als je daar hier om vraagt, als er een andere laadstand wordt gekozen, en bij elke herstart.",
           "error": {
             "no_response": "De lader reageert niet. V2G Liberty houdt de controle en staat op Pauze. Controleer of de lader aanstaat en met het netwerk is verbonden, en probeer het opnieuw.",
             "timeout": "Nog geen antwoord. Misschien is V2G Liberty er nog mee bezig: wacht even voordat je het opnieuw probeert.",
             "charge_mode_changed": "Er is intussen een andere laadstand gekozen, dus V2G Liberty houdt de controle.",
             "phase_detection_running": "De fasedetectie loopt. Probeer het opnieuw als die klaar is.",
-            "soc_being_read": "De laadstatus van de auto wordt gelezen. Probeer het over een minuut opnieuw.",
             "no_handover": "Deze lader heeft geen app om de controle aan te geven."
           }
         },
