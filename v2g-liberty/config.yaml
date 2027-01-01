@@ -16,7 +16,7 @@ homeassistant: "2026.5.0"
 homeassistant_api: true
 uart: true
 ports:
-  5050/tcp: 5050
+  5050/tcp: null
 watchdog: http://[HOST]:[PORT:5050]/aui/index.html#/
 map:
   - addon_config:rw
