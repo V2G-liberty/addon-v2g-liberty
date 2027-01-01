@@ -21654,11 +21654,14 @@ class $fcb07f75f9ef44be$export$fc44a86842da187a extends (0, $ab210b2da7b39b9d$ex
     // What the power limit is right now, from the fuse guard's sensor. The
     // sensor is unavailable while the guard is not active, which with the grid
     // connection active means the charger phase is not set; the charger card
-    // says so already, so this line then says nothing.
-    _renderPowerLimit() {
+    // says so already, so this line then says nothing. Next to an alert only a
+    // limit in force is shown: "no power limit" there reads as if the protection
+    // is off.
+    _renderPowerLimit(onlyInForce = false) {
         const limit = this._hass.states[$755a87c9ee93218f$export$450875a575e33980];
         if (!(0, $4dbea3927e6cdc74$export$3cb151ce5d43855b)(limit)) return 0, $f58f44579a4747ac$export$45b790e32b2810ee;
         const attrs = limit.attributes;
+        if (onlyInForce && !attrs.meter_stale && !attrs.limiting_phase) return 0, $f58f44579a4747ac$export$45b790e32b2810ee;
         const charge = Math.round(Number(limit.state));
         const discharge = Math.round(Number(attrs.discharge_limit_w ?? charge));
         const text = attrs.meter_stale ? $fcb07f75f9ef44be$var$tp('card.limit-blind', {
@@ -21687,7 +21690,7 @@ class $fcb07f75f9ef44be$export$fc44a86842da187a extends (0, $ab210b2da7b39b9d$ex
         }) : $fcb07f75f9ef44be$var$tp('card.problem-alert-generic')}
           </ha-alert>`;
         return (0, $f58f44579a4747ac$export$c0bb0b647f701bb5)`
-      <div class="card-content">${alert}${this._renderPowerLimit()}</div>
+      <div class="card-content">${alert}${this._renderPowerLimit(true)}</div>
       <div class="card-actions">
         ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this._hass, ()=>this._openDialog(), true, $fcb07f75f9ef44be$var$tp('card.fix'))}
       </div>
@@ -21707,7 +21710,7 @@ class $fcb07f75f9ef44be$export$fc44a86842da187a extends (0, $ab210b2da7b39b9d$ex
             names: names
         })}
         </ha-alert>
-        ${this._renderPowerLimit()}
+        ${this._renderPowerLimit(true)}
       </div>
       <div class="card-actions">
         ${(0, $4dbea3927e6cdc74$export$9b8b2ad360b4fa1b)(this._hass, ()=>this._openDialog(), true, $fcb07f75f9ef44be$var$tp('card.fix'))}

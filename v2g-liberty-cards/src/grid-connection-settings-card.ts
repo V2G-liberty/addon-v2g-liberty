@@ -231,8 +231,10 @@ export class GridConnectionSettingsCard extends LitElement {
   // What the power limit is right now, from the fuse guard's sensor. The
   // sensor is unavailable while the guard is not active, which with the grid
   // connection active means the charger phase is not set; the charger card
-  // says so already, so this line then says nothing.
-  private _renderPowerLimit() {
+  // says so already, so this line then says nothing. Next to an alert only a
+  // limit in force is shown: "no power limit" there reads as if the protection
+  // is off.
+  private _renderPowerLimit(onlyInForce = false) {
     const limit = this._hass.states[entityIds.fuseGuardLimit];
     if (!isFuseGuardActive(limit)) {
       return nothing;
@@ -242,6 +244,9 @@ export class GridConnectionSettingsCard extends LitElement {
       limiting_phase?: number | null;
       meter_stale?: boolean;
     };
+    if (onlyInForce && !attrs.meter_stale && !attrs.limiting_phase) {
+      return nothing;
+    }
     const charge = Math.round(Number(limit.state));
     const discharge = Math.round(Number(attrs.discharge_limit_w ?? charge));
     const text = attrs.meter_stale
@@ -271,7 +276,7 @@ export class GridConnectionSettingsCard extends LitElement {
               : tp('card.problem-alert-generic')}
           </ha-alert>`;
     return html`
-      <div class="card-content">${alert}${this._renderPowerLimit()}</div>
+      <div class="card-content">${alert}${this._renderPowerLimit(true)}</div>
       <div class="card-actions">
         ${renderButton(this._hass, () => this._openDialog(), true, tp('card.fix'))}
       </div>
@@ -292,7 +297,7 @@ export class GridConnectionSettingsCard extends LitElement {
             names,
           })}
         </ha-alert>
-        ${this._renderPowerLimit()}
+        ${this._renderPowerLimit(true)}
       </div>
       <div class="card-actions">
         ${renderButton(this._hass, () => this._openDialog(), true, tp('card.fix'))}
