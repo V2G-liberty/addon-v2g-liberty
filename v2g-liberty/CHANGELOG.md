@@ -44,6 +44,7 @@
 - 🪲 BUG: The Quasar no longer charges by itself when a car is plugged in during Pause (#620)
 - 🪲 BUG: Pause while the car's SoC was being read gave a false charger error (#620)
 - 🪲 BUG: A restart during Pause with the car plugged in no longer switches to Automatic (#622)
+- 🪲 BUG: Another supplier's prices now also show on the charger's FlexMeasures page (#624)
 
 ## 0.9.2 (unreleased)
 
