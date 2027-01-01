@@ -23,7 +23,7 @@
         "shared-title": "Sensor meer dan eens gekozen",
         "shared-alert": "Meer dan eens gekozen: %{sensors}. V2G Liberty ziet dan niet op elke fase wat je huishouden afneemt of teruglevert, en begrenst de lader niet op je netaansluiting. Kies voor elke fase en richting een eigen sensor.",
         "incomplete-title": "Nog niet volledig ingesteld",
-        "incomplete-alert": "%{set} van %{total} sensoren geselecteerd. Nog niet ingesteld: %{names}. Rond de configuratie af om te starten met monitoren.",
+        "incomplete-alert": "%{set} van %{total} sensoren geselecteerd. Nog niet ingesteld: %{names}. Rond de configuratie af.",
         "not-set-up": "Configureer je netaansluiting zodat V2G Liberty de energiepatronen van je huishouden leert — voor betere voorspellingen en slimmere schema's, en om klaar te zijn voor het einde van de saldering.",
         "set-up": "Instellen",
         "fix": "Herstel dit"

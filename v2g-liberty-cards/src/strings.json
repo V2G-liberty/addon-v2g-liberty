@@ -209,7 +209,7 @@
         "shared-title": "Sensor chosen more than once",
         "shared-alert": "Chosen more than once: %{sensors}. V2G Liberty then cannot see on every phase what your household draws or returns, and it does not limit the charger to your grid connection. Choose a separate sensor for each phase and direction.",
         "incomplete-title": "Not fully set up",
-        "incomplete-alert": "%{set} of %{total} sensors selected. Still missing: %{names}. Complete the setup to start monitoring.",
+        "incomplete-alert": "%{set} of %{total} sensors selected. Still missing: %{names}. Complete the setup.",
         "not-set-up": "Configure your grid connection so V2G Liberty learns your household energy patterns — for better predictions and smarter schedules, and to be ready for the end of net metering.",
         "set-up": "Set up",
         "fix": "Fix this"

@@ -271,7 +271,7 @@ export class GridConnectionSettingsCard extends LitElement {
               : tp('card.problem-alert-generic')}
           </ha-alert>`;
     return html`
-      <div class="card-content">${alert}</div>
+      <div class="card-content">${alert}${this._renderPowerLimit()}</div>
       <div class="card-actions">
         ${renderButton(this._hass, () => this._openDialog(), true, tp('card.fix'))}
       </div>
@@ -292,6 +292,7 @@ export class GridConnectionSettingsCard extends LitElement {
             names,
           })}
         </ha-alert>
+        ${this._renderPowerLimit()}
       </div>
       <div class="card-actions">
         ${renderButton(this._hass, () => this._openDialog(), true, tp('card.fix'))}
