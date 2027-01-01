@@ -18,6 +18,8 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: A restart during Pause with the car plugged in no longer switches to Automatic (#622)
 - 🪲 BUG: Another supplier's prices now also show on the charger's FlexMeasures page (#624)
 - 🪲 BUG: Port 5050 (AppDaemon, no password) was open on the network; now closed by default (#625)
+- 🪲 BUG: The grid connection card wrongly said that monitoring was paused (#626)
+- 🪲 BUG: The grid connection card did not show a power limit when a sensor had a problem (#626)
 
 ## 0.9.2 (unreleased)
 
