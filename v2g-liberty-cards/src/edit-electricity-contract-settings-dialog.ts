@@ -23,14 +23,6 @@ import * as entityIds from './entity-ids';
 export const tagName = 'edit-electricity-contract-settings-dialog';
 const tp = partial('settings.electricity-contract');
 
-// Contracts that can only be chosen from a given moment. Until 1 January 2027
-// FlexMeasures gives Frank Energie's feed-in price the bonus on every quarter
-// of an hour, at night too, so a schedule would charge and discharge the car
-// all night for it. From then on the bonus only counts in daylight.
-const AVAILABLE_FROM: Record<string, Date> = {
-  nl_frank_energie_bonus: new Date('2027-01-01T00:00:00+01:00'),
-};
-
 @customElement(tagName)
 class EditElectricityContractSettingsDialog extends DialogBase {
   @state() private _currentPage: string;
@@ -140,10 +132,7 @@ class EditElectricityContractSettingsDialog extends DialogBase {
     const nlProviders = filterNLProviders(stateObj.attributes.options);
     const current = this._electricityContract;
     const callback = evt => (this._electricityContract = evt.target.value);
-    const availableFrom = AVAILABLE_FROM[current];
-    const isAvailable = !availableFrom || new Date() >= availableFrom;
-    const isSelectionValid =
-      stateObj.attributes.options.includes(current) && isAvailable;
+    const isSelectionValid = stateObj.attributes.options.includes(current);
 
     return html`
       <p>${header}</p>
@@ -155,11 +144,6 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         undefined,
         option => {
           if (option !== current) return nothing;
-          if (!isAvailable) {
-            return html`<ha-alert alert-type="warning" class="under-option"
-              >${tp('available-from-1-january')}</ha-alert
-            >`;
-          }
           // Customers who did not tick Slim Terugleveren pay a fee per kWh fed
           // in; the price FlexMeasures gives for Frank Energie does not.
           if (option === 'nl_frank_energie') {
@@ -174,12 +158,7 @@ class EditElectricityContractSettingsDialog extends DialogBase {
         ? html`
             <details class="hint under-options">
               <summary>${tp('frank-hint-summary')}</summary>
-              <p>
-                ${tp('frank-hint-body')}
-                ${new Date() < AVAILABLE_FROM.nl_frank_energie_bonus
-                  ? tp('frank-hint-until-1-january')
-                  : nothing}
-              </p>
+              <p>${tp('frank-hint-body')}</p>
             </details>
           `
         : nothing}
