@@ -1,2 +1,6 @@
 ---
-configuration:
+network:
+  5050/tcp: >-
+    AppDaemon's admin interface and API, for developers. It has no password: anyone who can
+    reach this port can control Home Assistant. V2G Liberty works without it, so leave it
+    empty, and never forward it in your router.

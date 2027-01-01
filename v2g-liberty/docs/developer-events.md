@@ -71,4 +71,7 @@ Results are returned via a `v2g_data_query.result` event.
 
 **Behaviour:**
 - Fires `v2g_data_query.result` with the aggregated data or an error message
-- Also available as REST endpoint: `GET /api/appdaemon/v2g_data?start=...&end=...&granularity=...`
+- Also available as REST endpoint: `GET /api/appdaemon/v2g_data?start=...&end=...&granularity=...`.
+  It uses AppDaemon's port 5050, which is closed by default and has no password. Prefer the
+  `v2g_data_query` event; to use the endpoint from outside the app, set the port under the app's
+  *Configuration* → *Network*.

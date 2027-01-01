@@ -28,6 +28,15 @@
 6. **Use the Wallbox app during Pause? Give it control first.**<br>
    V2G Liberty now keeps control of the Wallbox Quasar in Pause, so the Wallbox app is refused.
    In V2G Liberty's settings, under *Charger*, choose *Give control to the Wallbox app*.
+7. **Ever changed the app's *Network* settings, or forwarded port 5050 in your router?
+   Close the port.**<br>
+   The port leads to AppDaemon, the software V2G Liberty runs on, and has no password: anyone who
+   can reach it can control Home Assistant. V2G Liberty does not need it, and this update closes
+   it, but a port you once saved under *Network* stays open. To close it: in Home Assistant, open
+   the V2G Liberty app, go to *Configuration* → *Network*, choose *Reset to defaults* and restart
+   the app. In your router, remove the rule for port 5050.
+   Do you use the port yourself, for example for the `v2g_data` REST endpoint? Set it again under
+   *Network*, or use the `v2g_data_query` event instead.
 
 # What's changed?
 
@@ -45,6 +54,7 @@
 - 🪲 BUG: Pause while the car's SoC was being read gave a false charger error (#620)
 - 🪲 BUG: A restart during Pause with the car plugged in no longer switches to Automatic (#622)
 - 🪲 BUG: Another supplier's prices now also show on the charger's FlexMeasures page (#624)
+- 🪲 BUG: Port 5050 (AppDaemon, no password) was open on the network; now closed by default (#625)
 
 ## 0.9.2 (unreleased)
 
