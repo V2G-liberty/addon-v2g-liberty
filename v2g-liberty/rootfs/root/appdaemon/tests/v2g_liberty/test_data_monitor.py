@@ -1908,9 +1908,12 @@ class TestMeterRegistersChanged:
     async def test_forgotten_in_the_database_before_the_next_interval(
         self, metered, data_store
     ):
-        """A restart reads the baseline back from there."""
+        """A restart reads the baseline back from there. So also when renewing
+        the listeners fails."""
         c.METER_PRODUCTION_REGISTERS = ["sensor.exp_t1", "sensor.exp_t2"]
-        await metered._on_grid_settings_changed()
+        metered._teardown_grid_listeners = AsyncMock(side_effect=RuntimeError)
+        with pytest.raises(RuntimeError):
+            await metered._on_grid_settings_changed()
         data_store.forget_meter_totals.assert_called_once_with("export")
 
     @pytest.mark.asyncio

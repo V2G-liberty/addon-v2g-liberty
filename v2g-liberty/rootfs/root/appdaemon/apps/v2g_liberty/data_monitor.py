@@ -620,13 +620,15 @@ class DataMonitor:
         Grid settings changes only update the c.GRID_* constants; the listeners
         still point at the old entities. Tear them down and register on the new
         entities so monitoring (and the negative-value warning) works without an
-        app restart. Also here, and not only at the next interval: a restart
-        before that interval would bring the old meter baseline back.
+        app restart.
+
+        The old meter baseline goes first, before anything that can fail or
+        wait: after a restart it would come back from the database.
         """
+        self._forget_baseline_of_changed_registers()
         self.__log("Grid settings changed, re-registering grid listeners.")
         await self._teardown_grid_listeners()
         await self._setup_grid_listeners(get_local_now())
-        self._forget_baseline_of_changed_registers()
 
     async def _handle_grid_consumption_change(
         self, entity, attribute, old, new, kwargs
