@@ -1205,6 +1205,21 @@ class TestMeterIntervalLog:
         assert data_store.get_last_meter_totals() == (18441.05, 5000.1)
 
     @pytest.mark.asyncio
+    async def test_forget_totals_of_one_direction(self, data_store):
+        """Every row, or an older total would become the baseline."""
+        await data_store.initialise()
+        for minute, total in (("00", 5000.0), ("05", 5000.1)):
+            data_store.insert_meter_interval(
+                f"2026-05-01T12:{minute}:00+02:00", 0.25, 0.1, 18441.0, total
+            )
+
+        data_store.forget_meter_totals("export")
+
+        assert data_store.get_last_meter_totals() == (18441.0, None)
+        rows = data_store.get_meter_intervals_since("2026-05-01T11:00:00+02:00")
+        assert [(r["import_kwh"], r["export_kwh"]) for r in rows] == [(0.25, 0.1)] * 2
+
+    @pytest.mark.asyncio
     async def test_get_last_totals_empty(self, data_store):
         await data_store.initialise()
         assert data_store.get_last_meter_totals() == (None, None)

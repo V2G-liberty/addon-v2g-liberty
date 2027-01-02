@@ -1203,6 +1203,20 @@ class DataStore:
         cursor.close()
         return result
 
+    def forget_meter_totals(self, direction: str):
+        """Clear the cumulative totals of "import" or "export", because its
+        registers changed. The totals only serve as the delta baseline; the
+        energy per interval stays."""
+        if not self.is_available:
+            return
+        column = {"import": "import_total_kwh", "export": "export_total_kwh"}[direction]
+        cursor = self.__connection.cursor()
+        cursor.execute(
+            f"UPDATE meter_interval_log SET {column} = NULL WHERE {column} IS NOT NULL"
+        )
+        self.__connection.commit()
+        cursor.close()
+
     # ── PV interval log ───────────────────────────────────────────────
 
     def insert_pv_interval(

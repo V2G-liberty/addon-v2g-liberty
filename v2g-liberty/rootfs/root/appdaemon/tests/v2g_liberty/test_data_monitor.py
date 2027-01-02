@@ -1849,6 +1849,112 @@ class TestMeterEnergy:
         assert monitor._meter_import_baseline == 5.0  # re-baselined
 
 
+class TestMeterRegistersChanged:
+    """The reading of an added or replaced register is not energy of the
+    interval in which the setting changed."""
+
+    @pytest.fixture
+    def metered(self, monitor):
+        """Two intervals' worth of history: import 100 kWh, export 1200 kWh."""
+        c.METER_CONSUMPTION_REGISTERS = ["sensor.imp"]
+        c.METER_PRODUCTION_REGISTERS = ["sensor.exp_t1"]
+        self.readings = {
+            "sensor.imp": _reg("100.0"),
+            "sensor.exp_t1": _reg("1200.0"),
+            "sensor.exp_t2": _reg("800.0"),
+            "sensor.exp_other": _reg("9000.0"),
+        }
+        monitor.hass.get_state = AsyncMock(side_effect=_reg_states(self.readings))
+        monitor._meter_import_baseline = 100.0
+        monitor._meter_export_baseline = 1200.0
+        monitor._meter_registers = monitor._configured_meter_registers()
+        return monitor
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "registers, total",
+        [
+            (["sensor.exp_t1", "sensor.exp_t2"], 2000.0),
+            (["sensor.exp_other"], 9000.0),
+        ],
+        ids=["added", "replaced"],
+    )
+    @pytest.mark.parametrize("event_first", [True, False])
+    async def test_no_peak_and_normal_after_that(
+        self, metered, data_store, registers, total, event_first
+    ):
+        """Also when the interval ends before the event: the constants change
+        while the save still waits for FlexMeasures."""
+        c.METER_PRODUCTION_REGISTERS = registers
+        self.readings["sensor.imp"] = _reg("100.5")
+        if event_first:
+            await metered._on_grid_settings_changed()
+
+        await metered._conclude_meter_interval("t1")
+        if not event_first:
+            await metered._on_grid_settings_changed()
+        self.readings[registers[0]] = _reg(
+            str(float(self.readings[registers[0]]["state"]) + 0.25)
+        )
+        await metered._conclude_meter_interval("t2")
+
+        assert [call.args for call in data_store.insert_meter_interval.mock_calls] == [
+            ("t1", 0.5, None, 100.5, total),
+            ("t2", 0.0, 0.25, 100.5, total + 0.25),
+        ]
+        data_store.forget_meter_totals.assert_called_once_with("export")
+
+    @pytest.mark.asyncio
+    async def test_forgotten_in_the_database_before_the_next_interval(
+        self, metered, data_store
+    ):
+        """A restart reads the baseline back from there."""
+        c.METER_PRODUCTION_REGISTERS = ["sensor.exp_t1", "sensor.exp_t2"]
+        await metered._on_grid_settings_changed()
+        data_store.forget_meter_totals.assert_called_once_with("export")
+
+    @pytest.mark.asyncio
+    async def test_other_grid_settings_lose_no_interval(self, metered, data_store):
+        c.GRID_CAPACITY_PER_PHASE = 35
+        self.readings["sensor.exp_t1"] = _reg("1200.5")
+        await metered._on_grid_settings_changed()
+
+        await metered._conclude_meter_interval("t1")
+
+        data_store.insert_meter_interval.assert_called_once_with(
+            "t1", 0.0, 0.5, 100.0, 1200.5
+        )
+        data_store.forget_meter_totals.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_the_order_of_the_registers_does_not_matter(
+        self, metered, data_store
+    ):
+        c.METER_PRODUCTION_REGISTERS = ["sensor.exp_t1", "sensor.exp_t2"]
+        metered._meter_registers = metered._configured_meter_registers()
+        c.METER_PRODUCTION_REGISTERS = ["sensor.exp_t2", "sensor.exp_t1"]
+        await metered._on_grid_settings_changed()
+        data_store.forget_meter_totals.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_changed_while_the_registers_are_read(self, metered, data_store):
+        """The sum of the old registers does not become the new baseline."""
+
+        async def changes(entity_id, attribute=None):
+            if entity_id == "sensor.exp_t1":
+                c.METER_PRODUCTION_REGISTERS = ["sensor.exp_t1", "sensor.exp_t2"]
+            return self.readings[entity_id]
+
+        metered.hass.get_state = AsyncMock(side_effect=changes)
+        await metered._conclude_meter_interval("t1")
+        data_store.insert_meter_interval.assert_not_called()
+
+        await metered._conclude_meter_interval("t2")
+        data_store.insert_meter_interval.assert_called_once_with(
+            "t2", 0.0, None, 100.0, 2000.0
+        )
+
+
 class TestGridPowerSample:
     """Each grid listener publishes the signed net power of its phase, so
     the fuse guard sees every meter sample without a second set of
