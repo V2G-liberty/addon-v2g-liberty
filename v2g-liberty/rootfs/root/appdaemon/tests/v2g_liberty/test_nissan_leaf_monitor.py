@@ -154,7 +154,8 @@ async def test_one_warning_while_the_first_is_being_sent(mock_hass, mock_notifie
 
 
 @pytest.mark.asyncio
-async def test_keeps_monitoring_when_the_warning_fails(mock_hass, mock_notifier):
+async def test_keeps_monitoring_after_an_exception(mock_hass, mock_notifier):
+    """Not for a phone that cannot be reached: the notifier only logs that."""
     event_bus = EventBus(mock_hass)
     NissanLeafMonitor(mock_hass, event_bus, mock_notifier)
     mock_notifier.notify_user.side_effect = RuntimeError

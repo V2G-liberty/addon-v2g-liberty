@@ -86,13 +86,12 @@ class NissanLeafMonitor:
                 level="WARNING",
             )
 
-            # As the skip-problem is specific to the Nissan Leaf it's message content (incl. a
-            # solution) is documented here in this module and not in the general module V2G Liberty.
+            # Does not name the Leaf: the app does not know the car's model and monitors every car.
             message = (
-                f"The Nissan Leaf faulted, skipping the state-of-charge "
+                f"The car skipped the state-of-charge "
                 f"{c.CAR_MIN_SOC_IN_PERCENT}%. This often leads to toggled charging. "
-                f"A possible solution is to change the setting for 'schedule lower limit' "
-                f"to 1%-point higher or lower."
+                f"A possible solution is to change the setting 'Schedule lower limit' "
+                f"by 1 percentage point, higher or lower."
             )
             # Stop listening (and possibly repeating the message) for a day. Before the first await,
             # so that a next jump does not warn again.
