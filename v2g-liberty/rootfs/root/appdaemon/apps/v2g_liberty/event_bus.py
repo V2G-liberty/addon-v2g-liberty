@@ -269,7 +269,8 @@ class EventBus(AsyncIOEventEmitter):
         - **Description**: Emitted after grid connection settings were saved
           successfully (consumption/production entities or phases changed).
           Used by data_monitor to tear down and re-register its grid listeners
-          on the new entities without an app restart. Listeners read the new
+          on the new entities without an app restart, and to count anew for
+          meter registers that changed. Listeners read the new
           `c.GRID_*` constants directly, so no arguments are passed.
         - **Emitted by** v2g_globals
 

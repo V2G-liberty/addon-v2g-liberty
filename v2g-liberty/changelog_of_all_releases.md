@@ -20,6 +20,7 @@ That file also contains possible changes that the next release might include.
 - 🪲 BUG: Port 5050 (AppDaemon, no password) was open on the network; now closed by default (#625)
 - 🪲 BUG: The grid connection card wrongly said that monitoring was paused (#626)
 - 🪲 BUG: The grid connection card did not show a power limit when a sensor had a problem (#626)
+- 🪲 BUG: Adding a meter reading sensor booked its whole reading as energy of 5 minutes (#627)
 
 ## 0.9.2 (unreleased)
 

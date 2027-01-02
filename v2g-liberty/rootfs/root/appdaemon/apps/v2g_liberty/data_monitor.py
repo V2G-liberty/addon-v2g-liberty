@@ -144,6 +144,9 @@ class DataMonitor:
     # nor double-counts energy. None until the first successful read.
     _meter_import_baseline: float | None = None
     _meter_export_baseline: float | None = None
+    # The (import, export) registers those baselines are the sums of. None
+    # until the first comparison.
+    _meter_registers: tuple[list[str], list[str]] | None = None
 
     def __init__(self, hass: Hass, event_bus: EventBus):
         self.hass = hass
@@ -250,6 +253,7 @@ class DataMonitor:
                 self._meter_import_baseline,
                 self._meter_export_baseline,
             ) = self.data_store.get_last_meter_totals()
+        self._meter_registers = self._configured_meter_registers()
 
         runtime = time_ceil(local_now, c.EVENT_RESOLUTION)
         await self.hass.run_every(
@@ -617,7 +621,11 @@ class DataMonitor:
         still point at the old entities. Tear them down and register on the new
         entities so monitoring (and the negative-value warning) works without an
         app restart.
+
+        The old meter baseline goes first, before anything that can fail or
+        wait: after a restart it would come back from the database.
         """
+        self._forget_baseline_of_changed_registers()
         self.__log("Grid settings changed, re-registering grid listeners.")
         await self._teardown_grid_listeners()
         await self._setup_grid_listeners(get_local_now())
@@ -877,6 +885,40 @@ class DataMonitor:
             readings.append(normalise_to_kwh(state, unit))
         return sum_register_readings(readings)
 
+    @staticmethod
+    def _configured_meter_registers() -> tuple[list[str], list[str]]:
+        """The (import, export) registers, sorted: their order does not change
+        the sum."""
+        return (
+            sorted(c.METER_CONSUMPTION_REGISTERS),
+            sorted(c.METER_PRODUCTION_REGISTERS),
+        )
+
+    def _forget_baseline_of_changed_registers(self):
+        """Drop the baseline of a direction whose registers changed, in memory
+        and in the database. The sum of other registers says nothing about the
+        energy since: an added register would book its whole reading, often
+        thousands of kWh, as the energy of one interval."""
+        previous = self._meter_registers
+        self._meter_registers = self._configured_meter_registers()
+        if previous is None:
+            return
+        changed = [
+            direction
+            for direction, old, new in zip(
+                ("import", "export"), previous, self._meter_registers
+            )
+            if old != new
+        ]
+        if "import" in changed:
+            self._meter_import_baseline = None
+        if "export" in changed:
+            self._meter_export_baseline = None
+        for direction in changed:
+            self.__log(f"The {direction} meter registers changed; counting anew.")
+            if self.data_store is not None:
+                self.data_store.forget_meter_totals(direction)
+
     async def _conclude_meter_interval(self, timestamp: str):
         """Derive per-interval import/export energy from the cumulative meter
         registers and persist it.
@@ -886,11 +928,17 @@ class DataMonitor:
         total. Meter resets and unavailable reads are handled by meter_energy;
         the cumulative totals are stored as the baseline for the next interval.
         """
+        self._forget_baseline_of_changed_registers()
         if not c.METER_CONSUMPTION_REGISTERS and not c.METER_PRODUCTION_REGISTERS:
             return
 
+        registers = self._configured_meter_registers()
         current_import = await self._read_register_sum(c.METER_CONSUMPTION_REGISTERS)
         current_export = await self._read_register_sum(c.METER_PRODUCTION_REGISTERS)
+        if self._configured_meter_registers() != registers:
+            # Changed while reading: these sums may be of the old registers.
+            # The next interval spans this one.
+            return
 
         import_kwh, import_reset = interval_delta(
             current_import, self._meter_import_baseline
